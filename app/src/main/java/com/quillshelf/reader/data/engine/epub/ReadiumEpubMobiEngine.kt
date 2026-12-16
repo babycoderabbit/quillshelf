@@ -91,7 +91,9 @@ class ReadiumEpubMobiEngine @Inject constructor(
             .joinToString(", ")
             .ifEmpty { null } ?: book.author
 
-        val tocTitlesByHref = flattenTocTitles(publication.tableOfContents)
+        val tocTitlesByHref = runCatching {
+            flattenTocTitles(publication.tableOfContents)
+        }.getOrDefault(emptyMap())
         val chapters = mutableListOf<DocumentChapter>()
         var currentOffset = 0L
 

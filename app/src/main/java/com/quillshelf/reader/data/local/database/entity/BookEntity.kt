@@ -39,5 +39,8 @@ data class BookEntity(
     val fileSizeBytes: Long = 0L,
 
     @ColumnInfo(name = "last_modified")
-    val lastModified: Long = 0L
+    val lastModified: Long = 0L,
+
+    @ColumnInfo(name = "last_error")
+    val lastError: String? = null
 )

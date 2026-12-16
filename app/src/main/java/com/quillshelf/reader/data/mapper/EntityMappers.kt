@@ -18,7 +18,8 @@ fun BookEntity.toDomain(): Book = Book(
     coverImagePath = coverImagePath,
     dateAdded = dateAdded,
     fileSizeBytes = fileSizeBytes,
-    lastModified = lastModified
+    lastModified = lastModified,
+    lastError = lastError
 )
 
 fun Book.toEntity(): BookEntity = BookEntity(
@@ -30,7 +31,8 @@ fun Book.toEntity(): BookEntity = BookEntity(
     coverImagePath = coverImagePath,
     dateAdded = dateAdded,
     fileSizeBytes = fileSizeBytes,
-    lastModified = lastModified
+    lastModified = lastModified,
+    lastError = lastError
 )
 
 fun ReadingProgressEntity.toDomain(): ReadingProgress = ReadingProgress(

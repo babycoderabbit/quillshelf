@@ -32,6 +32,9 @@ interface BookDao {
     @Update
     suspend fun updateBooks(books: List<BookEntity>)
 
+    @Query("UPDATE books SET last_error = :error WHERE id = :bookId")
+    suspend fun updateBookError(bookId: Long, error: String?)
+
     @Query("DELETE FROM books WHERE file_path IN (:filePaths)")
     suspend fun deleteByFilePaths(filePaths: List<String>)
 

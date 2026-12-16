@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.data.repository.AnnotationRepository
+import com.quillshelf.reader.data.repository.ChapterRepository
 import com.quillshelf.reader.data.repository.DocumentRepository
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
 import com.quillshelf.reader.domain.model.Annotation
@@ -14,6 +15,7 @@ import com.quillshelf.reader.domain.model.document.Document
 import com.quillshelf.reader.domain.model.document.DocumentChapter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,12 +23,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val documentRepository: DocumentRepository,
+    private val chapterRepository: ChapterRepository,
     private val readingProgressRepository: ReadingProgressRepository,
     private val annotationRepository: AnnotationRepository,
     private val readerPreferencesDataStore: ReaderPreferencesDataStore
@@ -45,6 +49,10 @@ class ReaderViewModel @Inject constructor(
         loadBook()
         observeSettings()
         observeAnnotations()
+    }
+
+    fun retryLoad() {
+        loadBook()
     }
 
     private fun loadBook() {
@@ -120,7 +128,10 @@ class ReaderViewModel @Inject constructor(
             annotationRepository.observeAnnotationsForBook(bookId).collect { list ->
                 bookAnnotations = list
                 _uiState.update { state ->
-                    state.copy(isBookmarked = isPositionBookmarked(state.currentOffset))
+                    state.copy(
+                        annotations = list,
+                        isBookmarked = isPositionBookmarked(state.currentOffset)
+                    )
                 }
             }
         }
@@ -217,6 +228,49 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun onRequestHighlight(item: ReaderBlockItem) {
+        _uiState.update { it.copy(selectedBlockForHighlight = item) }
+    }
+
+    fun onDismissHighlightDialog() {
+        _uiState.update { it.copy(selectedBlockForHighlight = null) }
+    }
+
+    fun saveHighlight(
+        item: ReaderBlockItem,
+        highlightedText: String,
+        note: String?,
+        color: AnnotationColor
+    ) {
+        val trimmedText = highlightedText.trim()
+        if (trimmedText.isEmpty()) {
+            onDismissHighlightDialog()
+            return
+        }
+        val trimmedNote = note?.trim()?.ifEmpty { null }
+        _uiState.update { it.copy(selectedBlockForHighlight = null) }
+
+        viewModelScope.launch {
+            val chapter = chapterRepository.getChapterByBookAndOrder(bookId, item.chapterIndex)
+            val blockStart = item.block.startOffset
+            val idxInBlock = item.block.text.indexOf(trimmedText).coerceAtLeast(0)
+            val startPos = blockStart + idxInBlock
+            val endPos = startPos + trimmedText.length
+
+            annotationRepository.saveAnnotation(
+                Annotation(
+                    bookId = bookId,
+                    chapterId = chapter?.id,
+                    highlightedText = trimmedText,
+                    note = trimmedNote,
+                    position = "$startPos:$endPos",
+                    color = color,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
     fun toggleBookmark() {
         val state = _uiState.value
         val offset = state.currentOffset
@@ -226,10 +280,12 @@ class ReaderViewModel @Inject constructor(
             if (existing != null) {
                 annotationRepository.deleteAnnotation(existing.id)
             } else {
+                val chapterIndex = state.document?.chapterAtOffset(offset)?.orderIndex ?: 0
+                val chapter = chapterRepository.getChapterByBookAndOrder(bookId, chapterIndex)
                 annotationRepository.saveAnnotation(
                     Annotation(
                         bookId = bookId,
-                        chapterId = null,
+                        chapterId = chapter?.id,
                         highlightedText = state.currentChapterTitle.ifBlank { "Bookmark" },
                         note = "Bookmark at ${state.progressPercent}%",
                         position = "bookmark:$offset",
@@ -249,15 +305,17 @@ class ReaderViewModel @Inject constructor(
         val state = _uiState.value
         val doc = state.document
         viewModelScope.launch {
-            if (elapsedSeconds >= 5L) {
-                readerPreferencesDataStore.recordReadingSession(elapsedSeconds)
-            }
-            if (doc != null) {
-                documentRepository.updateReadingPosition(
-                    bookId = bookId,
-                    characterOffset = state.currentOffset,
-                    totalCharacterCount = doc.totalCharacterCount
-                )
+            withContext(NonCancellable) {
+                if (elapsedSeconds >= 5L) {
+                    readerPreferencesDataStore.recordReadingSession(elapsedSeconds)
+                }
+                if (doc != null) {
+                    documentRepository.updateReadingPosition(
+                        bookId = bookId,
+                        characterOffset = state.currentOffset,
+                        totalCharacterCount = doc.totalCharacterCount
+                    )
+                }
             }
         }
     }

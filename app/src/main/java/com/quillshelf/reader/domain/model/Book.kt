@@ -9,5 +9,6 @@ data class Book(
     val coverImagePath: String? = null,
     val dateAdded: Long,
     val fileSizeBytes: Long = 0L,
-    val lastModified: Long = 0L
+    val lastModified: Long = 0L,
+    val lastError: String? = null
 )

@@ -56,6 +56,12 @@ class LibrarySynchronizerTest {
             }
         }
 
+        override suspend fun updateBookError(bookId: Long, error: String?) {
+            booksFlow.value = booksFlow.value.map { existing ->
+                if (existing.id == bookId) existing.copy(lastError = error) else existing
+            }
+        }
+
         override suspend fun deleteByFilePaths(filePaths: List<String>) {
             val pathSet = filePaths.toSet()
             booksFlow.value = booksFlow.value.filterNot { it.filePath in pathSet }

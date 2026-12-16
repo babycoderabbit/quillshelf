@@ -20,6 +20,9 @@ class ChapterRepositoryImpl @Inject constructor(
     override fun observeChapterCount(): Flow<Int> =
         chapterDao.observeChapterCount()
 
+    override suspend fun getChapterByBookAndOrder(bookId: Long, orderIndex: Int): Chapter? =
+        chapterDao.getChapterByBookAndOrder(bookId, orderIndex)?.toDomain()
+
     override suspend fun replaceChaptersForBook(bookId: Long, chapters: List<Chapter>) {
         chapterDao.replaceChaptersForBook(
             bookId = bookId,

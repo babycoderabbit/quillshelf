@@ -24,6 +24,8 @@ import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.document.Document
 import com.quillshelf.reader.domain.model.document.DocumentChapter
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -50,6 +52,9 @@ class MuPdfEngine @Inject constructor(
             val runs = mutableListOf<StyledTextRun>()
 
             for (pageIndex in 0 until pageCount) {
+                if (pageIndex % 25 == 0) {
+                    currentCoroutineContext().ensureActive()
+                }
                 val page = pdfDoc.loadPage(pageIndex)
                 val stext = page.toStructuredText()
                 try {
@@ -64,19 +69,35 @@ class MuPdfEngine @Inject constructor(
             val bodyFontSize = ReflowEngine.computeBodyFontSize(runs)
 
             val outline = runCatching { pdfDoc.loadOutline() }.getOrNull()
-            val chapters = if (!outline.isNullOrEmpty()) {
-                buildChaptersFromOutline(
-                    pdfDoc = pdfDoc,
-                    outline = outline,
-                    reflowedBlocks = reflowedBlocks,
-                    fallbackTitle = resolvedTitle
-                )
-            } else {
-                ChapterDetectionHeuristic.detectChapters(
-                    blocks = reflowedBlocks,
-                    bodyFontSize = bodyFontSize,
-                    fallbackTitle = resolvedTitle
-                )
+            val (chapters, hasStructure) = runCatching {
+                val detected = if (!outline.isNullOrEmpty()) {
+                    buildChaptersFromOutline(
+                        pdfDoc = pdfDoc,
+                        outline = outline,
+                        reflowedBlocks = reflowedBlocks,
+                        fallbackTitle = resolvedTitle
+                    )
+                } else {
+                    ChapterDetectionHeuristic.detectChapters(
+                        blocks = reflowedBlocks,
+                        bodyFontSize = bodyFontSize,
+                        fallbackTitle = resolvedTitle
+                    )
+                }
+                detected to true
+            }.getOrElse {
+                val flatEnd = reflowedBlocks.lastOrNull()?.let {
+                    it.block.startOffset + it.block.text.length
+                } ?: 0L
+                listOf(
+                    DocumentChapter(
+                        title = resolvedTitle,
+                        orderIndex = 0,
+                        startOffset = 0L,
+                        endOffset = flatEnd,
+                        blocks = reflowedBlocks.map { it.block }
+                    )
+                ) to false
             }
 
             val totalChars = reflowedBlocks.lastOrNull()?.let {
@@ -90,7 +111,7 @@ class MuPdfEngine @Inject constructor(
                 format = BookFormat.PDF,
                 chapters = chapters,
                 totalCharacterCount = totalChars,
-                hasChapterStructure = true
+                hasChapterStructure = hasStructure
             )
         } finally {
             pdfDoc.destroy()

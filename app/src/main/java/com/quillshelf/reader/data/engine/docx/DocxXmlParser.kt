@@ -50,12 +50,24 @@ object DocxXmlParser {
         val runs = parseDocumentXml(docBytes, styleMap)
         val reflowed = ReflowEngine.reflow(runs)
         val bodyFontSize = ReflowEngine.computeBodyFontSize(runs)
-        val chapters = ChapterDetectionHeuristic.detectChapters(
-            blocks = reflowed,
-            bodyFontSize = bodyFontSize,
-            fallbackTitle = title
-        )
         val totalChars = reflowed.lastOrNull()?.let { it.block.startOffset + it.block.text.length } ?: 0L
+        val (chapters, hasStructure) = runCatching {
+            ChapterDetectionHeuristic.detectChapters(
+                blocks = reflowed,
+                bodyFontSize = bodyFontSize,
+                fallbackTitle = title
+            ) to true
+        }.getOrElse {
+            listOf(
+                com.quillshelf.reader.domain.model.document.DocumentChapter(
+                    title = title,
+                    orderIndex = 0,
+                    startOffset = 0L,
+                    endOffset = totalChars,
+                    blocks = reflowed.map { it.block }
+                )
+            ) to false
+        }
 
         return Document(
             bookId = bookId,
@@ -64,7 +76,7 @@ object DocxXmlParser {
             format = BookFormat.DOCX,
             chapters = chapters,
             totalCharacterCount = totalChars,
-            hasChapterStructure = true
+            hasChapterStructure = hasStructure
         )
     }
 

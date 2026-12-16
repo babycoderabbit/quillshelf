@@ -6,8 +6,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,10 +40,14 @@ import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -49,12 +56,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -66,8 +75,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quillshelf.reader.domain.model.Annotation
+import com.quillshelf.reader.domain.model.AnnotationColor
 import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.document.BlockType
 import com.quillshelf.reader.domain.model.document.DocumentBlock
@@ -94,11 +109,19 @@ fun ReaderScreen(
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var brightnessLevel by remember { mutableFloatStateOf(0.5f) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                viewModel.flushReadingSession()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.flushReadingSession()
         }
     }
@@ -147,11 +170,41 @@ fun ReaderScreen(
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = uiState.error ?: "Error loading document",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                        LiquidGlassPanel(
+                            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+                            shape = RoundedCornerShape(26.dp),
+                            contentPadding = PaddingValues(20.dp)
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "Unable to Open Book",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = glassColors.textPrimary
+                                )
+                                Text(
+                                    text = uiState.error ?: "Error loading document",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedButton(onClick = onBack) {
+                                        Text("Back to Library")
+                                    }
+                                    Button(
+                                        onClick = viewModel::retryLoad,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = glassColors.primaryAccent
+                                        )
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 else -> {
@@ -185,7 +238,10 @@ fun ReaderScreen(
                                 fontFamily = composeFontFamily,
                                 textColor = glassColors.textPrimary,
                                 secondaryColor = glassColors.textSecondary,
-                                accentColor = glassColors.primaryAccent
+                                accentColor = glassColors.primaryAccent,
+                                annotations = uiState.annotations,
+                                onTap = viewModel::toggleChrome,
+                                onLongPress = { viewModel.onRequestHighlight(item) }
                             )
                         }
                     }
@@ -425,9 +481,25 @@ fun ReaderScreen(
             },
             onDismiss = viewModel::dismissToc
         )
+
+        uiState.selectedBlockForHighlight?.let { targetItem ->
+            HighlightAnnotationDialog(
+                blockText = targetItem.block.text,
+                onDismiss = viewModel::onDismissHighlightDialog,
+                onSave = { selectedText, note, color ->
+                    viewModel.saveHighlight(
+                        item = targetItem,
+                        highlightedText = selectedText,
+                        note = note,
+                        color = color
+                    )
+                }
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReaderBlockView(
     block: DocumentBlock,
@@ -435,9 +507,12 @@ private fun ReaderBlockView(
     fontFamily: FontFamily,
     textColor: Color,
     secondaryColor: Color,
-    accentColor: Color
+    accentColor: Color,
+    annotations: List<Annotation>,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit
 ) {
-    val styledText: AnnotatedString = remember(block, textColor, accentColor) {
+    val styledText: AnnotatedString = remember(block, textColor, accentColor, annotations) {
         buildAnnotatedString {
             append(block.text)
             for (span in block.spans) {
@@ -463,8 +538,28 @@ private fun ReaderBlockView(
                 }
                 addStyle(spanStyle, s, e)
             }
+            // Apply saved highlight annotations overlapping this block
+            for (annotation in annotations) {
+                if (annotation.position.startsWith("bookmark:")) continue
+                val idx = block.text.indexOf(annotation.highlightedText)
+                if (idx >= 0) {
+                    val end = (idx + annotation.highlightedText.length).coerceAtMost(block.text.length)
+                    addStyle(
+                        SpanStyle(background = Color(annotation.color.argbHex).copy(alpha = 0.35f)),
+                        idx,
+                        end
+                    )
+                }
+            }
         }
     }
+
+    val interactionModifier = Modifier.combinedClickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onClick = onTap,
+        onLongClick = onLongPress
+    )
 
     when (block.type) {
         BlockType.HEADING_1 -> {
@@ -475,7 +570,8 @@ private fun ReaderBlockView(
                 lineHeight = (baseFontSizeSp * 1.85f).sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = fontFamily,
-                color = textColor
+                color = textColor,
+                modifier = interactionModifier
             )
         }
         BlockType.HEADING_2 -> {
@@ -486,7 +582,8 @@ private fun ReaderBlockView(
                 lineHeight = (baseFontSizeSp * 1.65f).sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = fontFamily,
-                color = textColor
+                color = textColor,
+                modifier = interactionModifier
             )
         }
         BlockType.HEADING_3 -> {
@@ -496,7 +593,8 @@ private fun ReaderBlockView(
                 lineHeight = (baseFontSizeSp * 1.50f).sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = fontFamily,
-                color = textColor
+                color = textColor,
+                modifier = interactionModifier
             )
         }
         BlockType.BLOCKQUOTE -> {
@@ -507,7 +605,7 @@ private fun ReaderBlockView(
                 fontStyle = FontStyle.Italic,
                 fontFamily = fontFamily,
                 color = secondaryColor,
-                modifier = Modifier.padding(start = 14.dp)
+                modifier = interactionModifier.padding(start = 14.dp)
             )
         }
         BlockType.CODE_BLOCK -> {
@@ -517,7 +615,7 @@ private fun ReaderBlockView(
                 lineHeight = (baseFontSizeSp * 1.35f).sp,
                 fontFamily = FontFamily.Monospace,
                 color = accentColor,
-                modifier = Modifier.padding(start = 8.dp)
+                modifier = interactionModifier.padding(start = 8.dp)
             )
         }
         BlockType.LIST_ITEM -> {
@@ -527,7 +625,7 @@ private fun ReaderBlockView(
                 lineHeight = (baseFontSizeSp * 1.55f).sp,
                 fontFamily = fontFamily,
                 color = textColor,
-                modifier = Modifier.padding(start = 10.dp)
+                modifier = interactionModifier.padding(start = 10.dp)
             )
         }
         BlockType.PARAGRAPH -> {
@@ -536,8 +634,95 @@ private fun ReaderBlockView(
                 fontSize = baseFontSizeSp.sp,
                 lineHeight = (baseFontSizeSp * 1.60f).sp,
                 fontFamily = fontFamily,
-                color = textColor
+                color = textColor,
+                modifier = interactionModifier
             )
+        }
+    }
+}
+
+@Composable
+private fun HighlightAnnotationDialog(
+    blockText: String,
+    onDismiss: () -> Unit,
+    onSave: (highlightedText: String, note: String?, color: AnnotationColor) -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    var selectedText by remember(blockText) { mutableStateOf(blockText.take(240)) }
+    var noteText by remember { mutableStateOf("") }
+    var selectedColor by remember { mutableStateOf(AnnotationColor.YELLOW) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        LiquidGlassPanel(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            tintAlpha = 0.75f,
+            contentPadding = PaddingValues(20.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Highlight & Note",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = glassColors.textPrimary
+                )
+
+                OutlinedTextField(
+                    value = selectedText,
+                    onValueChange = { selectedText = it },
+                    label = { Text("Highlighted text") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AnnotationColor.entries.forEach { color ->
+                        val isSelected = color == selectedColor
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(color.argbHex))
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(2.5.dp, glassColors.textPrimary, CircleShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable { selectedColor = color }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("Note (optional)") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OutlinedButton(onClick = onDismiss) {
+                        Text("Cancel")
+                    }
+                    Spacer(modifier = Modifier.size(10.dp))
+                    Button(
+                        onClick = { onSave(selectedText, noteText, selectedColor) },
+                        colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent)
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
         }
     }
 }

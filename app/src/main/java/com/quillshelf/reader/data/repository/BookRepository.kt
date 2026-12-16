@@ -8,4 +8,5 @@ interface BookRepository {
     fun observeBookById(bookId: Long): Flow<Book?>
     fun observeBookCount(): Flow<Int>
     suspend fun getBookByFilePath(filePath: String): Book?
+    suspend fun updateBookError(bookId: Long, error: String?)
 }

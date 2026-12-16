@@ -455,19 +455,38 @@ private fun BookCoverCard(
                     .background(coverGradientForFormat(book.format, glassColors.primaryAccent, glassColors.secondaryTint))
                     .padding(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                Row(
+                    modifier = Modifier.align(Alignment.TopEnd),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = book.format.name,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
+                    if (book.lastError != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.88f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "Error",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.28f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = book.format.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
                 }
 
                 Column(
@@ -505,15 +524,25 @@ private fun BookCoverCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                LinearProgressIndicator(
-                    progress = { (item.progress?.percentageComplete ?: 0f).coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent,
-                    trackColor = glassColors.primaryAccent.copy(alpha = 0.14f)
-                )
+                if (book.lastError != null) {
+                    Text(
+                        text = book.lastError,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { (item.progress?.percentageComplete ?: 0f).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent,
+                        trackColor = glassColors.primaryAccent.copy(alpha = 0.14f)
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -14,6 +14,9 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE book_id = :bookId ORDER BY order_index ASC")
     fun observeChaptersForBook(bookId: Long): Flow<List<ChapterEntity>>
 
+    @Query("SELECT * FROM chapters WHERE book_id = :bookId AND order_index = :orderIndex LIMIT 1")
+    suspend fun getChapterByBookAndOrder(bookId: Long, orderIndex: Int): ChapterEntity?
+
     @Query("SELECT COUNT(*) FROM chapters")
     fun observeChapterCount(): Flow<Int>
 

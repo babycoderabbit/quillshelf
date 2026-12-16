@@ -24,4 +24,8 @@ class BookRepositoryImpl @Inject constructor(
 
     override suspend fun getBookByFilePath(filePath: String): Book? =
         bookDao.getBookByFilePath(filePath)?.toDomain()
+
+    override suspend fun updateBookError(bookId: Long, error: String?) {
+        bookDao.updateBookError(bookId, error)
+    }
 }

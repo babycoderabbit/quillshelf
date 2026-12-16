@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Open book left page -->
+    <path
+        android:fillColor="#FFF9F9FE"
+        android:pathData="M28,36 C36,34 46,35 53,40 L53,73 C46,69 36,68 28,70 Z" />
+    <!-- Open book right page -->
+    <path
+        android:fillColor="#FFE8ECF5"
+        android:pathData="M80,36 C72,34 62,35 55,40 L55,73 C62,69 72,68 80,70 Z" />
+    <!-- Book spine -->
+    <path
+        android:fillColor="#FFA7C8FF"
+        android:pathData="M53,40 L55,40 L55,75 L53,75 Z" />
+    <!-- Stylized quill feather -->
+    <path
+        android:fillColor="#FF8FBFA3"
+        android:pathData="M74,24 C63,29 56,41 54,56 L58,56 C62,46 69,36 74,24 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M53.5,56 L56,56 L53,66 Z" />
+</vector>

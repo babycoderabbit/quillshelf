@@ -4,6 +4,7 @@ import com.quillshelf.reader.data.engine.DocumentEngineRegistry
 import com.quillshelf.reader.domain.model.Chapter
 import com.quillshelf.reader.domain.model.ReadingProgress
 import com.quillshelf.reader.domain.model.document.Document
+import com.quillshelf.reader.domain.model.document.DocumentChapter
 import kotlinx.coroutines.flow.firstOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -21,10 +22,35 @@ class DocumentRepositoryImpl @Inject constructor(
             ?: error("Book not found for id=$bookId")
 
         val engine = engineRegistry.getEngine(book.format)
-        val document = engine.parse(book)
+        val parsed = runCatching { engine.parse(book) }
+            .onFailure { throwable ->
+                val message = (throwable.message ?: "Failed to open ${book.format.name} file")
+                    .take(180)
+                bookRepository.updateBookError(book.id, message)
+            }
+            .getOrThrow()
 
-        if (document.hasChapterStructure) {
-            val chapterEntities = document.chapters.map { docChapter ->
+        bookRepository.updateBookError(book.id, null)
+
+        val safeDocument = if (parsed.chapters.isEmpty()) {
+            parsed.copy(
+                chapters = listOf(
+                    DocumentChapter(
+                        title = parsed.title,
+                        orderIndex = 0,
+                        startOffset = 0L,
+                        endOffset = parsed.totalCharacterCount,
+                        blocks = emptyList()
+                    )
+                ),
+                hasChapterStructure = false
+            )
+        } else {
+            parsed
+        }
+
+        if (safeDocument.hasChapterStructure) {
+            val chapterEntities = safeDocument.chapters.map { docChapter ->
                 Chapter(
                     bookId = book.id,
                     chapterTitle = docChapter.title,
@@ -37,7 +63,7 @@ class DocumentRepositoryImpl @Inject constructor(
             chapterRepository.replaceChaptersForBook(book.id, emptyList())
         }
 
-        return document
+        return safeDocument
     }
 
     override suspend fun updateReadingPosition(
