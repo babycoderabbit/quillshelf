@@ -112,6 +112,7 @@ fun ReaderScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var brightnessLevel by remember { mutableFloatStateOf(0.5f) }
+    var hasRestoredPosition by remember(uiState.document?.bookId) { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -127,12 +128,16 @@ fun ReaderScreen(
     }
 
     LaunchedEffect(uiState.document, uiState.initialScrollBlockIndex) {
-        if (uiState.document != null && uiState.initialScrollBlockIndex > 0) {
-            listState.scrollToItem(uiState.initialScrollBlockIndex)
+        if (uiState.document != null) {
+            if (uiState.initialScrollBlockIndex > 0) {
+                listState.scrollToItem(uiState.initialScrollBlockIndex)
+            }
+            hasRestoredPosition = true
         }
     }
 
-    LaunchedEffect(listState) {
+    LaunchedEffect(listState, hasRestoredPosition) {
+        if (!hasRestoredPosition) return@LaunchedEffect
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { index ->

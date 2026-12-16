@@ -8,14 +8,15 @@ import com.quillshelf.reader.data.repository.AnnotationRepository
 import com.quillshelf.reader.data.repository.ChapterRepository
 import com.quillshelf.reader.data.repository.DocumentRepository
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
+import com.quillshelf.reader.di.ApplicationScope
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.AnnotationColor
 import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.document.Document
 import com.quillshelf.reader.domain.model.document.DocumentChapter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,7 +24,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -33,7 +33,8 @@ class ReaderViewModel @Inject constructor(
     private val chapterRepository: ChapterRepository,
     private val readingProgressRepository: ReadingProgressRepository,
     private val annotationRepository: AnnotationRepository,
-    private val readerPreferencesDataStore: ReaderPreferencesDataStore
+    private val readerPreferencesDataStore: ReaderPreferencesDataStore,
+    @ApplicationScope private val applicationScope: CoroutineScope
 ) : ViewModel() {
 
     private val bookId: Long = checkNotNull(savedStateHandle.get<Long>("bookId"))
@@ -61,7 +62,15 @@ class ReaderViewModel @Inject constructor(
             runCatching {
                 val doc = documentRepository.loadDocument(bookId)
                 val savedProgress = readingProgressRepository.observeProgress(bookId).firstOrNull()
-                doc to (savedProgress?.characterOffset ?: 0L)
+                val initialOffset = savedProgress?.characterOffset ?: 0L
+                if (savedProgress == null) {
+                    documentRepository.updateReadingPosition(
+                        bookId = bookId,
+                        characterOffset = initialOffset,
+                        totalCharacterCount = doc.totalCharacterCount
+                    )
+                }
+                doc to initialOffset
             }.onSuccess { (doc, savedOffset) ->
                 val flattened = mutableListOf<ReaderBlockItem>()
                 val chapterStarts = mutableMapOf<Int, Int>()
@@ -304,18 +313,16 @@ class ReaderViewModel @Inject constructor(
 
         val state = _uiState.value
         val doc = state.document
-        viewModelScope.launch {
-            withContext(NonCancellable) {
-                if (elapsedSeconds >= 5L) {
-                    readerPreferencesDataStore.recordReadingSession(elapsedSeconds)
-                }
-                if (doc != null) {
-                    documentRepository.updateReadingPosition(
-                        bookId = bookId,
-                        characterOffset = state.currentOffset,
-                        totalCharacterCount = doc.totalCharacterCount
-                    )
-                }
+        applicationScope.launch {
+            if (elapsedSeconds >= 5L) {
+                readerPreferencesDataStore.recordReadingSession(elapsedSeconds)
+            }
+            if (doc != null) {
+                documentRepository.updateReadingPosition(
+                    bookId = bookId,
+                    characterOffset = state.currentOffset,
+                    totalCharacterCount = doc.totalCharacterCount
+                )
             }
         }
     }
