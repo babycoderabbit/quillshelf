@@ -1,8 +1,5 @@
 package com.quillshelf.reader.ui.library
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,6 +68,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSearchBar
+import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -92,12 +90,6 @@ fun LibraryScreen(
         else -> 4
     }
 
-    val folderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        viewModel.onFolderPicked(uri)
-    }
-
     val allFilesAccessLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
@@ -105,11 +97,7 @@ fun LibraryScreen(
     }
 
     fun launchAllFilesAccessSettings() {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-            Uri.parse("package:${context.packageName}")
-        )
-        allFilesAccessLauncher.launch(intent)
+        allFilesAccessLauncher.launch(createAllFilesAccessIntent(context))
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -150,7 +138,7 @@ fun LibraryScreen(
                     LibraryHeader(
                         scanStatus = uiState.scanStatus,
                         hasPermission = uiState.hasValidPermission,
-                        onPickFolder = { folderPickerLauncher.launch(null) },
+                        onGrantFullAccess = { launchAllFilesAccessSettings() },
                         onRescan = viewModel::onRescanRequested
                     )
                     AnimatedVisibility(
@@ -178,12 +166,10 @@ fun LibraryScreen(
             if (!uiState.hasValidPermission) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     EmptyLibraryGlassCard(
-                        title = "Access Your Books",
-                        subtitle = "Allow scanning your entire phone storage for PDF, EPUB, MOBI, Markdown, TXT, and DOCX books, or pick a single folder.",
-                        actionLabel = "Allow Full Phone Scan",
-                        onAction = { launchAllFilesAccessSettings() },
-                        secondaryActionLabel = "Pick Single Folder",
-                        onSecondaryAction = { folderPickerLauncher.launch(null) }
+                        title = "Access Device Books",
+                        subtitle = "Grant 'All files access' so Quillshelf can automatically find all PDF, EPUB, MOBI, Markdown, TXT, and DOCX books across your phone and SD card.",
+                        actionLabel = "Allow All Files Access",
+                        onAction = { launchAllFilesAccessSettings() }
                     )
                 }
             } else if (uiState.books.isEmpty()) {
@@ -227,7 +213,7 @@ fun LibraryScreen(
 private fun LibraryHeader(
     scanStatus: ScanStatus,
     hasPermission: Boolean,
-    onPickFolder: () -> Unit,
+    onGrantFullAccess: () -> Unit,
     onRescan: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
@@ -257,17 +243,18 @@ private fun LibraryHeader(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LiquidGlassCircleButton(
-                icon = Icons.Rounded.FolderOpen,
-                contentDescription = "Change Library Folder",
-                onClick = onPickFolder,
-                size = 40.dp,
-                tint = glassColors.primaryAccent
-            )
-            if (hasPermission) {
+            if (!hasPermission) {
+                LiquidGlassCircleButton(
+                    icon = Icons.Rounded.FolderOpen,
+                    contentDescription = "Allow All Files Access",
+                    onClick = onGrantFullAccess,
+                    size = 40.dp,
+                    tint = glassColors.primaryAccent
+                )
+            } else {
                 LiquidGlassCircleButton(
                     icon = Icons.Rounded.Refresh,
-                    contentDescription = "Rescan Library",
+                    contentDescription = "Rescan Device",
                     onClick = { if (scanStatus !is ScanStatus.Scanning) onRescan() },
                     size = 40.dp,
                     tint = glassColors.primaryAccent

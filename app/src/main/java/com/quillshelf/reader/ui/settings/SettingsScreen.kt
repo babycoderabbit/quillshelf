@@ -1,8 +1,5 @@
 package com.quillshelf.reader.ui.settings
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -56,6 +53,7 @@ import com.quillshelf.reader.ui.components.ComingSoonBadge
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
+import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -87,11 +85,7 @@ fun SettingsScreen(
         if (viewModel.isAllFilesAccessGranted()) {
             viewModel.enableFullDeviceScan()
         } else {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            )
-            allFilesAccessLauncher.launch(intent)
+            allFilesAccessLauncher.launch(createAllFilesAccessIntent(context))
         }
     }
 
@@ -460,7 +454,7 @@ private fun StorageSettingsPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onChangeFolder)
+                    .clickable(onClick = onScanEntirePhone)
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -508,7 +502,7 @@ private fun StorageSettingsPanel(
                     Text(if (isFullDevice) "Full Phone Active" else "Scan Entire Phone")
                 }
                 OutlinedButton(onClick = onChangeFolder) {
-                    Text("Pick Folder")
+                    Text("Pick Subfolder")
                 }
             }
 

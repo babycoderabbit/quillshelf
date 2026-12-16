@@ -3,6 +3,7 @@ package com.quillshelf.reader.data.saf
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import com.quillshelf.reader.di.IoDispatcher
 import com.quillshelf.reader.domain.model.BookFormat
@@ -26,8 +27,24 @@ class SafDocumentScannerImpl @Inject constructor(
     override suspend fun scanTree(treeUriString: String): List<DiscoveredDocument> =
         withContext(ioDispatcher) {
             if (treeUriString == SafLibraryManager.FULL_DEVICE_SCAN_URI) {
-                val rootDir = Environment.getExternalStorageDirectory()
-                return@withContext scanFileDirectory(rootDir)
+                val storageManager = context.getSystemService(StorageManager::class.java)
+                val volumeDirs = storageManager?.storageVolumes
+                    ?.mapNotNull { it.directory }
+                    ?.filter { it.exists() && it.canRead() }
+                    .orEmpty()
+                val roots = volumeDirs.ifEmpty {
+                    listOf(Environment.getExternalStorageDirectory())
+                }
+                val seenUris = HashSet<String>()
+                val allDiscovered = mutableListOf<DiscoveredDocument>()
+                for (rootDir in roots) {
+                    for (doc in scanFileDirectory(rootDir)) {
+                        if (seenUris.add(doc.documentUri)) {
+                            allDiscovered.add(doc)
+                        }
+                    }
+                }
+                return@withContext allDiscovered
             }
 
             val treeUri = Uri.parse(treeUriString)

@@ -137,7 +137,7 @@ class LibraryViewModel @Inject constructor(
 
     fun refreshPermissionState() {
         permissionRefreshTrigger.value++
-        if (libraryRootRepository.isAllFilesAccessGranted() && uiState.value.libraryRootUri == null) {
+        if (libraryRootRepository.isAllFilesAccessGranted() && !uiState.value.hasValidPermission) {
             viewModelScope.launch {
                 libraryRootRepository.enableFullDeviceScan()
             }
