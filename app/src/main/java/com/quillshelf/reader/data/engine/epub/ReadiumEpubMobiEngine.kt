@@ -1,0 +1,173 @@
+package com.quillshelf.reader.data.engine.epub
+
+import android.content.Context
+import com.quillshelf.reader.data.engine.DocumentEngine
+import com.quillshelf.reader.data.engine.DocumentInputSource
+import com.quillshelf.reader.data.engine.common.HtmlToBlocksConverter
+import com.quillshelf.reader.di.IoDispatcher
+import com.quillshelf.reader.domain.model.Book
+import com.quillshelf.reader.domain.model.BookFormat
+import com.quillshelf.reader.domain.model.document.Document
+import com.quillshelf.reader.domain.model.document.DocumentChapter
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+import org.readium.r2.shared.publication.Link
+import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.util.AbsoluteUrl
+import org.readium.r2.shared.util.asset.AssetRetriever
+import org.readium.r2.shared.util.getOrElse
+import org.readium.r2.shared.util.http.DefaultHttpClient
+import org.readium.r2.streamer.PublicationOpener
+import org.readium.r2.streamer.parser.epub.EpubParser
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class ReadiumEpubMobiEngine @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val inputSource: DocumentInputSource,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher
+) : DocumentEngine {
+
+    override val supportedFormats: Set<BookFormat> = setOf(BookFormat.EPUB, BookFormat.MOBI)
+
+    private val httpClient by lazy { DefaultHttpClient() }
+
+    private val assetRetriever by lazy {
+        AssetRetriever(
+            contentResolver = context.contentResolver,
+            httpClient = httpClient
+        )
+    }
+
+    private val publicationOpener by lazy {
+        PublicationOpener(
+            publicationParser = EpubParser(httpClient = httpClient)
+        )
+    }
+
+    override suspend fun parse(book: Book): Document = withContext(ioDispatcher) {
+        val readiumDoc = runCatching { tryParseWithReadium(book) }.getOrNull()
+        if (readiumDoc != null) {
+            return@withContext readiumDoc
+        }
+
+        if (book.format == BookFormat.MOBI) {
+            val bytes = inputSource.readBytes(book.filePath)
+            return@withContext MobiBinaryParser.parse(
+                bookId = book.id,
+                fallbackTitle = book.title,
+                fallbackAuthor = book.author,
+                bytes = bytes
+            )
+        }
+
+        error("Failed to open ${book.format.name} document with Readium: ${book.filePath}")
+    }
+
+    private suspend fun tryParseWithReadium(book: Book): Document? {
+        val absoluteUrl = AbsoluteUrl(book.filePath) ?: return null
+        val asset = assetRetriever.retrieve(absoluteUrl).getOrElse { return null }
+        val publication = publicationOpener.open(
+            asset = asset,
+            allowUserInteraction = false
+        ).getOrElse { return null }
+
+        return try {
+            extractDocumentFromPublication(publication, book)
+        } finally {
+            publication.close()
+        }
+    }
+
+    private suspend fun extractDocumentFromPublication(
+        publication: Publication,
+        book: Book
+    ): Document {
+        val resolvedTitle = publication.metadata.title?.trim()?.ifEmpty { null } ?: book.title
+        val resolvedAuthor = publication.metadata.authors
+            .mapNotNull { it.name.trim().ifEmpty { null } }
+            .joinToString(", ")
+            .ifEmpty { null } ?: book.author
+
+        val tocTitlesByHref = flattenTocTitles(publication.tableOfContents)
+        val chapters = mutableListOf<DocumentChapter>()
+        var currentOffset = 0L
+
+        for ((index, link) in publication.readingOrder.withIndex()) {
+            val html = publication.get(link)?.use { resource ->
+                resource.read().getOrNull()?.decodeToString()
+            }.orEmpty()
+
+            if (html.isBlank()) continue
+            val blocks = HtmlToBlocksConverter.convert(html, initialOffset = currentOffset)
+            if (blocks.isEmpty()) continue
+
+            val normalizedHref = normalizeHref(link.href.toString())
+            val chapterTitle = tocTitlesByHref[normalizedHref]
+                ?: link.title?.trim()?.ifEmpty { null }
+                ?: "Chapter ${chapters.size + 1}"
+
+            val startOffset = blocks.first().startOffset
+            val lastBlock = blocks.last()
+            val endOffset = lastBlock.startOffset + lastBlock.text.length
+
+            chapters.add(
+                DocumentChapter(
+                    title = chapterTitle,
+                    orderIndex = chapters.size,
+                    startOffset = startOffset,
+                    endOffset = endOffset,
+                    blocks = blocks
+                )
+            )
+            currentOffset = endOffset + 2L
+        }
+
+        if (chapters.isEmpty()) {
+            chapters.add(
+                DocumentChapter(
+                    title = resolvedTitle,
+                    orderIndex = 0,
+                    startOffset = 0L,
+                    endOffset = 0L,
+                    blocks = emptyList()
+                )
+            )
+        }
+
+        val totalChars = chapters.last().endOffset
+        return Document(
+            bookId = book.id,
+            title = resolvedTitle,
+            author = resolvedAuthor,
+            format = book.format,
+            chapters = chapters,
+            totalCharacterCount = totalChars,
+            hasChapterStructure = true
+        )
+    }
+
+    private fun flattenTocTitles(tocLinks: List<Link>): Map<String, String> {
+        val map = linkedMapOf<String, String>()
+        fun walk(links: List<Link>) {
+            for (link in links) {
+                val title = link.title?.trim().orEmpty()
+                val href = normalizeHref(link.href.toString())
+                if (title.isNotEmpty() && href.isNotEmpty() && href !in map) {
+                    map[href] = title
+                }
+                if (link.children.isNotEmpty()) {
+                    walk(link.children)
+                }
+            }
+        }
+        walk(tocLinks)
+        return map
+    }
+
+    private fun normalizeHref(href: String): String {
+        return href.substringBefore('#').trimStart('/')
+    }
+}

@@ -1,0 +1,29 @@
+package com.quillshelf.reader.data.engine
+
+import android.content.Context
+import android.net.Uri
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.InputStream
+import javax.inject.Inject
+import javax.inject.Singleton
+
+interface DocumentInputSource {
+    fun openInputStream(uriString: String): InputStream?
+    fun readBytes(uriString: String): ByteArray
+}
+
+@Singleton
+class SafDocumentInputSource @Inject constructor(
+    @ApplicationContext private val context: Context
+) : DocumentInputSource {
+
+    override fun openInputStream(uriString: String): InputStream? {
+        val uri = Uri.parse(uriString)
+        return context.contentResolver.openInputStream(uri)
+    }
+
+    override fun readBytes(uriString: String): ByteArray {
+        return openInputStream(uriString)?.use { it.readBytes() }
+            ?: error("Unable to open input stream for URI: $uriString")
+    }
+}

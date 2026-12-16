@@ -3,6 +3,7 @@ package com.quillshelf.reader.ui.diagnostic
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -116,8 +117,34 @@ fun LibraryDiagnosticScreen(
 
             HorizontalDivider()
 
+            if (uiState.isParsingDocument) {
+                Text(
+                    text = "Parsing document...",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            } else if (uiState.parseError != null) {
+                Text(
+                    text = "Parse Error: ${uiState.parseError}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            } else if (uiState.parsedDocument != null) {
+                val doc = uiState.parsedDocument!!
+                Text(
+                    text = "Parsed: ${doc.title} [${doc.format.name}] — ${doc.chapters.size} chapter(s), ${doc.totalCharacterCount} chars (structured=${doc.hasChapterStructure})",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                val previewTitles = doc.chapters.take(5).joinToString(" | ") { "${it.orderIndex + 1}. ${it.title}" }
+                if (previewTitles.isNotEmpty()) {
+                    Text(
+                        text = "Chapters: $previewTitles",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+
             Text(
-                text = "Discovered Books (${uiState.books.size})",
+                text = "Discovered Books (${uiState.books.size}) — tap a book to test engine parsing",
                 style = MaterialTheme.typography.titleMedium
             )
 
@@ -137,7 +164,8 @@ fun LibraryDiagnosticScreen(
                     ) { book ->
                         DiagnosticBookRow(
                             book = book,
-                            formattedSize = Formatter.formatShortFileSize(context, book.fileSizeBytes)
+                            formattedSize = Formatter.formatShortFileSize(context, book.fileSizeBytes),
+                            onClick = { viewModel.onInspectBook(book) }
                         )
                     }
                 }
@@ -149,11 +177,13 @@ fun LibraryDiagnosticScreen(
 @Composable
 private fun DiagnosticBookRow(
     book: Book,
-    formattedSize: String
+    formattedSize: String,
+    onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(vertical = 4.dp)
     ) {
         Text(
