@@ -25,17 +25,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,7 +72,9 @@ import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.document.BlockType
 import com.quillshelf.reader.domain.model.document.DocumentBlock
 import com.quillshelf.reader.domain.model.document.TextStyleType
+import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
+import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
 import com.quillshelf.reader.ui.components.readingBackdropBlur
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
@@ -203,9 +207,9 @@ fun ReaderScreen(
                 modifier = Modifier
                     .widthIn(max = 720.dp)
                     .fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = CircleShape,
                 tintAlpha = 0.72f,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -288,54 +292,48 @@ fun ReaderScreen(
                         modifier = Modifier
                             .widthIn(max = if (isTablet) 460.dp else 360.dp)
                             .fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                        shape = RoundedCornerShape(26.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Font Size (${uiState.settings.fontSizeSp.toInt()}sp)",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "Font Size (${uiState.settings.fontSizeSp.toInt()} sp)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
                                     color = glassColors.textPrimary
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(
-                                        selected = false,
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    LiquidGlassCircleButton(
+                                        icon = Icons.Rounded.Remove,
+                                        contentDescription = "Decrease font size",
                                         onClick = { viewModel.adjustFontSize(-1f) },
-                                        label = { Text("A-") }
+                                        size = 36.dp
                                     )
-                                    FilterChip(
-                                        selected = false,
+                                    LiquidGlassCircleButton(
+                                        icon = Icons.Rounded.Add,
+                                        contentDescription = "Increase font size",
                                         onClick = { viewModel.adjustFontSize(1f) },
-                                        label = { Text("A+") }
+                                        size = 36.dp
                                     )
                                 }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                ReaderFontFamily.entries.forEach { family ->
-                                    FilterChip(
-                                        selected = uiState.settings.fontFamily == family,
-                                        onClick = { viewModel.setFontFamily(family) },
-                                        label = {
-                                            Text(
-                                                when (family) {
-                                                    ReaderFontFamily.SERIF -> "Serif"
-                                                    ReaderFontFamily.SANS_SERIF -> "Sans"
-                                                    ReaderFontFamily.MONOSPACE -> "Mono"
-                                                }
-                                            )
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
+                            LiquidGlassSegmentedControl(
+                                options = ReaderFontFamily.entries,
+                                selectedOption = uiState.settings.fontFamily,
+                                labelProvider = { family ->
+                                    when (family) {
+                                        ReaderFontFamily.SERIF -> "Serif"
+                                        ReaderFontFamily.SANS_SERIF -> "Sans"
+                                        ReaderFontFamily.MONOSPACE -> "Mono"
+                                    }
+                                },
+                                onOptionSelected = viewModel::setFontFamily
+                            )
                         }
                     }
                 }
@@ -344,8 +342,9 @@ fun ReaderScreen(
                     modifier = Modifier
                         .widthIn(max = if (isTablet) 520.dp else 400.dp)
                         .fillMaxWidth(),
-                    shape = RoundedCornerShape(30.dp),
+                    shape = CircleShape,
                     tintAlpha = 0.74f,
+                    shadowElevation = 12.dp,
                     contentPadding = PaddingValues(
                         horizontal = if (isTablet) 24.dp else 10.dp,
                         vertical = 6.dp

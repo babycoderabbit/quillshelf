@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
@@ -44,13 +45,13 @@ fun StatsScreen(
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(glassColors.background)
-            .statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter
+    LiquidGlassBackdrop(
+        modifier = Modifier.statusBarsPadding()
     ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -233,6 +234,7 @@ fun StatsScreen(
                 }
             }
         }
+    }
     }
 }
 

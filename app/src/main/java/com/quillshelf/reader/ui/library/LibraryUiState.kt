@@ -19,6 +19,9 @@ data class LibraryUiState(
     val shouldPromptFolderPicker: Boolean = false,
     val scanStatus: ScanStatus = ScanStatus.Idle,
     val books: List<BookWithProgress> = emptyList(),
+    val filteredBooks: List<BookWithProgress> = emptyList(),
     val currentBook: BookWithProgress? = null,
-    val readingStats: ReadingStats = ReadingStats()
+    val readingStats: ReadingStats = ReadingStats(),
+    val searchQuery: String = "",
+    val isSearchVisible: Boolean = false
 )

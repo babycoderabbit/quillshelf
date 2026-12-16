@@ -27,6 +27,8 @@ class LibraryViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val hasDismissedInitialPrompt = MutableStateFlow(false)
+    private val searchQuery = MutableStateFlow("")
+    private val isSearchVisible = MutableStateFlow(false)
 
     private val configFlow = combine(
         libraryRootRepository.libraryRootUri,
@@ -61,18 +63,36 @@ class LibraryViewModel @Inject constructor(
         )
     }
 
+    private val searchFlow = combine(searchQuery, isSearchVisible) { query, visible ->
+        query to visible
+    }
+
     val uiState: StateFlow<LibraryUiState> = combine(
         configFlow,
-        booksAndProgressFlow
-    ) { config, content ->
+        booksAndProgressFlow,
+        searchFlow
+    ) { config, content, (query, searchOpen) ->
+        val trimmed = query.trim()
+        val filtered = if (trimmed.isEmpty()) {
+            content.books
+        } else {
+            content.books.filter { item ->
+                item.book.title.contains(trimmed, ignoreCase = true) ||
+                    (item.book.author?.contains(trimmed, ignoreCase = true) == true) ||
+                    item.book.format.name.contains(trimmed, ignoreCase = true)
+            }
+        }
         LibraryUiState(
             libraryRootUri = config.rootUri,
             hasValidPermission = config.hasPermission,
             shouldPromptFolderPicker = config.shouldPrompt,
             scanStatus = config.scanStatus,
             books = content.books,
+            filteredBooks = filtered,
             currentBook = content.currentBook,
-            readingStats = content.stats
+            readingStats = content.stats,
+            searchQuery = query,
+            isSearchVisible = searchOpen
         )
     }.stateIn(
         scope = viewModelScope,
@@ -99,6 +119,19 @@ class LibraryViewModel @Inject constructor(
 
     fun onRescanRequested() {
         libraryRootRepository.triggerManualScan()
+    }
+
+    fun openSearch() {
+        isSearchVisible.value = true
+    }
+
+    fun closeSearch() {
+        isSearchVisible.value = false
+        searchQuery.value = ""
+    }
+
+    fun onSearchQueryChanged(query: String) {
+        searchQuery.value = query
     }
 
     private data class ConfigSnapshot(

@@ -3,6 +3,11 @@ package com.quillshelf.reader.ui.library
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,13 +59,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.ReadingStats
 import com.quillshelf.reader.domain.model.ScanStatus
+import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
+import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
+import com.quillshelf.reader.ui.components.LiquidGlassSearchBar
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
 @Composable
 fun LibraryScreen(
     onOpenBook: (Long) -> Unit,
+    searchTriggerCount: Int = 0,
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -85,11 +94,14 @@ fun LibraryScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(glassColors.background)
-            .statusBarsPadding()
+    LaunchedEffect(searchTriggerCount) {
+        if (searchTriggerCount > 0) {
+            viewModel.openSearch()
+        }
+    }
+
+    LiquidGlassBackdrop(
+        modifier = Modifier.statusBarsPadding()
     ) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount),
@@ -104,12 +116,25 @@ fun LibraryScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                LibraryHeader(
-                    scanStatus = uiState.scanStatus,
-                    hasPermission = uiState.hasValidPermission,
-                    onPickFolder = { folderPickerLauncher.launch(null) },
-                    onRescan = viewModel::onRescanRequested
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LibraryHeader(
+                        scanStatus = uiState.scanStatus,
+                        hasPermission = uiState.hasValidPermission,
+                        onPickFolder = { folderPickerLauncher.launch(null) },
+                        onRescan = viewModel::onRescanRequested
+                    )
+                    AnimatedVisibility(
+                        visible = uiState.isSearchVisible,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        LiquidGlassSearchBar(
+                            query = uiState.searchQuery,
+                            onQueryChange = viewModel::onSearchQueryChanged,
+                            onClose = viewModel::closeSearch
+                        )
+                    }
+                }
             }
 
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -142,9 +167,18 @@ fun LibraryScreen(
                         onAction = viewModel::onRescanRequested
                     )
                 }
+            } else if (uiState.filteredBooks.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyLibraryGlassCard(
+                        title = "No matching books",
+                        subtitle = "Try a different search term or clear the filter.",
+                        actionLabel = "Clear Search",
+                        onAction = viewModel::closeSearch
+                    )
+                }
             } else {
                 items(
-                    items = uiState.books,
+                    items = uiState.filteredBooks,
                     key = { it.book.id }
                 ) { item ->
                     BookCoverCard(
@@ -190,25 +224,22 @@ private fun LibraryHeader(
             )
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IconButton(onClick = onPickFolder) {
-                Icon(
-                    imageVector = Icons.Rounded.FolderOpen,
-                    contentDescription = "Change Library Folder",
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LiquidGlassCircleButton(
+                icon = Icons.Rounded.FolderOpen,
+                contentDescription = "Change Library Folder",
+                onClick = onPickFolder,
+                size = 40.dp,
+                tint = glassColors.primaryAccent
+            )
+            if (hasPermission) {
+                LiquidGlassCircleButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Rescan Library",
+                    onClick = { if (scanStatus !is ScanStatus.Scanning) onRescan() },
+                    size = 40.dp,
                     tint = glassColors.primaryAccent
                 )
-            }
-            if (hasPermission) {
-                IconButton(
-                    onClick = onRescan,
-                    enabled = scanStatus !is ScanStatus.Scanning
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Rescan Library",
-                        tint = glassColors.primaryAccent
-                    )
-                }
             }
         }
     }

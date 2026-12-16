@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,7 +45,9 @@ import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.ScanStatus
 import com.quillshelf.reader.domain.model.ThemeMode
 import com.quillshelf.reader.ui.components.ComingSoonBadge
+import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
+import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -65,13 +66,13 @@ fun SettingsScreen(
         viewModel.onFolderPicked(uri)
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(glassColors.background)
-            .statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter
+    LiquidGlassBackdrop(
+        modifier = Modifier.statusBarsPadding()
     ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -133,6 +134,7 @@ fun SettingsScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -208,27 +210,18 @@ private fun TextSettingsPanel(
                     style = MaterialTheme.typography.bodyMedium,
                     color = glassColors.textPrimary
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ReaderFontFamily.entries.forEach { family ->
-                        FilterChip(
-                            selected = uiState.settings.fontFamily == family,
-                            onClick = { viewModel.setFontFamily(family) },
-                            label = {
-                                Text(
-                                    text = when (family) {
-                                        ReaderFontFamily.SERIF -> "Serif"
-                                        ReaderFontFamily.SANS_SERIF -> "Sans"
-                                        ReaderFontFamily.MONOSPACE -> "Mono"
-                                    }
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
+                LiquidGlassSegmentedControl(
+                    options = ReaderFontFamily.entries,
+                    selectedOption = uiState.settings.fontFamily,
+                    labelProvider = { family ->
+                        when (family) {
+                            ReaderFontFamily.SERIF -> "Serif"
+                            ReaderFontFamily.SANS_SERIF -> "Sans"
+                            ReaderFontFamily.MONOSPACE -> "Mono"
+                        }
+                    },
+                    onOptionSelected = viewModel::setFontFamily
+                )
             }
         }
     }
@@ -259,27 +252,18 @@ private fun AppearanceSettingsPanel(
                     style = MaterialTheme.typography.bodyMedium,
                     color = glassColors.textPrimary
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = uiState.settings.themeMode == mode,
-                            onClick = { viewModel.setThemeMode(mode) },
-                            label = {
-                                Text(
-                                    when (mode) {
-                                        ThemeMode.SYSTEM -> "System"
-                                        ThemeMode.LIGHT -> "Light"
-                                        ThemeMode.DARK -> "Dark"
-                                    }
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
+                LiquidGlassSegmentedControl(
+                    options = ThemeMode.entries,
+                    selectedOption = uiState.settings.themeMode,
+                    labelProvider = { mode ->
+                        when (mode) {
+                            ThemeMode.SYSTEM -> "System"
+                            ThemeMode.LIGHT -> "Light"
+                            ThemeMode.DARK -> "Dark"
+                        }
+                    },
+                    onOptionSelected = viewModel::setThemeMode
+                )
             }
 
             Row(

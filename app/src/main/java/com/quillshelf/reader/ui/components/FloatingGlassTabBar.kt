@@ -12,10 +12,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,73 +43,95 @@ enum class TopLevelTab(
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
 }
 
+/**
+ * Apple iOS 26/27 split floating Liquid Glass tab bar:
+ * - Main capsule with inner frosted selection pill around the active tab
+ * - Detached circular Liquid Glass Search orb on the right
+ */
 @Composable
 fun FloatingGlassTabBar(
     currentRoute: String?,
     onTabSelected: (TopLevelTab) -> Unit,
+    onSearchClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
 
+    val activePillBg = if (glassColors.isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.07f)
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = if (isTablet) 32.dp else 20.dp, vertical = 14.dp),
+            .padding(horizontal = if (isTablet) 32.dp else 18.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        LiquidGlassPanel(
+        Row(
             modifier = Modifier
                 .then(
-                    if (isTablet) Modifier.widthIn(max = 420.dp).fillMaxWidth()
+                    if (isTablet) Modifier.widthIn(max = 480.dp).fillMaxWidth()
                     else Modifier.fillMaxWidth()
                 ),
-            shape = RoundedCornerShape(32.dp),
-            tintAlpha = 0.72f,
-            blurRadius = 24.dp,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+            LiquidGlassPanel(
+                modifier = Modifier.weight(1f),
+                shape = CircleShape,
+                tintAlpha = 0.72f,
+                blurRadius = 24.dp,
+                shadowElevation = 12.dp,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
             ) {
-                TopLevelTab.entries.forEach { tab ->
-                    val selected = currentRoute == tab.route
-                    val tint = if (selected) glassColors.primaryAccent else glassColors.textSecondary
-                    val pillBg = if (selected) {
-                        glassColors.primaryAccent.copy(alpha = 0.14f)
-                    } else {
-                        Color.Transparent
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TopLevelTab.entries.forEach { tab ->
+                        val selected = currentRoute == tab.route
+                        val tint = if (selected) glassColors.primaryAccent else glassColors.textPrimary.copy(alpha = 0.75f)
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(pillBg)
-                            .clickable { onTabSelected(tab) }
-                            .padding(vertical = 8.dp, horizontal = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = tint
-                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(if (selected) activePillBg else Color.Transparent)
+                                .clickable { onTabSelected(tab) }
+                                .padding(vertical = 7.dp, horizontal = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = tint
+                            )
+                        }
                     }
                 }
             }
+
+            LiquidGlassCircleButton(
+                icon = Icons.Rounded.Search,
+                contentDescription = "Search Library",
+                onClick = onSearchClick,
+                size = 56.dp,
+                tint = glassColors.textPrimary
+            )
         }
     }
 }

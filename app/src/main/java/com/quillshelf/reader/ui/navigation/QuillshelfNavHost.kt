@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -25,6 +28,7 @@ fun QuillshelfNavHost() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    var searchTriggerCount by remember { mutableIntStateOf(0) }
 
     val showBottomTabBar = currentRoute in TopLevelTab.entries.map { it.route }
 
@@ -38,7 +42,8 @@ fun QuillshelfNavHost() {
                 LibraryScreen(
                     onOpenBook = { bookId ->
                         navController.navigate("reader/$bookId")
-                    }
+                    },
+                    searchTriggerCount = searchTriggerCount
                 )
             }
 
@@ -80,6 +85,18 @@ fun QuillshelfNavHost() {
                         launchSingleTop = true
                         restoreState = true
                     }
+                },
+                onSearchClick = {
+                    if (currentRoute != TopLevelTab.LIBRARY.route) {
+                        navController.navigate(TopLevelTab.LIBRARY.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                    searchTriggerCount++
                 },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
