@@ -43,7 +43,7 @@ class ReadiumEpubMobiEngine @Inject constructor(
 
     private val publicationOpener by lazy {
         PublicationOpener(
-            publicationParser = EpubParser(httpClient = httpClient)
+            publicationParser = EpubParser()
         )
     }
 
@@ -96,9 +96,16 @@ class ReadiumEpubMobiEngine @Inject constructor(
         var currentOffset = 0L
 
         for ((index, link) in publication.readingOrder.withIndex()) {
-            val html = publication.get(link)?.use { resource ->
-                resource.read().getOrNull()?.decodeToString()
-            }.orEmpty()
+            val resource = publication.get(link)
+            val html = if (resource != null) {
+                try {
+                    resource.read().getOrNull()?.decodeToString().orEmpty()
+                } finally {
+                    resource.close()
+                }
+            } else {
+                ""
+            }
 
             if (html.isBlank()) continue
             val blocks = HtmlToBlocksConverter.convert(html, initialOffset = currentOffset)

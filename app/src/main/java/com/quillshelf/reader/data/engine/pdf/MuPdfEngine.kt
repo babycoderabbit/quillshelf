@@ -11,7 +11,6 @@ import com.artifex.mupdf.fitz.Quad
 import com.artifex.mupdf.fitz.Rect
 import com.artifex.mupdf.fitz.StructuredText
 import com.artifex.mupdf.fitz.StructuredTextWalker
-import com.artifex.mupdf.fitz.VectorInfo
 import com.artifex.mupdf.fitz.android.AndroidDrawDevice
 import com.quillshelf.reader.data.engine.DocumentEngine
 import com.quillshelf.reader.data.engine.DocumentInputSource
@@ -222,7 +221,7 @@ class MuPdfEngine @Inject constructor(
 
             override fun endStruct() = Unit
 
-            override fun onVector(bbox: Rect?, info: VectorInfo?, argb: Int) = Unit
+            override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) = Unit
         })
     }
 
