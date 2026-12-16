@@ -56,8 +56,10 @@ fun LiquidGlassBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val glassColors = LocalGlassColors.current
-    val primaryGlow = glassColors.primaryAccent.copy(alpha = if (glassColors.isDark) 0.14f else 0.10f)
-    val secondaryGlow = glassColors.secondaryTint.copy(alpha = if (glassColors.isDark) 0.10f else 0.08f)
+    val primaryGlow = glassColors.primaryAccent.copy(alpha = if (glassColors.isDark) 0.28f else 0.22f)
+    val secondaryGlow = glassColors.secondaryTint.copy(alpha = if (glassColors.isDark) 0.24f else 0.20f)
+    val violetGlow = Color(0xFF7B68EE).copy(alpha = if (glassColors.isDark) 0.18f else 0.14f)
+    val warmGlow = Color(0xFFE09F67).copy(alpha = if (glassColors.isDark) 0.14f else 0.12f)
 
     Box(
         modifier = modifier
@@ -68,14 +70,28 @@ fun LiquidGlassBackdrop(
                     brush = Brush.radialGradient(
                         colors = listOf(primaryGlow, Color.Transparent),
                         center = Offset(size.width * 0.15f, size.height * 0.10f),
-                        radius = size.maxDimension * 0.55f
+                        radius = size.maxDimension * 0.58f
+                    )
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(violetGlow, Color.Transparent),
+                        center = Offset(size.width * 0.85f, size.height * 0.22f),
+                        radius = size.maxDimension * 0.48f
                     )
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(secondaryGlow, Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.78f),
-                        radius = size.maxDimension * 0.50f
+                        center = Offset(size.width * 0.82f, size.height * 0.78f),
+                        radius = size.maxDimension * 0.55f
+                    )
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(warmGlow, Color.Transparent),
+                        center = Offset(size.width * 0.18f, size.height * 0.65f),
+                        radius = size.maxDimension * 0.44f
                     )
                 )
             },

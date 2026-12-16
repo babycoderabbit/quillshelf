@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -353,7 +356,18 @@ private fun ReadingFeaturesPanel() {
                         color = glassColors.textSecondary
                     )
                 }
-                ComingSoonBadge(text = "Coming in v2")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ComingSoonBadge(text = "Coming in v2")
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = glassColors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
@@ -375,7 +389,18 @@ private fun ReadingFeaturesPanel() {
                         color = glassColors.textSecondary
                     )
                 }
-                ComingSoonBadge(text = "Coming in v2")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ComingSoonBadge(text = "Coming in v2")
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = glassColors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
@@ -401,20 +426,42 @@ private fun StorageSettingsPanel(
                 color = glassColors.textPrimary
             )
 
-            Text(
-                text = "Permission: ${if (uiState.hasValidPermission) "Granted (${uiState.indexedBookCount} books)" else "Missing or revoked"}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (uiState.hasValidPermission) glassColors.secondaryTint else MaterialTheme.colorScheme.error
-            )
-
-            Text(
-                text = uiState.libraryRootUri ?: "No library folder selected",
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                color = glassColors.textSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onChangeFolder)
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Library Folder",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glassColors.textPrimary
+                    )
+                    Text(
+                        text = "Permission: ${if (uiState.hasValidPermission) "Granted (${uiState.indexedBookCount} books)" else "Missing or revoked"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (uiState.hasValidPermission) glassColors.secondaryTint else MaterialTheme.colorScheme.error
+                    )
+                    Text(
+                        text = uiState.libraryRootUri ?: "No library folder selected",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = glassColors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Select folder",
+                    tint = glassColors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -453,7 +500,18 @@ private fun StorageSettingsPanel(
                         color = glassColors.textSecondary
                     )
                 }
-                ComingSoonBadge(text = "Coming in v1.1")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ComingSoonBadge(text = "Coming in v1.1")
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = glassColors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
