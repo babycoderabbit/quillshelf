@@ -46,7 +46,7 @@ jobs:
           QUILLSHELF_KEY_PASSWORD: ${{ secrets.QUILLSHELF_KEY_PASSWORD }}
           QUILLSHELF_KEYSTORE_BASE64: ${{ secrets.QUILLSHELF_KEYSTORE_BASE64 }}
         run: |
-          echo "$QUILLSHELF_KEYSTORE_BASE64" | base64 --decode > /tmp/quillshelf-release.p12
+          printf '%s' "$QUILLSHELF_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > /tmp/quillshelf-release.p12
           gradle testDebugUnitTest assembleRelease --stacktrace
           rm -f /tmp/quillshelf-release.p12
 
