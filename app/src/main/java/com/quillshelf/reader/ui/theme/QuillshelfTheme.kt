@@ -1,0 +1,113 @@
+package com.quillshelf.reader.ui.theme
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import com.quillshelf.reader.domain.model.AccentPreset
+import com.quillshelf.reader.domain.model.ThemeMode
+
+@Immutable
+data class QuillshelfGlassColors(
+    val background: Color,
+    val glassTint: Color,
+    val primaryAccent: Color,
+    val secondaryTint: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val isDark: Boolean
+)
+
+val LocalGlassColors = staticCompositionLocalOf {
+    QuillshelfGlassColors(
+        background = LightBackground,
+        glassTint = LightGlassTint,
+        primaryAccent = LightPrimaryAccent,
+        secondaryTint = LightSecondaryTint,
+        textPrimary = LightText,
+        textSecondary = LightTextSecondary,
+        isDark = false
+    )
+}
+
+val LocalWindowWidthSizeClass = staticCompositionLocalOf {
+    WindowWidthSizeClass.Compact
+}
+
+@Composable
+fun QuillshelfTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    accentPreset: AccentPreset = AccentPreset.OCEAN,
+    content: @Composable () -> Unit
+) {
+    val isDark = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
+    val primaryAccent = Color(if (isDark) accentPreset.darkHex else accentPreset.lightHex)
+
+    val glassColors = if (isDark) {
+        QuillshelfGlassColors(
+            background = DarkBackground,
+            glassTint = DarkGlassTint,
+            primaryAccent = primaryAccent,
+            secondaryTint = DarkSecondaryTint,
+            textPrimary = DarkText,
+            textSecondary = DarkTextSecondary,
+            isDark = true
+        )
+    } else {
+        QuillshelfGlassColors(
+            background = LightBackground,
+            glassTint = LightGlassTint,
+            primaryAccent = primaryAccent,
+            secondaryTint = LightSecondaryTint,
+            textPrimary = LightText,
+            textSecondary = LightTextSecondary,
+            isDark = false
+        )
+    }
+
+    val colorScheme = if (isDark) {
+        darkColorScheme(
+            primary = glassColors.primaryAccent,
+            onPrimary = DarkBackground,
+            secondary = glassColors.secondaryTint,
+            onSecondary = DarkBackground,
+            background = DarkBackground,
+            onBackground = DarkText,
+            surface = DarkGlassTint,
+            onSurface = DarkText,
+            surfaceVariant = DarkGlassTint,
+            onSurfaceVariant = DarkTextSecondary
+        )
+    } else {
+        lightColorScheme(
+            primary = glassColors.primaryAccent,
+            onPrimary = Color.White,
+            secondary = glassColors.secondaryTint,
+            onSecondary = Color.White,
+            background = LightBackground,
+            onBackground = LightText,
+            surface = LightGlassTint,
+            onSurface = LightText,
+            surfaceVariant = LightGlassTint,
+            onSurfaceVariant = LightTextSecondary
+        )
+    }
+
+    CompositionLocalProvider(LocalGlassColors provides glassColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            content = content
+        )
+    }
+}
