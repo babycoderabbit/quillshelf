@@ -10,7 +10,9 @@ interface LibraryRootRepository {
     val hasValidPermission: Flow<Boolean>
     val scanStatus: Flow<ScanStatus>
 
+    fun isAllFilesAccessGranted(): Boolean
     suspend fun setLibraryRoot(treeUri: Uri)
+    suspend fun enableFullDeviceScan()
     fun triggerManualScan()
     suspend fun startObservingFolderChanges()
     fun stopObservingFolderChanges()

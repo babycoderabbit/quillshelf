@@ -2,12 +2,14 @@ package com.quillshelf.reader.data.saf
 
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import com.quillshelf.reader.di.IoDispatcher
 import com.quillshelf.reader.domain.model.BookFormat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,10 +25,15 @@ class SafDocumentScannerImpl @Inject constructor(
 
     override suspend fun scanTree(treeUriString: String): List<DiscoveredDocument> =
         withContext(ioDispatcher) {
+            if (treeUriString == SafLibraryManager.FULL_DEVICE_SCAN_URI) {
+                val rootDir = Environment.getExternalStorageDirectory()
+                return@withContext scanFileDirectory(rootDir)
+            }
+
             val treeUri = Uri.parse(treeUriString)
             val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
             val discovered = mutableListOf<DiscoveredDocument>()
-            scanDirectory(
+            scanSafDirectory(
                 treeUri = treeUri,
                 parentDocumentId = rootDocumentId,
                 relativePrefix = "",
@@ -35,7 +42,7 @@ class SafDocumentScannerImpl @Inject constructor(
             discovered
         }
 
-    private fun scanDirectory(
+    private fun scanSafDirectory(
         treeUri: Uri,
         parentDocumentId: String,
         relativePrefix: String,
@@ -72,7 +79,7 @@ class SafDocumentScannerImpl @Inject constructor(
                 }
 
                 if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    scanDirectory(
+                    scanSafDirectory(
                         treeUri = treeUri,
                         parentDocumentId = docId,
                         relativePrefix = relativePath,
@@ -106,7 +113,7 @@ class SafDocumentScannerImpl @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         val DOCUMENT_PROJECTION = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -114,5 +121,46 @@ class SafDocumentScannerImpl @Inject constructor(
             DocumentsContract.Document.COLUMN_SIZE,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED
         )
+
+        fun scanFileDirectory(rootDir: File): List<DiscoveredDocument> {
+            if (!rootDir.exists() || !rootDir.isDirectory) return emptyList()
+            val discovered = mutableListOf<DiscoveredDocument>()
+            walkFileSystem(
+                dir = rootDir,
+                relativePrefix = "",
+                out = discovered
+            )
+            return discovered
+        }
+
+        private fun walkFileSystem(
+            dir: File,
+            relativePrefix: String,
+            out: MutableList<DiscoveredDocument>
+        ) {
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                val name = child.name
+                if (name.startsWith(".")) continue
+
+                val relativePath = if (relativePrefix.isEmpty()) name else "$relativePrefix/$name"
+                if (child.isDirectory) {
+                    if (relativePath == "Android/data" || relativePath == "Android/obb") continue
+                    walkFileSystem(child, relativePath, out)
+                } else if (child.isFile) {
+                    val format = BookFormat.fromFileName(name) ?: continue
+                    out.add(
+                        DiscoveredDocument(
+                            documentUri = child.toURI().toString(),
+                            displayName = name,
+                            format = format,
+                            sizeBytes = child.length(),
+                            lastModified = child.lastModified(),
+                            relativePath = relativePath
+                        )
+                    )
+                }
+            }
+        }
     }
 }

@@ -94,4 +94,12 @@ class SettingsViewModel @Inject constructor(
     fun onRescanRequested() {
         libraryRootRepository.triggerManualScan()
     }
+
+    fun isAllFilesAccessGranted(): Boolean = libraryRootRepository.isAllFilesAccessGranted()
+
+    fun enableFullDeviceScan() {
+        viewModelScope.launch {
+            libraryRootRepository.enableFullDeviceScan()
+        }
+    }
 }

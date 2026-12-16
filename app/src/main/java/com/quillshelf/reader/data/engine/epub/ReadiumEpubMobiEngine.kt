@@ -1,6 +1,7 @@
 package com.quillshelf.reader.data.engine.epub
 
 import android.content.Context
+import android.net.Uri
 import com.quillshelf.reader.data.engine.DocumentEngine
 import com.quillshelf.reader.data.engine.DocumentInputSource
 import com.quillshelf.reader.data.engine.common.HtmlToBlocksConverter
@@ -20,6 +21,7 @@ import org.readium.r2.shared.util.getOrElse
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.epub.EpubParser
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -67,8 +69,13 @@ class ReadiumEpubMobiEngine @Inject constructor(
     }
 
     private suspend fun tryParseWithReadium(book: Book): Document? {
-        val absoluteUrl = AbsoluteUrl(book.filePath) ?: return null
-        val asset = assetRetriever.retrieve(absoluteUrl).getOrElse { return null }
+        val asset = if (book.filePath.startsWith("file:")) {
+            val filePath = Uri.parse(book.filePath).path ?: return null
+            assetRetriever.retrieve(File(filePath)).getOrElse { return null }
+        } else {
+            val absoluteUrl = AbsoluteUrl(book.filePath) ?: return null
+            assetRetriever.retrieve(absoluteUrl).getOrElse { return null }
+        }
         val publication = publicationOpener.open(
             asset = asset,
             allowUserInteraction = false

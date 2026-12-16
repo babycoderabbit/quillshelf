@@ -1,5 +1,8 @@
 package com.quillshelf.reader.ui.library
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,9 +42,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -55,6 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.ReadingStats
@@ -75,6 +83,8 @@ fun LibraryScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val glassColors = LocalGlassColors.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val columnCount = when (widthSizeClass) {
         WindowWidthSizeClass.Compact -> 2
@@ -88,9 +98,29 @@ fun LibraryScreen(
         viewModel.onFolderPicked(uri)
     }
 
-    LaunchedEffect(uiState.shouldPromptFolderPicker) {
-        if (uiState.shouldPromptFolderPicker) {
-            folderPickerLauncher.launch(null)
+    val allFilesAccessLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onAllFilesAccessResult()
+    }
+
+    fun launchAllFilesAccessSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        allFilesAccessLauncher.launch(intent)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissionState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -148,10 +178,12 @@ fun LibraryScreen(
             if (!uiState.hasValidPermission) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     EmptyLibraryGlassCard(
-                        title = "Select your books folder",
-                        subtitle = "Pick a folder on your device to index PDF, EPUB, MOBI, Markdown, TXT, and DOCX books in place.",
-                        actionLabel = "Choose Folder",
-                        onAction = { folderPickerLauncher.launch(null) }
+                        title = "Access Your Books",
+                        subtitle = "Allow scanning your entire phone storage for PDF, EPUB, MOBI, Markdown, TXT, and DOCX books, or pick a single folder.",
+                        actionLabel = "Allow Full Phone Scan",
+                        onAction = { launchAllFilesAccessSettings() },
+                        secondaryActionLabel = "Pick Single Folder",
+                        onSecondaryAction = { folderPickerLauncher.launch(null) }
                     )
                 }
             } else if (uiState.books.isEmpty()) {
@@ -570,7 +602,9 @@ private fun EmptyLibraryGlassCard(
     title: String,
     subtitle: String,
     actionLabel: String,
-    onAction: () -> Unit
+    onAction: () -> Unit,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null
 ) {
     val glassColors = LocalGlassColors.current
     LiquidGlassPanel(
@@ -594,13 +628,20 @@ private fun EmptyLibraryGlassCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = glassColors.textSecondary
             )
-            Button(
-                onClick = onAction,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = glassColors.primaryAccent
-                )
-            ) {
-                Text(actionLabel)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onAction,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = glassColors.primaryAccent
+                    )
+                ) {
+                    Text(actionLabel)
+                }
+                if (secondaryActionLabel != null && onSecondaryAction != null) {
+                    OutlinedButton(onClick = onSecondaryAction) {
+                        Text(secondaryActionLabel)
+                    }
+                }
             }
         }
     }

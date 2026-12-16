@@ -31,6 +31,8 @@ class LibraryRootRepositoryImpl @Inject constructor(
 
     override val scanStatus: Flow<ScanStatus> = scanScheduler.observeScanStatus()
 
+    override fun isAllFilesAccessGranted(): Boolean = safLibraryManager.isAllFilesAccessGranted()
+
     override suspend fun setLibraryRoot(treeUri: Uri) {
         val previousUri = preferencesDataStore.libraryRootUri.firstOrNull()
         safLibraryManager.takePersistableReadPermission(treeUri)
@@ -47,13 +49,30 @@ class LibraryRootRepositoryImpl @Inject constructor(
         scanScheduler.enqueueImmediateScan()
     }
 
+    override suspend fun enableFullDeviceScan() {
+        val previousUri = preferencesDataStore.libraryRootUri.firstOrNull()
+        if (previousUri != null && previousUri != SafLibraryManager.FULL_DEVICE_SCAN_URI) {
+            folderObserver.stopObserving()
+            safLibraryManager.releasePersistableReadPermission(previousUri)
+        }
+        preferencesDataStore.setLibraryRootUri(SafLibraryManager.FULL_DEVICE_SCAN_URI)
+        scanScheduler.enqueueImmediateScan()
+    }
+
     override fun triggerManualScan() {
         scanScheduler.enqueueImmediateScan()
     }
 
     override suspend fun startObservingFolderChanges() {
         val rootUri = preferencesDataStore.libraryRootUri.firstOrNull()
-        if (rootUri != null && safLibraryManager.hasValidReadPermission(rootUri)) {
+        if (rootUri == null && safLibraryManager.isAllFilesAccessGranted()) {
+            enableFullDeviceScan()
+            return
+        }
+        if (rootUri != null &&
+            rootUri != SafLibraryManager.FULL_DEVICE_SCAN_URI &&
+            safLibraryManager.hasValidReadPermission(rootUri)
+        ) {
             folderObserver.startObserving(rootUri)
             scanScheduler.scheduleContentObserverScan(rootUri)
         }

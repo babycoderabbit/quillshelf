@@ -2,7 +2,7 @@ package com.quillshelf.reader.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val LightBackground = Color(0xFFF9F9FE)
+val LightBackground = Color(0xFFFFFFFF)
 val LightGlassTint = Color(0xFFE8ECF5)
 val LightPrimaryAccent = Color(0xFF30568B)
 val LightSecondaryTint = Color(0xFF5B8A72)

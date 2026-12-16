@@ -1,5 +1,8 @@
 package com.quillshelf.reader.ui.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -37,12 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quillshelf.reader.data.saf.SafLibraryManager
 import com.quillshelf.reader.domain.model.AccentPreset
 import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.ScanStatus
@@ -62,11 +67,32 @@ fun SettingsScreen(
     val glassColors = LocalGlassColors.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
+    val context = LocalContext.current
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         viewModel.onFolderPicked(uri)
+    }
+
+    val allFilesAccessLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (viewModel.isAllFilesAccessGranted()) {
+            viewModel.enableFullDeviceScan()
+        }
+    }
+
+    fun onScanEntirePhoneClick() {
+        if (viewModel.isAllFilesAccessGranted()) {
+            viewModel.enableFullDeviceScan()
+        } else {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            allFilesAccessLauncher.launch(intent)
+        }
     }
 
     LiquidGlassBackdrop(
@@ -118,6 +144,7 @@ fun SettingsScreen(
                             AppearanceSettingsPanel(uiState, viewModel)
                             StorageSettingsPanel(
                                 uiState = uiState,
+                                onScanEntirePhone = ::onScanEntirePhoneClick,
                                 onChangeFolder = { folderPickerLauncher.launch(null) },
                                 onRescan = viewModel::onRescanRequested
                             )
@@ -131,6 +158,7 @@ fun SettingsScreen(
                 item {
                     StorageSettingsPanel(
                         uiState = uiState,
+                        onScanEntirePhone = ::onScanEntirePhoneClick,
                         onChangeFolder = { folderPickerLauncher.launch(null) },
                         onRescan = viewModel::onRescanRequested
                     )
@@ -409,10 +437,12 @@ private fun ReadingFeaturesPanel() {
 @Composable
 private fun StorageSettingsPanel(
     uiState: SettingsUiState,
+    onScanEntirePhone: () -> Unit,
     onChangeFolder: () -> Unit,
     onRescan: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
+    val isFullDevice = uiState.libraryRootUri == SafLibraryManager.FULL_DEVICE_SCAN_URI
     LiquidGlassPanel(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -437,7 +467,7 @@ private fun StorageSettingsPanel(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Library Folder",
+                        text = if (isFullDevice) "Entire Phone Storage" else "Library Folder",
                         style = MaterialTheme.typography.bodyMedium,
                         color = glassColors.textPrimary
                     )
@@ -447,7 +477,11 @@ private fun StorageSettingsPanel(
                         color = if (uiState.hasValidPermission) glassColors.secondaryTint else MaterialTheme.colorScheme.error
                     )
                     Text(
-                        text = uiState.libraryRootUri ?: "No library folder selected",
+                        text = if (isFullDevice) {
+                            "Scanning all phone directories"
+                        } else {
+                            uiState.libraryRootUri ?: "No library folder selected"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                         color = glassColors.textSecondary,
@@ -468,17 +502,22 @@ private fun StorageSettingsPanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
-                    onClick = onChangeFolder,
+                    onClick = onScanEntirePhone,
                     colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent)
                 ) {
-                    Text(if (uiState.libraryRootUri == null) "Pick Folder" else "Change Folder")
+                    Text(if (isFullDevice) "Full Phone Active" else "Scan Entire Phone")
                 }
-                OutlinedButton(
-                    onClick = onRescan,
-                    enabled = uiState.hasValidPermission && uiState.scanStatus !is ScanStatus.Scanning
-                ) {
-                    Text("Rescan")
+                OutlinedButton(onClick = onChangeFolder) {
+                    Text("Pick Folder")
                 }
+            }
+
+            OutlinedButton(
+                onClick = onRescan,
+                enabled = uiState.hasValidPermission && uiState.scanStatus !is ScanStatus.Scanning,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Rescan Now")
             }
 
             HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))

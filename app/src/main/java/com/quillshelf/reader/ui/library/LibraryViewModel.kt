@@ -27,6 +27,7 @@ class LibraryViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val hasDismissedInitialPrompt = MutableStateFlow(false)
+    private val permissionRefreshTrigger = MutableStateFlow(0)
     private val searchQuery = MutableStateFlow("")
     private val isSearchVisible = MutableStateFlow(false)
 
@@ -34,13 +35,17 @@ class LibraryViewModel @Inject constructor(
         libraryRootRepository.libraryRootUri,
         libraryRootRepository.hasValidPermission,
         libraryRootRepository.scanStatus,
-        hasDismissedInitialPrompt
-    ) { rootUri, hasPermission, scanStatus, dismissed ->
+        hasDismissedInitialPrompt,
+        permissionRefreshTrigger
+    ) { rootUri, hasPermission, scanStatus, dismissed, _ ->
+        val effectivePermission = hasPermission ||
+            (rootUri == com.quillshelf.reader.data.saf.SafLibraryManager.FULL_DEVICE_SCAN_URI &&
+                libraryRootRepository.isAllFilesAccessGranted())
         ConfigSnapshot(
             rootUri = rootUri,
-            hasPermission = hasPermission,
+            hasPermission = effectivePermission,
             scanStatus = scanStatus,
-            shouldPrompt = (rootUri.isNullOrBlank() || !hasPermission) && !dismissed
+            shouldPrompt = false
         )
     }
 
@@ -119,6 +124,24 @@ class LibraryViewModel @Inject constructor(
 
     fun onRescanRequested() {
         libraryRootRepository.triggerManualScan()
+    }
+
+    fun onAllFilesAccessResult() {
+        permissionRefreshTrigger.value++
+        if (libraryRootRepository.isAllFilesAccessGranted()) {
+            viewModelScope.launch {
+                libraryRootRepository.enableFullDeviceScan()
+            }
+        }
+    }
+
+    fun refreshPermissionState() {
+        permissionRefreshTrigger.value++
+        if (libraryRootRepository.isAllFilesAccessGranted() && uiState.value.libraryRootUri == null) {
+            viewModelScope.launch {
+                libraryRootRepository.enableFullDeviceScan()
+            }
+        }
     }
 
     fun openSearch() {

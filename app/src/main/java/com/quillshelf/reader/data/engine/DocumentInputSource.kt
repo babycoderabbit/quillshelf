@@ -3,6 +3,7 @@ package com.quillshelf.reader.data.engine
 import android.content.Context
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -19,7 +20,11 @@ class SafDocumentInputSource @Inject constructor(
 
     override fun openInputStream(uriString: String): InputStream? {
         val uri = Uri.parse(uriString)
-        return context.contentResolver.openInputStream(uri)
+        return if (uri.scheme == "file") {
+            uri.path?.let { File(it).inputStream() }
+        } else {
+            context.contentResolver.openInputStream(uri)
+        }
     }
 
     override fun readBytes(uriString: String): ByteArray {
