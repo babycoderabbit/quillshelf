@@ -39,7 +39,7 @@ class LargePdfPerformanceTest {
                         pageIndex = page
                     )
                 )
-                if (line % 4 == 3) {
+                if (line % 4 == 3 || line == 13) {
                     runs.add(StyledTextRun(text = "", pageIndex = page, isParagraphBreak = true))
                 }
             }
