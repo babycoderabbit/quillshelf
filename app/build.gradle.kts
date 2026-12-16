@@ -14,10 +14,22 @@ android {
         applicationId = "com.quillshelf.reader"
         minSdk = 30
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("QUILLSHELF_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("QUILLSHELF_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("QUILLSHELF_KEY_ALIAS")
+                keyPassword = System.getenv("QUILLSHELF_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -27,6 +39,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (!System.getenv("QUILLSHELF_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -42,6 +57,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

@@ -53,6 +53,7 @@ import com.quillshelf.reader.ui.components.ComingSoonBadge
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
+import com.quillshelf.reader.ui.components.UpdateAvailableDialog
 import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
@@ -142,6 +143,10 @@ fun SettingsScreen(
                                 onChangeFolder = { folderPickerLauncher.launch(null) },
                                 onRescan = viewModel::onRescanRequested
                             )
+                            AppUpdatesPanel(
+                                uiState = uiState,
+                                onCheckForUpdates = viewModel::checkForUpdates
+                            )
                         }
                     }
                 }
@@ -157,8 +162,25 @@ fun SettingsScreen(
                         onRescan = viewModel::onRescanRequested
                     )
                 }
+                item {
+                    AppUpdatesPanel(
+                        uiState = uiState,
+                        onCheckForUpdates = viewModel::checkForUpdates
+                    )
+                }
             }
         }
+    }
+
+    uiState.availableUpdate?.let { updateInfo ->
+        UpdateAvailableDialog(
+            updateInfo = updateInfo,
+            isDownloading = uiState.isDownloadingUpdate,
+            downloadProgress = uiState.updateDownloadProgress,
+            error = uiState.updateError,
+            onDownloadAndInstall = viewModel::downloadAndInstallUpdate,
+            onDismiss = viewModel::dismissUpdateDialog
+        )
     }
     }
 }
@@ -545,6 +567,57 @@ private fun StorageSettingsPanel(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppUpdatesPanel(
+    uiState: SettingsUiState,
+    onCheckForUpdates: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    LiquidGlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "App Updates",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = glassColors.textPrimary
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = !uiState.isCheckingUpdates, onClick = onCheckForUpdates)
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Check for Updates",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glassColors.textPrimary
+                    )
+                    Text(
+                        text = uiState.updateStatusMessage ?: "Current version: v${uiState.appVersion}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glassColors.textSecondary
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Check for updates",
+                    tint = glassColors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
