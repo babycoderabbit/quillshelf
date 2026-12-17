@@ -103,4 +103,26 @@ object Migrations {
             )
         }
     }
+
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `book_reader_settings` (
+                    `book_id` INTEGER NOT NULL,
+                    `color_mode` TEXT NOT NULL,
+                    `page_flip_style` TEXT NOT NULL,
+                    `volume_buttons_flip` INTEGER NOT NULL,
+                    `font_size_sp` REAL NOT NULL,
+                    `font_family` TEXT NOT NULL,
+                    `text_direction` TEXT NOT NULL,
+                    `page_margin_dp` INTEGER NOT NULL,
+                    `progress_indicator_mode` TEXT NOT NULL,
+                    PRIMARY KEY(`book_id`),
+                    FOREIGN KEY(`book_id`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+        }
+    }
 }

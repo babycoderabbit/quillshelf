@@ -6,6 +6,7 @@ import com.quillshelf.reader.data.local.database.Migrations
 import com.quillshelf.reader.data.local.database.QuillshelfDatabase
 import com.quillshelf.reader.data.local.database.dao.AnnotationDao
 import com.quillshelf.reader.data.local.database.dao.BookDao
+import com.quillshelf.reader.data.local.database.dao.BookReaderSettingsDao
 import com.quillshelf.reader.data.local.database.dao.ChapterDao
 import com.quillshelf.reader.data.local.database.dao.CollectionDao
 import com.quillshelf.reader.data.local.database.dao.ReadingProgressDao
@@ -33,7 +34,7 @@ object DatabaseModule {
             QuillshelfDatabase::class.java,
             DATABASE_NAME
         )
-            .addMigrations(Migrations.MIGRATION_1_2)
+            .addMigrations(Migrations.MIGRATION_1_2, Migrations.MIGRATION_2_3)
             .build()
     }
 
@@ -56,4 +57,8 @@ object DatabaseModule {
     @Provides
     fun provideCollectionDao(database: QuillshelfDatabase): CollectionDao =
         database.collectionDao()
+
+    @Provides
+    fun provideBookReaderSettingsDao(database: QuillshelfDatabase): BookReaderSettingsDao =
+        database.bookReaderSettingsDao()
 }

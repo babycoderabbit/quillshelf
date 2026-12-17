@@ -2,6 +2,7 @@ package com.quillshelf.reader.data.mapper
 
 import com.quillshelf.reader.data.local.database.entity.AnnotationEntity
 import com.quillshelf.reader.data.local.database.entity.BookEntity
+import com.quillshelf.reader.data.local.database.entity.BookReaderSettingsEntity
 import com.quillshelf.reader.data.local.database.entity.ChapterEntity
 import com.quillshelf.reader.data.local.database.entity.CollectionEntity
 import com.quillshelf.reader.data.local.database.entity.ReadingProgressEntity
@@ -9,7 +10,13 @@ import com.quillshelf.reader.data.local.database.entity.TrashRecordEntity
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.Book
 import com.quillshelf.reader.domain.model.BookCollection
+import com.quillshelf.reader.domain.model.BookReaderSettings
 import com.quillshelf.reader.domain.model.Chapter
+import com.quillshelf.reader.domain.model.PageFlipStyle
+import com.quillshelf.reader.domain.model.ProgressIndicatorMode
+import com.quillshelf.reader.domain.model.ReaderColorMode
+import com.quillshelf.reader.domain.model.ReaderFontFamily
+import com.quillshelf.reader.domain.model.ReaderTextDirection
 import com.quillshelf.reader.domain.model.ReadingProgress
 import com.quillshelf.reader.domain.model.TrashRecord
 
@@ -127,4 +134,33 @@ fun BookCollection.toEntity(): CollectionEntity = CollectionEntity(
     id = id,
     name = name,
     createdAt = createdAt
+)
+
+fun BookReaderSettingsEntity.toDomain(): BookReaderSettings = BookReaderSettings(
+    bookId = bookId,
+    colorMode = runCatching { ReaderColorMode.valueOf(colorMode) }
+        .getOrDefault(ReaderColorMode.FOLLOW_SYSTEM),
+    pageFlipStyle = runCatching { PageFlipStyle.valueOf(pageFlipStyle) }
+        .getOrDefault(PageFlipStyle.HORIZONTAL),
+    volumeButtonsFlip = volumeButtonsFlip,
+    fontSizeSp = fontSizeSp.coerceIn(12f, 28f),
+    fontFamily = runCatching { ReaderFontFamily.valueOf(fontFamily) }
+        .getOrDefault(ReaderFontFamily.SERIF),
+    textDirection = runCatching { ReaderTextDirection.valueOf(textDirection) }
+        .getOrDefault(ReaderTextDirection.SYSTEM),
+    pageMarginDp = pageMarginDp.coerceIn(8, 48),
+    progressIndicatorMode = runCatching { ProgressIndicatorMode.valueOf(progressIndicatorMode) }
+        .getOrDefault(ProgressIndicatorMode.LINE)
+)
+
+fun BookReaderSettings.toEntity(): BookReaderSettingsEntity = BookReaderSettingsEntity(
+    bookId = bookId,
+    colorMode = colorMode.name,
+    pageFlipStyle = pageFlipStyle.name,
+    volumeButtonsFlip = volumeButtonsFlip,
+    fontSizeSp = fontSizeSp.coerceIn(12f, 28f),
+    fontFamily = fontFamily.name,
+    textDirection = textDirection.name,
+    pageMarginDp = pageMarginDp.coerceIn(8, 48),
+    progressIndicatorMode = progressIndicatorMode.name
 )

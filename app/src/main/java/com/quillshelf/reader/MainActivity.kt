@@ -1,6 +1,7 @@
 package com.quillshelf.reader
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.ui.components.UpdateAvailableDialog
 import com.quillshelf.reader.ui.navigation.QuillshelfNavHost
+import com.quillshelf.reader.ui.reader.VolumeKeyPageTurnDispatcher
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 import com.quillshelf.reader.ui.theme.QuillshelfTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -52,5 +54,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val handler = VolumeKeyPageTurnDispatcher.onVolumePageTurn
+        if (handler != null) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> if (handler(1)) return true
+                KeyEvent.KEYCODE_VOLUME_UP -> if (handler(-1)) return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 }

@@ -5,12 +5,14 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.quillshelf.reader.data.local.database.dao.AnnotationDao
 import com.quillshelf.reader.data.local.database.dao.BookDao
+import com.quillshelf.reader.data.local.database.dao.BookReaderSettingsDao
 import com.quillshelf.reader.data.local.database.dao.ChapterDao
 import com.quillshelf.reader.data.local.database.dao.CollectionDao
 import com.quillshelf.reader.data.local.database.dao.ReadingProgressDao
 import com.quillshelf.reader.data.local.database.dao.TrashDao
 import com.quillshelf.reader.data.local.database.entity.AnnotationEntity
 import com.quillshelf.reader.data.local.database.entity.BookEntity
+import com.quillshelf.reader.data.local.database.entity.BookReaderSettingsEntity
 import com.quillshelf.reader.data.local.database.entity.ChapterEntity
 import com.quillshelf.reader.data.local.database.entity.CollectionBookCrossRef
 import com.quillshelf.reader.data.local.database.entity.CollectionEntity
@@ -25,9 +27,10 @@ import com.quillshelf.reader.data.local.database.entity.TrashRecordEntity
         AnnotationEntity::class,
         TrashRecordEntity::class,
         CollectionEntity::class,
-        CollectionBookCrossRef::class
+        CollectionBookCrossRef::class,
+        BookReaderSettingsEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -38,4 +41,5 @@ abstract class QuillshelfDatabase : RoomDatabase() {
     abstract fun annotationDao(): AnnotationDao
     abstract fun trashDao(): TrashDao
     abstract fun collectionDao(): CollectionDao
+    abstract fun bookReaderSettingsDao(): BookReaderSettingsDao
 }

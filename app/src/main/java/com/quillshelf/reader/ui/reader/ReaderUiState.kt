@@ -1,6 +1,8 @@
 package com.quillshelf.reader.ui.reader
 
 import com.quillshelf.reader.domain.model.Annotation
+import com.quillshelf.reader.domain.model.Book
+import com.quillshelf.reader.domain.model.BookReaderSettings
 import com.quillshelf.reader.domain.model.ReaderSettings
 import com.quillshelf.reader.domain.model.document.Document
 import com.quillshelf.reader.domain.model.document.DocumentBlock
@@ -20,17 +22,23 @@ data class ReaderBlockItem(
 data class ReaderUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
+    val book: Book? = null,
     val document: Document? = null,
     val flattenedBlocks: List<ReaderBlockItem> = emptyList(),
     val chapterStartBlockIndices: Map<Int, Int> = emptyMap(),
     val initialScrollBlockIndex: Int = 0,
     val currentOffset: Long = 0L,
     val progressPercent: Int = 0,
+    val currentPageIndex: Int = 0,
+    val totalPages: Int = 1,
     val currentChapterTitle: String = "",
     val chapterProgressList: List<ChapterProgressInfo> = emptyList(),
     val settings: ReaderSettings = ReaderSettings(),
+    val bookSettings: BookReaderSettings = BookReaderSettings(0L),
     val isChromeVisible: Boolean = true,
     val isTocVisible: Boolean = false,
+    val isBookSettingsVisible: Boolean = false,
+    val isAboutDialogVisible: Boolean = false,
     val activePopover: ReaderPopover = ReaderPopover.NONE,
     val isBookmarked: Boolean = false,
     val annotations: List<Annotation> = emptyList(),

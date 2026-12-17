@@ -5,13 +5,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.data.repository.AnnotationRepository
+import com.quillshelf.reader.data.repository.BookReaderSettingsRepository
+import com.quillshelf.reader.data.repository.BookRepository
 import com.quillshelf.reader.data.repository.ChapterRepository
 import com.quillshelf.reader.data.repository.DocumentRepository
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
+import com.quillshelf.reader.data.repository.TrashRepository
 import com.quillshelf.reader.di.ApplicationScope
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.AnnotationColor
+import com.quillshelf.reader.domain.model.BookReaderSettings
+import com.quillshelf.reader.domain.model.PageFlipStyle
+import com.quillshelf.reader.domain.model.ProgressIndicatorMode
+import com.quillshelf.reader.domain.model.ReaderColorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
+import com.quillshelf.reader.domain.model.ReaderTextDirection
 import com.quillshelf.reader.domain.model.document.Document
 import com.quillshelf.reader.domain.model.document.DocumentChapter
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,6 +38,9 @@ import javax.inject.Inject
 class ReaderViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val documentRepository: DocumentRepository,
+    private val bookRepository: BookRepository,
+    private val bookReaderSettingsRepository: BookReaderSettingsRepository,
+    private val trashRepository: TrashRepository,
     private val chapterRepository: ChapterRepository,
     private val readingProgressRepository: ReadingProgressRepository,
     private val annotationRepository: AnnotationRepository,
@@ -39,7 +50,7 @@ class ReaderViewModel @Inject constructor(
 
     private val bookId: Long = checkNotNull(savedStateHandle.get<Long>("bookId"))
 
-    private val _uiState = MutableStateFlow(ReaderUiState())
+    private val _uiState = MutableStateFlow(ReaderUiState(bookSettings = BookReaderSettings(bookId = bookId)))
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
 
     private var savePositionJob: Job? = null
@@ -48,7 +59,9 @@ class ReaderViewModel @Inject constructor(
 
     init {
         loadBook()
+        observeBook()
         observeSettings()
+        observeBookSettings()
         observeAnnotations()
     }
 
@@ -124,10 +137,26 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    private fun observeBook() {
+        viewModelScope.launch {
+            bookRepository.observeBookById(bookId).collect { book ->
+                _uiState.update { it.copy(book = book) }
+            }
+        }
+    }
+
     private fun observeSettings() {
         viewModelScope.launch {
             readerPreferencesDataStore.settings.collect { settings ->
                 _uiState.update { it.copy(settings = settings) }
+            }
+        }
+    }
+
+    private fun observeBookSettings() {
+        viewModelScope.launch {
+            bookReaderSettingsRepository.observeSettings(bookId).collect { bookSettings ->
+                _uiState.update { it.copy(bookSettings = bookSettings) }
             }
         }
     }
@@ -224,18 +253,128 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    fun adjustFontSize(deltaSp: Float) {
-        val next = (_uiState.value.settings.fontSizeSp + deltaSp).coerceIn(12f, 28f)
-        viewModelScope.launch {
-            readerPreferencesDataStore.setFontSize(next)
+    fun onPageChanged(pageIndex: Int, totalPages: Int, pageStartOffset: Long, isLastPage: Boolean) {
+        val state = _uiState.value
+        val doc = state.document ?: return
+        val effectiveOffset = if (isLastPage && doc.totalCharacterCount > 0L) {
+            doc.totalCharacterCount
+        } else {
+            pageStartOffset
+        }
+        updateOffsetState(doc, effectiveOffset)
+        _uiState.update {
+            it.copy(
+                currentPageIndex = pageIndex,
+                totalPages = totalPages.coerceAtLeast(1)
+            )
+        }
+
+        savePositionJob?.cancel()
+        savePositionJob = viewModelScope.launch {
+            delay(350L)
+            documentRepository.updateReadingPosition(
+                bookId = bookId,
+                characterOffset = effectiveOffset,
+                totalCharacterCount = doc.totalCharacterCount
+            )
         }
     }
 
-    fun setFontFamily(family: ReaderFontFamily) {
-        viewModelScope.launch {
-            readerPreferencesDataStore.setFontFamily(family)
+    fun openBookSettings() {
+        _uiState.update {
+            it.copy(
+                isBookSettingsVisible = true,
+                activePopover = ReaderPopover.NONE
+            )
         }
     }
+
+    fun dismissBookSettings() {
+        _uiState.update { it.copy(isBookSettingsVisible = false) }
+    }
+
+    fun openAboutDialog() {
+        _uiState.update { it.copy(isAboutDialogVisible = true) }
+    }
+
+    fun dismissAboutDialog() {
+        _uiState.update { it.copy(isAboutDialogVisible = false) }
+    }
+
+    fun setColorMode(mode: ReaderColorMode) {
+        saveBookSettings { it.copy(colorMode = mode) }
+    }
+
+    fun setPageFlipStyle(style: PageFlipStyle) {
+        saveBookSettings { it.copy(pageFlipStyle = style) }
+    }
+
+    fun setVolumeButtonsFlip(enabled: Boolean) {
+        saveBookSettings { it.copy(volumeButtonsFlip = enabled) }
+    }
+
+    fun adjustBookFontSize(deltaSp: Float) {
+        saveBookSettings { current ->
+            current.copy(fontSizeSp = (current.fontSizeSp + deltaSp).coerceIn(12f, 28f))
+        }
+    }
+
+    fun setBookFontFamily(family: ReaderFontFamily) {
+        saveBookSettings { it.copy(fontFamily = family) }
+    }
+
+    fun setTextDirection(direction: ReaderTextDirection) {
+        saveBookSettings { it.copy(textDirection = direction) }
+    }
+
+    fun setPageMarginDp(marginDp: Int) {
+        saveBookSettings { it.copy(pageMarginDp = marginDp.coerceIn(8, 48)) }
+    }
+
+    fun setProgressIndicatorMode(mode: ProgressIndicatorMode) {
+        saveBookSettings { it.copy(progressIndicatorMode = mode) }
+    }
+
+    private fun saveBookSettings(transform: (BookReaderSettings) -> BookReaderSettings) {
+        val updated = transform(_uiState.value.bookSettings.copy(bookId = bookId))
+        _uiState.update { it.copy(bookSettings = updated) }
+        viewModelScope.launch {
+            bookReaderSettingsRepository.saveSettings(updated)
+        }
+    }
+
+    fun toggleFavorite() {
+        val book = _uiState.value.book ?: return
+        viewModelScope.launch {
+            bookRepository.setFavorite(book.id, !book.isFavorite)
+        }
+    }
+
+    fun toggleToRead() {
+        val book = _uiState.value.book ?: return
+        viewModelScope.launch {
+            bookRepository.setToRead(book.id, !book.toRead)
+        }
+    }
+
+    fun toggleHaveRead() {
+        val book = _uiState.value.book ?: return
+        viewModelScope.launch {
+            bookRepository.setHaveRead(book.id, !book.haveRead)
+        }
+    }
+
+    fun moveToTrash(onTrashed: () -> Unit) {
+        val book = _uiState.value.book ?: return
+        viewModelScope.launch {
+            trashRepository.moveToTrash(book.id, book.filePath)
+            onTrashed()
+        }
+    }
+
+    fun adjustFontSize(deltaSp: Float) = adjustBookFontSize(deltaSp)
+
+    fun setFontFamily(family: ReaderFontFamily) = setBookFontFamily(family)
 
     fun onRequestHighlight(item: ReaderBlockItem) {
         _uiState.update { it.copy(selectedBlockForHighlight = item) }

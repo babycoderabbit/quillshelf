@@ -1,6 +1,7 @@
 package com.quillshelf.reader.ui.reader
 
 import android.app.Activity
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,18 +19,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
@@ -37,21 +42,36 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,8 +84,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -73,6 +96,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -83,10 +107,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.AnnotationColor
+import com.quillshelf.reader.domain.model.PageFlipStyle
+import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
+import com.quillshelf.reader.domain.model.ReaderTextDirection
 import com.quillshelf.reader.domain.model.document.BlockType
 import com.quillshelf.reader.domain.model.document.DocumentBlock
 import com.quillshelf.reader.domain.model.document.TextStyleType
+import com.quillshelf.reader.ui.components.BookActionsOverlays
+import com.quillshelf.reader.ui.components.BookActionsViewModel
+import com.quillshelf.reader.ui.components.BookFileSharer
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
@@ -95,24 +125,52 @@ import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun ReaderScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
-    viewModel: ReaderViewModel = hiltViewModel()
+    viewModel: ReaderViewModel = hiltViewModel(),
+    actionsViewModel: BookActionsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val glassColors = LocalGlassColors.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
-    val listState = rememberLazyListState()
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val bookSettings = uiState.bookSettings
+    val pageColors = remember(bookSettings.colorMode, glassColors) {
+        resolveReaderPageColors(bookSettings.colorMode, glassColors)
+    }
+
+    val pages = remember(
+        uiState.flattenedBlocks,
+        bookSettings.fontSizeSp,
+        bookSettings.pageMarginDp,
+        isLandscape
+    ) {
+        ReaderPaginator.paginate(
+            blocks = uiState.flattenedBlocks,
+            fontSizeSp = bookSettings.fontSizeSp,
+            pageMarginDp = bookSettings.pageMarginDp,
+            isLandscape = isLandscape
+        )
+    }
+
+    val pagerState = rememberPagerState(
+        initialPage = 0,
+        pageCount = { pages.size.coerceAtLeast(1) }
+    )
+
     var brightnessLevel by remember { mutableFloatStateOf(0.5f) }
     var hasRestoredPosition by remember(uiState.document?.bookId) { mutableStateOf(false) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -127,34 +185,72 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(uiState.document, uiState.initialScrollBlockIndex) {
-        if (uiState.document != null) {
-            if (uiState.initialScrollBlockIndex > 0) {
-                listState.scrollToItem(uiState.initialScrollBlockIndex)
+    LaunchedEffect(uiState.document, pages) {
+        if (uiState.document != null && !hasRestoredPosition) {
+            val targetPage = ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+            if (targetPage in 0 until pages.size) {
+                pagerState.scrollToPage(targetPage)
             }
             hasRestoredPosition = true
+        } else if (hasRestoredPosition && pages.isNotEmpty()) {
+            val clampedPage = ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+                .coerceIn(0, pages.lastIndex)
+            if (pagerState.currentPage != clampedPage) {
+                pagerState.scrollToPage(clampedPage)
+            }
         }
     }
 
-    LaunchedEffect(listState, hasRestoredPosition) {
+    LaunchedEffect(pagerState, pages, hasRestoredPosition) {
         if (!hasRestoredPosition) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }
+        snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
-            .collect { index ->
-                viewModel.onVisibleBlockChanged(index)
+            .collect { pageIdx ->
+                val page = pages.getOrNull(pageIdx) ?: return@collect
+                viewModel.onPageChanged(
+                    pageIndex = pageIdx,
+                    totalPages = pages.size,
+                    pageStartOffset = page.startOffset,
+                    isLastPage = pageIdx == pages.lastIndex
+                )
             }
     }
+
+    DisposableEffect(bookSettings.volumeButtonsFlip, pagerState, pages.size) {
+        if (bookSettings.volumeButtonsFlip) {
+            VolumeKeyPageTurnDispatcher.onVolumePageTurn = { delta ->
+                val next = (pagerState.currentPage + delta).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                if (next != pagerState.currentPage) {
+                    coroutineScope.launch { pagerState.animateScrollToPage(next) }
+                    true
+                } else {
+                    false
+                }
+            }
+        } else {
+            VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+        }
+        onDispose {
+            VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+        }
+    }
+
+    val collectionsSheetIds by actionsViewModel.collectionsSheetBookIds.collectAsStateWithLifecycle()
+    val isOverlayOpen = uiState.isTocVisible ||
+        uiState.isBookSettingsVisible ||
+        uiState.isAboutDialogVisible ||
+        collectionsSheetIds != null
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(glassColors.background)
+            .background(pageColors.background)
     ) {
-        // Main reading surface (blurred on API 31+ when TOC overlay is open)
+        // Main reading surface (blurred on API 31+ when overlays/sheets are open)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .readingBackdropBlur(enabled = uiState.isTocVisible)
+                .readingBackdropBlur(enabled = isOverlayOpen)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -165,7 +261,7 @@ fun ReaderScreen(
             when {
                 uiState.isLoading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = glassColors.primaryAccent)
+                        CircularProgressIndicator(color = pageColors.accent)
                     }
                 }
                 uiState.error != null -> {
@@ -213,40 +309,83 @@ fun ReaderScreen(
                     }
                 }
                 else -> {
-                    val composeFontFamily = when (uiState.settings.fontFamily) {
+                    val composeFontFamily = when (bookSettings.fontFamily) {
                         ReaderFontFamily.SERIF -> FontFamily.Serif
                         ReaderFontFamily.SANS_SERIF -> FontFamily.SansSerif
                         ReaderFontFamily.MONOSPACE -> FontFamily.Monospace
                     }
-                    val horizontalPad = if (isTablet) 40.dp else 20.dp
+                    val systemDirection = LocalLayoutDirection.current
+                    val resolvedDirection = when (bookSettings.textDirection) {
+                        ReaderTextDirection.SYSTEM -> systemDirection
+                        ReaderTextDirection.LTR -> LayoutDirection.Ltr
+                        ReaderTextDirection.RTL -> LayoutDirection.Rtl
+                    }
 
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 720.dp),
-                        contentPadding = PaddingValues(
-                            start = horizontalPad,
-                            end = horizontalPad,
-                            top = 84.dp,
-                            bottom = 120.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        items(
-                            items = uiState.flattenedBlocks,
-                            key = { it.id }
-                        ) { item ->
-                            ReaderBlockView(
-                                block = item.block,
-                                baseFontSizeSp = uiState.settings.fontSizeSp,
-                                fontFamily = composeFontFamily,
-                                textColor = glassColors.textPrimary,
-                                secondaryColor = glassColors.textSecondary,
-                                accentColor = glassColors.primaryAccent,
-                                annotations = uiState.annotations,
-                                onTap = viewModel::toggleChrome,
-                                onLongPress = { viewModel.onRequestHighlight(item) }
+                    CompositionLocalProvider(LocalLayoutDirection provides resolvedDirection) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 720.dp)
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .displayCutoutPadding()
+                                .clipToBounds()
+                        ) {
+                            val pageContent: @Composable (Int) -> Unit = { pageIndex ->
+                                val page = pages.getOrNull(pageIndex)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(
+                                            horizontal = bookSettings.pageMarginDp.dp,
+                                            vertical = if (isLandscape) 44.dp else 64.dp
+                                        ),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    page?.blocks?.forEach { item ->
+                                        ReaderBlockView(
+                                            block = item.block,
+                                            baseFontSizeSp = bookSettings.fontSizeSp,
+                                            fontFamily = composeFontFamily,
+                                            textColor = pageColors.text,
+                                            secondaryColor = pageColors.secondaryText,
+                                            accentColor = pageColors.accent,
+                                            annotations = uiState.annotations,
+                                            onTap = viewModel::toggleChrome,
+                                            onLongPress = { viewModel.onRequestHighlight(item) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                when (bookSettings.pageFlipStyle) {
+                                    PageFlipStyle.HORIZONTAL -> {
+                                        HorizontalPager(
+                                            state = pagerState,
+                                            modifier = Modifier.fillMaxSize()
+                                        ) { pageIndex ->
+                                            pageContent(pageIndex)
+                                        }
+                                    }
+                                    PageFlipStyle.VERTICAL -> {
+                                        VerticalPager(
+                                            state = pagerState,
+                                            modifier = Modifier.fillMaxSize()
+                                        ) { pageIndex ->
+                                            pageContent(pageIndex)
+                                        }
+                                    }
+                                }
+                            }
+
+                            ReaderProgressIndicatorBar(
+                                mode = bookSettings.progressIndicatorMode,
+                                currentPage = pagerState.currentPage,
+                                totalPages = pages.size,
+                                progressPercent = uiState.progressPercent,
+                                pageColors = pageColors
                             )
                         }
                     }
@@ -254,14 +393,15 @@ fun ReaderScreen(
             }
         }
 
-        // Thin glass header on tap
+        // Thin glass header on tap (keeps Liquid Glass theme regardless of reader color mode)
         AnimatedVisibility(
-            visible = uiState.isChromeVisible && !uiState.isTocVisible,
+            visible = uiState.isChromeVisible && !isOverlayOpen,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
+                .displayCutoutPadding()
                 .padding(horizontal = if (isTablet) 32.dp else 14.dp, vertical = 8.dp)
         ) {
             LiquidGlassPanel(
@@ -270,7 +410,7 @@ fun ReaderScreen(
                     .fillMaxWidth(),
                 shape = CircleShape,
                 tintAlpha = 0.72f,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -285,7 +425,9 @@ fun ReaderScreen(
                         )
                     }
                     Text(
-                        text = uiState.currentChapterTitle.ifBlank { uiState.document?.title.orEmpty() },
+                        text = uiState.currentChapterTitle.ifBlank {
+                            uiState.book?.displayTitle ?: uiState.document?.title.orEmpty()
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
                         color = glassColors.textPrimary,
@@ -293,27 +435,173 @@ fun ReaderScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 8.dp)
+                            .padding(horizontal = 6.dp)
                     )
                     Text(
                         text = "${uiState.progressPercent}%",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = glassColors.primaryAccent,
-                        modifier = Modifier.padding(end = 10.dp)
+                        modifier = Modifier.padding(end = 2.dp)
                     )
+                    IconButton(
+                        onClick = viewModel::openBookSettings,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Reader book settings",
+                            tint = glassColors.textPrimary
+                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { moreMenuExpanded = true },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More reader options",
+                                tint = glassColors.textPrimary
+                            )
+                        }
+
+                        val currentBook = uiState.book
+                        DropdownMenu(
+                            expanded = moreMenuExpanded,
+                            onDismissRequest = { moreMenuExpanded = false },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = glassColors.glassTint.copy(alpha = 0.96f)
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Share file", color = glassColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Share, null, tint = glassColors.textPrimary)
+                                },
+                                enabled = currentBook != null,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    currentBook?.let { BookFileSharer.shareBooks(context, listOf(it)) }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (currentBook?.isFavorite == true) "Remove from Favorites"
+                                        else "Add to Favorites",
+                                        color = glassColors.textPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (currentBook?.isFavorite == true) Icons.Rounded.Star
+                                        else Icons.Rounded.StarOutline,
+                                        null,
+                                        tint = if (currentBook?.isFavorite == true) glassColors.primaryAccent
+                                        else glassColors.textPrimary
+                                    )
+                                },
+                                enabled = currentBook != null,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    viewModel.toggleFavorite()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (currentBook?.toRead == true) "Remove from To Read"
+                                        else "Add to To Read",
+                                        color = glassColors.textPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.Schedule,
+                                        null,
+                                        tint = if (currentBook?.toRead == true) glassColors.primaryAccent
+                                        else glassColors.textPrimary
+                                    )
+                                },
+                                enabled = currentBook != null,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    viewModel.toggleToRead()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (currentBook?.haveRead == true) "Unmark Have Read"
+                                        else "Mark Have Read",
+                                        color = glassColors.textPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.DoneAll,
+                                        null,
+                                        tint = if (currentBook?.haveRead == true) glassColors.secondaryTint
+                                        else glassColors.textPrimary
+                                    )
+                                },
+                                enabled = currentBook != null,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    viewModel.toggleHaveRead()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add to Collection", color = glassColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.LibraryBooks, null, tint = glassColors.textPrimary)
+                                },
+                                enabled = currentBook != null,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    currentBook?.let { actionsViewModel.openCollectionsSheet(setOf(it.id)) }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                enabled = currentBook != null,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    viewModel.moveToTrash(onTrashed = onBack)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("About this document", color = glassColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Info, null, tint = glassColors.textPrimary)
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    viewModel.openAboutDialog()
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Floating glass bottom toolbar + popovers
+        // Floating glass bottom toolbar + progress scrubber + popovers
         AnimatedVisibility(
-            visible = uiState.isChromeVisible && !uiState.isTocVisible,
+            visible = uiState.isChromeVisible && !isOverlayOpen,
             enter = fadeIn() + slideInVertically { it },
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
+                .displayCutoutPadding()
                 .padding(horizontal = if (isTablet) 32.dp else 16.dp, vertical = 14.dp)
         ) {
             Column(
@@ -363,7 +651,7 @@ fun ReaderScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Font Size (${uiState.settings.fontSizeSp.toInt()} sp)",
+                                    text = "Font Size (${bookSettings.fontSizeSp.toInt()} sp)",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Medium,
                                     color = glassColors.textPrimary
@@ -372,20 +660,20 @@ fun ReaderScreen(
                                     LiquidGlassCircleButton(
                                         icon = Icons.Rounded.Remove,
                                         contentDescription = "Decrease font size",
-                                        onClick = { viewModel.adjustFontSize(-1f) },
+                                        onClick = { viewModel.adjustBookFontSize(-1f) },
                                         size = 36.dp
                                     )
                                     LiquidGlassCircleButton(
                                         icon = Icons.Rounded.Add,
                                         contentDescription = "Increase font size",
-                                        onClick = { viewModel.adjustFontSize(1f) },
+                                        onClick = { viewModel.adjustBookFontSize(1f) },
                                         size = 36.dp
                                     )
                                 }
                             }
                             LiquidGlassSegmentedControl(
                                 options = ReaderFontFamily.entries,
-                                selectedOption = uiState.settings.fontFamily,
+                                selectedOption = bookSettings.fontFamily,
                                 labelProvider = { family ->
                                     when (family) {
                                         ReaderFontFamily.SERIF -> "Serif"
@@ -393,7 +681,53 @@ fun ReaderScreen(
                                         ReaderFontFamily.MONOSPACE -> "Mono"
                                     }
                                 },
-                                onOptionSelected = viewModel::setFontFamily
+                                onOptionSelected = viewModel::setBookFontFamily
+                            )
+                        }
+                    }
+                }
+
+                // Horizontal progress scrubber
+                if (pages.size > 1) {
+                    LiquidGlassPanel(
+                        modifier = Modifier
+                            .widthIn(max = if (isTablet) 520.dp else 400.dp)
+                            .fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        tintAlpha = 0.72f,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "${pagerState.currentPage + 1}/${pages.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = glassColors.textPrimary
+                            )
+                            Slider(
+                                value = pagerState.currentPage.toFloat(),
+                                onValueChange = { raw ->
+                                    val target = raw.roundToInt().coerceIn(0, pages.lastIndex)
+                                    if (target != pagerState.currentPage) {
+                                        coroutineScope.launch { pagerState.scrollToPage(target) }
+                                    }
+                                },
+                                valueRange = 0f..pages.lastIndex.toFloat(),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = glassColors.primaryAccent,
+                                    activeTrackColor = glassColors.primaryAccent
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${uiState.progressPercent}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = glassColors.primaryAccent
                             )
                         }
                     }
@@ -463,7 +797,7 @@ fun ReaderScreen(
                         IconButton(onClick = onOpenSettings) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
+                                contentDescription = "App Settings",
                                 tint = glassColors.textPrimary
                             )
                         }
@@ -477,15 +811,46 @@ fun ReaderScreen(
             visible = uiState.isTocVisible,
             chapters = uiState.chapterProgressList,
             onSelectChapter = { chapter ->
-                val targetIndex = viewModel.jumpToChapter(chapter)
-                if (targetIndex != null) {
+                val targetBlockIndex = viewModel.jumpToChapter(chapter)
+                if (targetBlockIndex != null) {
+                    val targetPage = ReaderPaginator.pageIndexForBlockIndex(pages, targetBlockIndex)
                     coroutineScope.launch {
-                        listState.scrollToItem(targetIndex)
+                        pagerState.scrollToPage(targetPage)
                     }
                 }
             },
             onDismiss = viewModel::dismissToc
         )
+
+        // Dedicated per-book Reader Settings Liquid Glass sheet
+        BookReaderSettingsSheet(
+            visible = uiState.isBookSettingsVisible,
+            bookTitle = uiState.book?.displayTitle ?: uiState.document?.title.orEmpty(),
+            settings = bookSettings,
+            onSelectColorMode = viewModel::setColorMode,
+            onSelectPageFlipStyle = viewModel::setPageFlipStyle,
+            onToggleVolumeButtonsFlip = viewModel::setVolumeButtonsFlip,
+            onAdjustFontSize = viewModel::adjustBookFontSize,
+            onSelectFontFamily = viewModel::setBookFontFamily,
+            onSelectTextDirection = viewModel::setTextDirection,
+            onSelectPageMarginDp = viewModel::setPageMarginDp,
+            onSelectProgressMode = viewModel::setProgressIndicatorMode,
+            onDismiss = viewModel::dismissBookSettings
+        )
+
+        if (uiState.isAboutDialogVisible) {
+            AboutDocumentDialog(
+                book = uiState.book,
+                fallbackTitle = uiState.document?.title.orEmpty(),
+                chapterCount = uiState.document?.chapters?.size ?: 0,
+                currentPage = pagerState.currentPage,
+                totalPages = pages.size,
+                progressPercent = uiState.progressPercent,
+                onDismiss = viewModel::dismissAboutDialog
+            )
+        }
+
+        BookActionsOverlays(actionsViewModel = actionsViewModel)
 
         uiState.selectedBlockForHighlight?.let { targetItem ->
             HighlightAnnotationDialog(
@@ -500,6 +865,62 @@ fun ReaderScreen(
                     )
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun ReaderProgressIndicatorBar(
+    mode: ProgressIndicatorMode,
+    currentPage: Int,
+    totalPages: Int,
+    progressPercent: Int,
+    pageColors: ReaderPageColors
+) {
+    when (mode) {
+        ProgressIndicatorMode.DISABLED -> Unit
+        ProgressIndicatorMode.LINE -> {
+            val fraction = if (totalPages <= 1) {
+                1f
+            } else {
+                (currentPage.toFloat() / (totalPages - 1).toFloat()).coerceIn(0f, 1f)
+            }
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+                color = pageColors.accent,
+                trackColor = pageColors.secondaryText.copy(alpha = 0.18f)
+            )
+        }
+        ProgressIndicatorMode.PAGE_NUMBER -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Page ${currentPage + 1} / $totalPages",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = pageColors.secondaryText
+                )
+            }
+        }
+        ProgressIndicatorMode.PERCENTAGE -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "$progressPercent%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = pageColors.secondaryText
+                )
+            }
         }
     }
 }
