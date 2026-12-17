@@ -342,7 +342,7 @@ fun AboutAppLicensesDialog(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "QuillShelf Reader",
+                    text = "Quillshelf",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = glassColors.textPrimary
@@ -354,33 +354,70 @@ fun AboutAppLicensesDialog(
                     color = glassColors.primaryAccent
                 )
                 Text(
-                    text = "Offline-first e-book & document reader for PDF, EPUB, DOCX, TXT, MOBI, AZW3, DJVU, FB2, and CBZ/CBR.",
+                    text = "Offline-first Android e-reader with Liquid Glass design. Read reflowable PDF, EPUB, MOBI, Markdown, TXT, and DOCX books with per-book settings, Collections, highlights, and zero tracking.",
                     style = MaterialTheme.typography.bodySmall,
                     color = glassColors.textSecondary
                 )
 
                 HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.14f))
 
-                Text(
-                    text = "Open-Source Licenses",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = glassColors.textPrimary
-                )
-
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 220.dp)
+                        .heightIn(max = 280.dp)
                         .verticalScroll(scrollState),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Text(
+                        text = "App License",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = glassColors.textPrimary
+                    )
+                    LicenseRow("Quillshelf", "MIT License — Copyright (c) 2026 Quillshelf")
+
+                    HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.10f))
+
+                    Text(
+                        text = "Privacy Policy",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = glassColors.textPrimary
+                    )
+                    Text(
+                        text = "100% offline-first. Zero analytics, ads, or telemetry. All Files Access is used strictly to index your local books in place without copying them. Auto-backups store metadata only (progress, notes, bookmarks, Collections, and dictionary) in app-private storage. Network access is used only for optional GitHub update checks and user-initiated Translate or Web Search links.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glassColors.textSecondary
+                    )
+
+                    HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.10f))
+
+                    Text(
+                        text = "Terms of Use",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = glassColors.textPrimary
+                    )
+                    Text(
+                        text = "Provided \"AS IS\" under the MIT License without warranty. You are responsible for the files you open, share, or copy on your device. Moving a book to Trash retains it for 7 days before permanent removal; Delete Now removes it immediately.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glassColors.textSecondary
+                    )
+
+                    HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.10f))
+
+                    Text(
+                        text = "Open-Source Licenses",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = glassColors.textPrimary
+                    )
+                    LicenseRow("MuPDF (Artifex Software)", "GNU AGPLv3")
+                    LicenseRow("Readium Kotlin Toolkit", "BSD 3-Clause License")
                     LicenseRow("Jetpack Compose & Material 3", "Apache License 2.0")
-                    LicenseRow("AndroidX Room, DataStore & WorkManager", "Apache License 2.0")
+                    LicenseRow("AndroidX Room, DataStore, WorkManager & DocumentFile", "Apache License 2.0")
                     LicenseRow("Dagger / Hilt", "Apache License 2.0")
-                    LicenseRow("Kotlin Coroutines & Serialization", "Apache License 2.0")
-                    LicenseRow("OkHttp & Coil", "Apache License 2.0")
-                    LicenseRow("Jsoup HTML Parser", "MIT License")
+                    LicenseRow("Kotlin Coroutines", "Apache License 2.0")
                 }
 
                 Spacer(modifier = Modifier.size(2.dp))
