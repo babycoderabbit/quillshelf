@@ -9,4 +9,5 @@ interface TrashRepository {
     suspend fun restoreFromTrash(bookId: Long)
     suspend fun deletePermanently(bookId: Long, filePath: String)
     suspend fun getExpiredTrashRecords(cutoffTimestamp: Long): List<TrashRecord>
+    suspend fun purgeExpiredTrash(cutoffTimestamp: Long): Int
 }

@@ -45,16 +45,17 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
+import com.quillshelf.reader.ui.components.BookActionsOverlays
 import com.quillshelf.reader.ui.components.BookCollectionView
 import com.quillshelf.reader.ui.components.BookCoverCard
 import com.quillshelf.reader.ui.components.BookListRow
-import com.quillshelf.reader.ui.components.BookQuickActionPlaceholderRow
 import com.quillshelf.reader.ui.components.BookSortDropdownButton
 import com.quillshelf.reader.ui.components.GroupedViewReturnChip
 import com.quillshelf.reader.ui.components.LayoutModeToggleButton
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
+import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.components.sortBooks
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
@@ -136,34 +137,36 @@ fun ReadingNowScreen(
     }
 
     LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+        val actionsController = rememberBookActionsController(
+            visibleBooks = readingNowBooks.map { it.book }
+        )
+
         BookCollectionView(
             books = readingNowBooks,
             layoutMode = uiState.layoutMode,
             onBookClick = { item ->
-                viewModel.dismissBookActions()
-                onOpenBook(item.book.id)
+                actionsController.handleBookClick(item, onOpenBook)
             },
             onBookLongPress = { item ->
-                viewModel.onBookLongPress(item.book.id)
+                actionsController.handleBookLongPress(item)
             },
-            expandedActionBookId = uiState.expandedActionBookId,
+            expandedActionBookId = actionsController.expandedActionBookId,
+            selectedBookIds = actionsController.selectedBookIds,
             actionRowContent = { item ->
-                BookQuickActionPlaceholderRow(
-                    onOpen = {
-                        viewModel.dismissBookActions()
-                        onOpenBook(item.book.id)
-                    },
-                    onDismiss = viewModel::dismissBookActions
-                )
+                actionsController.ActionRow(item)
             },
             headerContent = {
-                SectionTopBar(
-                    title = "Reading Now",
-                    subtitle = "${readingNowBooks.size} in progress",
-                    layoutMode = uiState.layoutMode,
-                    onOpenDrawer = onOpenDrawer,
-                    onToggleLayoutMode = viewModel::toggleLayoutMode
-                )
+                if (actionsController.isMultiSelectMode) {
+                    actionsController.SelectionTopBar()
+                } else {
+                    SectionTopBar(
+                        title = "Reading Now",
+                        subtitle = "${readingNowBooks.size} in progress",
+                        layoutMode = uiState.layoutMode,
+                        onOpenDrawer = onOpenDrawer,
+                        onToggleLayoutMode = viewModel::toggleLayoutMode
+                    )
+                }
             },
             emptyContent = {
                 SectionEmptyGlassCard(
@@ -172,6 +175,8 @@ fun ReadingNowScreen(
                 )
             }
         )
+
+        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
     }
 }
 
@@ -212,21 +217,29 @@ fun BooksAndDocumentsScreen(
         }
     }
 
+    val actionsController = rememberBookActionsController(
+        visibleBooks = formatFilteredBooks.map { it.book }
+    )
+
     val headerBlock: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionTopBar(
-                title = "Books & Documents",
-                subtitle = "${formatFilteredBooks.size} indexed",
-                layoutMode = uiState.layoutMode,
-                onOpenDrawer = onOpenDrawer,
-                onToggleLayoutMode = viewModel::toggleLayoutMode,
-                trailingActions = {
-                    BookSortDropdownButton(
-                        selectedSort = activeSort,
-                        onSelectSort = viewModel::setSortOption
-                    )
-                }
-            )
+            if (actionsController.isMultiSelectMode) {
+                actionsController.SelectionTopBar()
+            } else {
+                SectionTopBar(
+                    title = "Books & Documents",
+                    subtitle = "${formatFilteredBooks.size} indexed",
+                    layoutMode = uiState.layoutMode,
+                    onOpenDrawer = onOpenDrawer,
+                    onToggleLayoutMode = viewModel::toggleLayoutMode,
+                    trailingActions = {
+                        BookSortDropdownButton(
+                            selectedSort = activeSort,
+                            onSelectSort = viewModel::setSortOption
+                        )
+                    }
+                )
+            }
             if (effectiveFormatFilter != null || activeSort != null) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -258,21 +271,15 @@ fun BooksAndDocumentsScreen(
                 books = sortedBooks,
                 layoutMode = uiState.layoutMode,
                 onBookClick = { item ->
-                    viewModel.dismissBookActions()
-                    onOpenBook(item.book.id)
+                    actionsController.handleBookClick(item, onOpenBook)
                 },
                 onBookLongPress = { item ->
-                    viewModel.onBookLongPress(item.book.id)
+                    actionsController.handleBookLongPress(item)
                 },
-                expandedActionBookId = uiState.expandedActionBookId,
+                expandedActionBookId = actionsController.expandedActionBookId,
+                selectedBookIds = actionsController.selectedBookIds,
                 actionRowContent = { item ->
-                    BookQuickActionPlaceholderRow(
-                        onOpen = {
-                            viewModel.dismissBookActions()
-                            onOpenBook(item.book.id)
-                        },
-                        onDismiss = viewModel::dismissBookActions
-                    )
+                    actionsController.ActionRow(item)
                 },
                 headerContent = headerBlock,
                 emptyContent = {
@@ -295,25 +302,21 @@ fun BooksAndDocumentsScreen(
                 sections = groupedSections,
                 layoutMode = uiState.layoutMode,
                 onBookClick = { item ->
-                    viewModel.dismissBookActions()
-                    onOpenBook(item.book.id)
+                    actionsController.handleBookClick(item, onOpenBook)
                 },
                 onBookLongPress = { item ->
-                    viewModel.onBookLongPress(item.book.id)
+                    actionsController.handleBookLongPress(item)
                 },
-                expandedActionBookId = uiState.expandedActionBookId,
+                expandedActionBookId = actionsController.expandedActionBookId,
+                selectedBookIds = actionsController.selectedBookIds,
                 actionRowContent = { item ->
-                    BookQuickActionPlaceholderRow(
-                        onOpen = {
-                            viewModel.dismissBookActions()
-                            onOpenBook(item.book.id)
-                        },
-                        onDismiss = viewModel::dismissBookActions
-                    )
+                    actionsController.ActionRow(item)
                 },
                 headerContent = headerBlock
             )
         }
+
+        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
     }
 }
 
@@ -331,41 +334,43 @@ fun FavoritesScreen(
     }
 
     LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+        val actionsController = rememberBookActionsController(
+            visibleBooks = favoriteBooks.map { it.book }
+        )
+
         BookCollectionView(
             books = favoriteBooks,
             layoutMode = uiState.layoutMode,
             onBookClick = { item ->
-                viewModel.dismissBookActions()
-                onOpenBook(item.book.id)
+                actionsController.handleBookClick(item, onOpenBook)
             },
             onBookLongPress = { item ->
-                viewModel.onBookLongPress(item.book.id)
+                actionsController.handleBookLongPress(item)
             },
-            expandedActionBookId = uiState.expandedActionBookId,
+            expandedActionBookId = actionsController.expandedActionBookId,
+            selectedBookIds = actionsController.selectedBookIds,
             actionRowContent = { item ->
-                BookQuickActionPlaceholderRow(
-                    onOpen = {
-                        viewModel.dismissBookActions()
-                        onOpenBook(item.book.id)
-                    },
-                    onDismiss = viewModel::dismissBookActions
-                )
+                actionsController.ActionRow(item)
             },
             headerContent = {
-                SectionTopBar(
-                    title = "Favorites",
-                    subtitle = "${favoriteBooks.size} favorite books",
-                    layoutMode = uiState.layoutMode,
-                    onOpenDrawer = onOpenDrawer,
-                    onToggleLayoutMode = viewModel::toggleLayoutMode,
-                    trailingActions = {
-                        BookSortDropdownButton(
-                            selectedSort = uiState.selectedSort,
-                            onSelectSort = viewModel::setSortOption,
-                            onClearList = viewModel::clearFavorites
-                        )
-                    }
-                )
+                if (actionsController.isMultiSelectMode) {
+                    actionsController.SelectionTopBar()
+                } else {
+                    SectionTopBar(
+                        title = "Favorites",
+                        subtitle = "${favoriteBooks.size} favorite books",
+                        layoutMode = uiState.layoutMode,
+                        onOpenDrawer = onOpenDrawer,
+                        onToggleLayoutMode = viewModel::toggleLayoutMode,
+                        trailingActions = {
+                            BookSortDropdownButton(
+                                selectedSort = uiState.selectedSort,
+                                onSelectSort = viewModel::setSortOption,
+                                onClearList = viewModel::clearFavorites
+                            )
+                        }
+                    )
+                }
             },
             emptyContent = {
                 SectionEmptyGlassCard(
@@ -374,6 +379,8 @@ fun FavoritesScreen(
                 )
             }
         )
+
+        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
     }
 }
 
@@ -391,41 +398,43 @@ fun ToReadScreen(
     }
 
     LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+        val actionsController = rememberBookActionsController(
+            visibleBooks = toReadBooks.map { it.book }
+        )
+
         BookCollectionView(
             books = toReadBooks,
             layoutMode = uiState.layoutMode,
             onBookClick = { item ->
-                viewModel.dismissBookActions()
-                onOpenBook(item.book.id)
+                actionsController.handleBookClick(item, onOpenBook)
             },
             onBookLongPress = { item ->
-                viewModel.onBookLongPress(item.book.id)
+                actionsController.handleBookLongPress(item)
             },
-            expandedActionBookId = uiState.expandedActionBookId,
+            expandedActionBookId = actionsController.expandedActionBookId,
+            selectedBookIds = actionsController.selectedBookIds,
             actionRowContent = { item ->
-                BookQuickActionPlaceholderRow(
-                    onOpen = {
-                        viewModel.dismissBookActions()
-                        onOpenBook(item.book.id)
-                    },
-                    onDismiss = viewModel::dismissBookActions
-                )
+                actionsController.ActionRow(item)
             },
             headerContent = {
-                SectionTopBar(
-                    title = "To Read",
-                    subtitle = "${toReadBooks.size} queued",
-                    layoutMode = uiState.layoutMode,
-                    onOpenDrawer = onOpenDrawer,
-                    onToggleLayoutMode = viewModel::toggleLayoutMode,
-                    trailingActions = {
-                        BookSortDropdownButton(
-                            selectedSort = uiState.selectedSort,
-                            onSelectSort = viewModel::setSortOption,
-                            onClearList = viewModel::clearToRead
-                        )
-                    }
-                )
+                if (actionsController.isMultiSelectMode) {
+                    actionsController.SelectionTopBar()
+                } else {
+                    SectionTopBar(
+                        title = "To Read",
+                        subtitle = "${toReadBooks.size} queued",
+                        layoutMode = uiState.layoutMode,
+                        onOpenDrawer = onOpenDrawer,
+                        onToggleLayoutMode = viewModel::toggleLayoutMode,
+                        trailingActions = {
+                            BookSortDropdownButton(
+                                selectedSort = uiState.selectedSort,
+                                onSelectSort = viewModel::setSortOption,
+                                onClearList = viewModel::clearToRead
+                            )
+                        }
+                    )
+                }
             },
             emptyContent = {
                 SectionEmptyGlassCard(
@@ -434,6 +443,8 @@ fun ToReadScreen(
                 )
             }
         )
+
+        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
     }
 }
 
@@ -451,46 +462,43 @@ fun HaveReadScreen(
     }
 
     LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+        val actionsController = rememberBookActionsController(
+            visibleBooks = haveReadBooks.map { it.book }
+        )
+
         BookCollectionView(
             books = haveReadBooks,
             layoutMode = uiState.layoutMode,
             onBookClick = { item ->
-                viewModel.dismissBookActions()
-                onOpenBook(item.book.id)
+                actionsController.handleBookClick(item, onOpenBook)
             },
             onBookLongPress = { item ->
-                viewModel.onBookLongPress(item.book.id)
+                actionsController.handleBookLongPress(item)
             },
-            expandedActionBookId = uiState.expandedActionBookId,
+            expandedActionBookId = actionsController.expandedActionBookId,
+            selectedBookIds = actionsController.selectedBookIds,
             actionRowContent = { item ->
-                HaveReadBookActionRow(
-                    isHaveRead = item.book.haveRead,
-                    onOpen = {
-                        viewModel.dismissBookActions()
-                        onOpenBook(item.book.id)
-                    },
-                    onToggleHaveRead = {
-                        viewModel.toggleHaveRead(item.book.id, item.book.haveRead)
-                        viewModel.dismissBookActions()
-                    },
-                    onDismiss = viewModel::dismissBookActions
-                )
+                actionsController.ActionRow(item)
             },
             headerContent = {
-                SectionTopBar(
-                    title = "Have Read",
-                    subtitle = "${haveReadBooks.size} completed",
-                    layoutMode = uiState.layoutMode,
-                    onOpenDrawer = onOpenDrawer,
-                    onToggleLayoutMode = viewModel::toggleLayoutMode,
-                    trailingActions = {
-                        BookSortDropdownButton(
-                            selectedSort = uiState.selectedSort,
-                            onSelectSort = viewModel::setSortOption,
-                            onClearList = viewModel::clearHaveRead
-                        )
-                    }
-                )
+                if (actionsController.isMultiSelectMode) {
+                    actionsController.SelectionTopBar()
+                } else {
+                    SectionTopBar(
+                        title = "Have Read",
+                        subtitle = "${haveReadBooks.size} completed",
+                        layoutMode = uiState.layoutMode,
+                        onOpenDrawer = onOpenDrawer,
+                        onToggleLayoutMode = viewModel::toggleLayoutMode,
+                        trailingActions = {
+                            BookSortDropdownButton(
+                                selectedSort = uiState.selectedSort,
+                                onSelectSort = viewModel::setSortOption,
+                                onClearList = viewModel::clearHaveRead
+                            )
+                        }
+                    )
+                }
             },
             emptyContent = {
                 SectionEmptyGlassCard(
@@ -499,6 +507,8 @@ fun HaveReadScreen(
                 )
             }
         )
+
+        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
     }
 }
 
@@ -517,34 +527,36 @@ fun DownloadsScreen(
     }
 
     LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+        val actionsController = rememberBookActionsController(
+            visibleBooks = downloadBooks.map { it.book }
+        )
+
         BookCollectionView(
             books = downloadBooks,
             layoutMode = uiState.layoutMode,
             onBookClick = { item ->
-                viewModel.dismissBookActions()
-                onOpenBook(item.book.id)
+                actionsController.handleBookClick(item, onOpenBook)
             },
             onBookLongPress = { item ->
-                viewModel.onBookLongPress(item.book.id)
+                actionsController.handleBookLongPress(item)
             },
-            expandedActionBookId = uiState.expandedActionBookId,
+            expandedActionBookId = actionsController.expandedActionBookId,
+            selectedBookIds = actionsController.selectedBookIds,
             actionRowContent = { item ->
-                BookQuickActionPlaceholderRow(
-                    onOpen = {
-                        viewModel.dismissBookActions()
-                        onOpenBook(item.book.id)
-                    },
-                    onDismiss = viewModel::dismissBookActions
-                )
+                actionsController.ActionRow(item)
             },
             headerContent = {
-                SectionTopBar(
-                    title = "Downloads",
-                    subtitle = "${downloadBooks.size} in Downloads",
-                    layoutMode = uiState.layoutMode,
-                    onOpenDrawer = onOpenDrawer,
-                    onToggleLayoutMode = viewModel::toggleLayoutMode
-                )
+                if (actionsController.isMultiSelectMode) {
+                    actionsController.SelectionTopBar()
+                } else {
+                    SectionTopBar(
+                        title = "Downloads",
+                        subtitle = "${downloadBooks.size} in Downloads",
+                        layoutMode = uiState.layoutMode,
+                        onOpenDrawer = onOpenDrawer,
+                        onToggleLayoutMode = viewModel::toggleLayoutMode
+                    )
+                }
             },
             emptyContent = {
                 SectionEmptyGlassCard(
@@ -553,6 +565,8 @@ fun DownloadsScreen(
                 )
             }
         )
+
+        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
     }
 }
 
@@ -595,6 +609,7 @@ private fun GroupedBookCollectionView(
     onBookClick: (BookWithProgress) -> Unit,
     onBookLongPress: (BookWithProgress) -> Unit,
     expandedActionBookId: Long?,
+    selectedBookIds: Set<Long>,
     actionRowContent: @Composable (BookWithProgress) -> Unit,
     headerContent: @Composable () -> Unit
 ) {
@@ -641,6 +656,7 @@ private fun GroupedBookCollectionView(
                             item = item,
                             onClick = { onBookClick(item) },
                             onLongPress = { onBookLongPress(item) },
+                            isSelected = item.book.id in selectedBookIds,
                             isActionRowExpanded = expandedActionBookId == item.book.id,
                             actionRowContent = actionRowContent
                         )
@@ -673,6 +689,7 @@ private fun GroupedBookCollectionView(
                             item = item,
                             onClick = { onBookClick(item) },
                             onLongPress = { onBookLongPress(item) },
+                            isSelected = item.book.id in selectedBookIds,
                             isActionRowExpanded = expandedActionBookId == item.book.id,
                             actionRowContent = actionRowContent
                         )

@@ -52,14 +52,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.domain.model.ReadingStats
 import com.quillshelf.reader.domain.model.ScanStatus
+import com.quillshelf.reader.ui.components.BookActionsOverlays
 import com.quillshelf.reader.ui.components.BookCollectionView
-import com.quillshelf.reader.ui.components.BookQuickActionPlaceholderRow
 import com.quillshelf.reader.ui.components.LayoutModeToggleButton
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSearchBar
 import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
+import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -106,38 +107,39 @@ fun LibraryScreen(
         modifier = Modifier.statusBarsPadding()
     ) {
         val visibleBooks = if (!uiState.hasValidPermission) emptyList() else uiState.filteredBooks
+        val actionsController = rememberBookActionsController(
+            visibleBooks = visibleBooks.map { it.book }
+        )
 
         BookCollectionView(
             books = visibleBooks,
             layoutMode = uiState.layoutMode,
             onBookClick = { item ->
-                viewModel.dismissBookActions()
-                onOpenBook(item.book.id)
+                actionsController.handleBookClick(item, onOpenBook)
             },
             onBookLongPress = { item ->
-                viewModel.onBookLongPress(item.book.id)
+                actionsController.handleBookLongPress(item)
             },
-            expandedActionBookId = uiState.expandedActionBookId,
+            expandedActionBookId = actionsController.expandedActionBookId,
+            selectedBookIds = actionsController.selectedBookIds,
             actionRowContent = { item ->
-                BookQuickActionPlaceholderRow(
-                    onOpen = {
-                        viewModel.dismissBookActions()
-                        onOpenBook(item.book.id)
-                    },
-                    onDismiss = viewModel::dismissBookActions
-                )
+                actionsController.ActionRow(item)
             },
             headerContent = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LibraryHeader(
-                        scanStatus = uiState.scanStatus,
-                        hasPermission = uiState.hasValidPermission,
-                        layoutMode = uiState.layoutMode,
-                        onOpenDrawer = onOpenDrawer,
-                        onToggleLayoutMode = viewModel::toggleLayoutMode,
-                        onGrantFullAccess = { launchAllFilesAccessSettings() },
-                        onRescan = viewModel::onRescanRequested
-                    )
+                    if (actionsController.isMultiSelectMode) {
+                        actionsController.SelectionTopBar()
+                    } else {
+                        LibraryHeader(
+                            scanStatus = uiState.scanStatus,
+                            hasPermission = uiState.hasValidPermission,
+                            layoutMode = uiState.layoutMode,
+                            onOpenDrawer = onOpenDrawer,
+                            onToggleLayoutMode = viewModel::toggleLayoutMode,
+                            onGrantFullAccess = { launchAllFilesAccessSettings() },
+                            onRescan = viewModel::onRescanRequested
+                        )
+                    }
                     AnimatedVisibility(
                         visible = uiState.isSearchVisible,
                         enter = fadeIn() + expandVertically(),
@@ -185,6 +187,8 @@ fun LibraryScreen(
                 }
             }
         )
+
+        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
     }
 }
 

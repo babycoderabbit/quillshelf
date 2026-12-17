@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.ViewList
@@ -94,6 +96,7 @@ fun BookCollectionView(
     modifier: Modifier = Modifier,
     onBookLongPress: (BookWithProgress) -> Unit = {},
     expandedActionBookId: Long? = null,
+    selectedBookIds: Set<Long> = emptySet(),
     actionRowContent: (@Composable (BookWithProgress) -> Unit)? = null,
     headerContent: (@Composable () -> Unit)? = null,
     emptyContent: (@Composable () -> Unit)? = null,
@@ -141,6 +144,7 @@ fun BookCollectionView(
                             item = item,
                             onClick = { onBookClick(item) },
                             onLongPress = { onBookLongPress(item) },
+                            isSelected = item.book.id in selectedBookIds,
                             isActionRowExpanded = expandedActionBookId == item.book.id,
                             actionRowContent = actionRowContent
                         )
@@ -175,6 +179,7 @@ fun BookCollectionView(
                             item = item,
                             onClick = { onBookClick(item) },
                             onLongPress = { onBookLongPress(item) },
+                            isSelected = item.book.id in selectedBookIds,
                             isActionRowExpanded = expandedActionBookId == item.book.id,
                             actionRowContent = actionRowContent
                         )
@@ -192,6 +197,7 @@ fun BookCoverCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: () -> Unit = {},
+    isSelected: Boolean = false,
     isActionRowExpanded: Boolean = false,
     actionRowContent: (@Composable (BookWithProgress) -> Unit)? = null
 ) {
@@ -200,10 +206,19 @@ fun BookCoverCard(
     val haptics = LocalHapticFeedback.current
     val book = item.book
     val formattedSize = Formatter.formatShortFileSize(context, book.fileSizeBytes)
+    val cardShape = RoundedCornerShape(22.dp)
 
     LiquidGlassPanel(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isSelected) {
+                    Modifier.border(2.dp, glassColors.primaryAccent, cardShape)
+                } else {
+                    Modifier
+                }
+            )
+            .clip(cardShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = {
@@ -211,7 +226,7 @@ fun BookCoverCard(
                     onLongPress()
                 }
             ),
-        shape = RoundedCornerShape(22.dp),
+        shape = cardShape,
         tintAlpha = 0.66f,
         contentPadding = PaddingValues(10.dp)
     ) {
@@ -235,8 +250,32 @@ fun BookCoverCard(
             ) {
                 Row(
                     modifier = Modifier.align(Alignment.TopEnd),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = glassColors.primaryAccent,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.90f))
+                        )
+                    }
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = glassColors.primaryAccent,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.90f))
+                        )
+                    }
                     if (book.lastError != null) {
                         Box(
                             modifier = Modifier
@@ -363,6 +402,7 @@ fun BookListRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: () -> Unit = {},
+    isSelected: Boolean = false,
     isActionRowExpanded: Boolean = false,
     actionRowContent: (@Composable (BookWithProgress) -> Unit)? = null
 ) {
@@ -371,10 +411,19 @@ fun BookListRow(
     val haptics = LocalHapticFeedback.current
     val book = item.book
     val formattedSize = Formatter.formatShortFileSize(context, book.fileSizeBytes)
+    val rowShape = RoundedCornerShape(20.dp)
 
     LiquidGlassPanel(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isSelected) {
+                    Modifier.border(2.dp, glassColors.primaryAccent, rowShape)
+                } else {
+                    Modifier
+                }
+            )
+            .clip(rowShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = {
@@ -382,7 +431,7 @@ fun BookListRow(
                     onLongPress()
                 }
             ),
-        shape = RoundedCornerShape(20.dp),
+        shape = rowShape,
         tintAlpha = 0.66f,
         contentPadding = PaddingValues(10.dp)
     ) {
@@ -417,6 +466,18 @@ fun BookListRow(
                         maxLines = 1,
                         modifier = Modifier.align(Alignment.BottomStart)
                     )
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = glassColors.primaryAccent,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.90f))
+                        )
+                    }
                     if (book.lastError != null) {
                         Box(
                             modifier = Modifier
@@ -455,6 +516,18 @@ fun BookListRow(
                         )
                     }
 
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = glassColors.primaryAccent,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.90f))
+                        )
+                    }
                     if (book.lastError != null) {
                         Text(
                             text = book.lastError,

@@ -82,6 +82,9 @@ class DocumentRepositoryImpl @Inject constructor(
             0f
         }
 
+        val previousPct = readingProgressRepository.observeProgress(bookId)
+            .firstOrNull()?.percentageComplete ?: 0f
+
         readingProgressRepository.saveProgress(
             ReadingProgress(
                 bookId = bookId,
@@ -92,7 +95,7 @@ class DocumentRepositoryImpl @Inject constructor(
             )
         )
 
-        if (percentage >= 0.98f) {
+        if (previousPct < 0.98f && percentage >= 0.98f) {
             bookRepository.setHaveRead(bookId, true)
         }
     }

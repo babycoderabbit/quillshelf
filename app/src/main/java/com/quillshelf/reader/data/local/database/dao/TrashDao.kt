@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface TrashDao {
 
+    @Query("SELECT * FROM trash_records WHERE book_id = :bookId LIMIT 1")
+    suspend fun getTrashRecord(bookId: Long): TrashRecordEntity?
+
     @Query("SELECT * FROM trash_records ORDER BY trashed_timestamp DESC")
     fun observeAllTrash(): Flow<List<TrashRecordEntity>>
 

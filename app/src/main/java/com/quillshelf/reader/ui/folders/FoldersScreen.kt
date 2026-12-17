@@ -34,12 +34,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quillshelf.reader.ui.components.BookActionsOverlays
 import com.quillshelf.reader.ui.components.BookCollectionView
-import com.quillshelf.reader.ui.components.BookQuickActionPlaceholderRow
 import com.quillshelf.reader.ui.components.LayoutModeToggleButton
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
+import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -203,72 +204,76 @@ fun FoldersScreen(
                 }
             }
         } else {
+            val actionsController = rememberBookActionsController(
+                visibleBooks = selectedFolder.books.map { it.book }
+            )
+
             BookCollectionView(
                 books = selectedFolder.books,
                 layoutMode = uiState.layoutMode,
                 onBookClick = { item ->
-                    viewModel.dismissBookActions()
-                    onOpenBook(item.book.id)
+                    actionsController.handleBookClick(item, onOpenBook)
                 },
                 onBookLongPress = { item ->
-                    viewModel.onBookLongPress(item.book.id)
+                    actionsController.handleBookLongPress(item)
                 },
-                expandedActionBookId = uiState.expandedActionBookId,
+                expandedActionBookId = actionsController.expandedActionBookId,
+                selectedBookIds = actionsController.selectedBookIds,
                 actionRowContent = { item ->
-                    BookQuickActionPlaceholderRow(
-                        onOpen = {
-                            viewModel.dismissBookActions()
-                            onOpenBook(item.book.id)
-                        },
-                        onDismiss = viewModel::dismissBookActions
-                    )
+                    actionsController.ActionRow(item)
                 },
                 headerContent = {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    if (actionsController.isMultiSelectMode) {
+                        actionsController.SelectionTopBar()
+                    } else {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            LiquidGlassCircleButton(
-                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back to folders",
-                                onClick = viewModel::clearSelectedFolder,
-                                size = 40.dp,
-                                tint = glassColors.textPrimary
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = selectedFolder.name,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = glassColors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                LiquidGlassCircleButton(
+                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back to folders",
+                                    onClick = viewModel::clearSelectedFolder,
+                                    size = 40.dp,
+                                    tint = glassColors.textPrimary
                                 )
-                                Text(
-                                    text = selectedFolder.path,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = glassColors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = selectedFolder.name,
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = glassColors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = selectedFolder.path,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = glassColors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                        }
 
-                        LayoutModeToggleButton(
-                            layoutMode = uiState.layoutMode,
-                            onToggle = viewModel::toggleLayoutMode
-                        )
+                            LayoutModeToggleButton(
+                                layoutMode = uiState.layoutMode,
+                                onToggle = viewModel::toggleLayoutMode
+                            )
+                        }
                     }
                 }
             )
+
+            BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
         }
     }
 }
