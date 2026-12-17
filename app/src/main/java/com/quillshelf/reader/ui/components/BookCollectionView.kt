@@ -264,18 +264,6 @@ fun BookCoverCard(
                                 .background(Color.White.copy(alpha = 0.90f))
                         )
                     }
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Selected",
-                            tint = glassColors.primaryAccent,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .size(18.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.90f))
-                        )
-                    }
                     if (book.lastError != null) {
                         Box(
                             modifier = Modifier
@@ -516,18 +504,6 @@ fun BookListRow(
                         )
                     }
 
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Selected",
-                            tint = glassColors.primaryAccent,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .size(18.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.90f))
-                        )
-                    }
                     if (book.lastError != null) {
                         Text(
                             text = book.lastError,
