@@ -91,5 +91,9 @@ class DocumentRepositoryImpl @Inject constructor(
                 lastReadTimestamp = System.currentTimeMillis()
             )
         )
+
+        if (percentage >= 0.98f) {
+            bookRepository.setHaveRead(bookId, true)
+        }
     }
 }

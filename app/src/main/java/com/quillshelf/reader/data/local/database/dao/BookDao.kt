@@ -18,6 +18,13 @@ interface BookDao {
     )
     fun observeAllBooks(): Flow<List<BookEntity>>
 
+    @Query(
+        "SELECT * FROM books " +
+            "WHERE id IN (SELECT book_id FROM trash_records) " +
+            "ORDER BY title COLLATE NOCASE ASC"
+    )
+    fun observeTrashedBooks(): Flow<List<BookEntity>>
+
     @Query("SELECT * FROM books WHERE id = :id")
     fun observeBookById(id: Long): Flow<BookEntity?>
 
@@ -50,6 +57,18 @@ interface BookDao {
 
     @Query("UPDATE books SET have_read = :haveRead WHERE id = :bookId")
     suspend fun setHaveRead(bookId: Long, haveRead: Boolean)
+
+    @Query("UPDATE books SET is_favorite = 0 WHERE is_favorite = 1")
+    suspend fun clearAllFavorites()
+
+    @Query("UPDATE books SET to_read = 0 WHERE to_read = 1")
+    suspend fun clearAllToRead()
+
+    @Query("UPDATE books SET have_read = 0 WHERE have_read = 1")
+    suspend fun clearAllHaveRead()
+
+    @Query("DELETE FROM books WHERE id = :bookId")
+    suspend fun deleteBookById(bookId: Long)
 
     @Query(
         "UPDATE books SET title_override = :titleOverride, author = :author, series = :series " +

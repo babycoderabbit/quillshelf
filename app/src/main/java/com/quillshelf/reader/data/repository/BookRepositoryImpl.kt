@@ -16,6 +16,9 @@ class BookRepositoryImpl @Inject constructor(
     override fun observeAllBooks(): Flow<List<Book>> =
         bookDao.observeAllBooks().map { entities -> entities.map { it.toDomain() } }
 
+    override fun observeTrashedBooks(): Flow<List<Book>> =
+        bookDao.observeTrashedBooks().map { entities -> entities.map { it.toDomain() } }
+
     override fun observeBookById(bookId: Long): Flow<Book?> =
         bookDao.observeBookById(bookId).map { it?.toDomain() }
 
@@ -39,6 +42,22 @@ class BookRepositoryImpl @Inject constructor(
 
     override suspend fun setHaveRead(bookId: Long, haveRead: Boolean) {
         bookDao.setHaveRead(bookId, haveRead)
+    }
+
+    override suspend fun clearAllFavorites() {
+        bookDao.clearAllFavorites()
+    }
+
+    override suspend fun clearAllToRead() {
+        bookDao.clearAllToRead()
+    }
+
+    override suspend fun clearAllHaveRead() {
+        bookDao.clearAllHaveRead()
+    }
+
+    override suspend fun deleteBookById(bookId: Long) {
+        bookDao.deleteBookById(bookId)
     }
 
     override suspend fun updateBookMetadata(
