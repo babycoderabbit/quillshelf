@@ -4,15 +4,20 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.BuildConfig
+import com.quillshelf.reader.data.backup.QuillshelfBackupManager
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.data.repository.BookRepository
+import com.quillshelf.reader.data.repository.DictionaryRepository
 import com.quillshelf.reader.data.repository.LibraryRootRepository
 import com.quillshelf.reader.data.update.ApkUpdateDownloader
 import com.quillshelf.reader.data.update.AppUpdateInfo
 import com.quillshelf.reader.data.update.GitHubUpdateChecker
 import com.quillshelf.reader.domain.model.AccentPreset
+import com.quillshelf.reader.domain.model.DictionaryEntry
+import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.ReaderSettings
+import com.quillshelf.reader.domain.model.ReadingStats
 import com.quillshelf.reader.domain.model.ScanStatus
 import com.quillshelf.reader.domain.model.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -20,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -36,7 +42,13 @@ data class SettingsUiState(
     val availableUpdate: AppUpdateInfo? = null,
     val isDownloadingUpdate: Boolean = false,
     val updateDownloadProgress: Float = 0f,
-    val updateError: String? = null
+    val updateError: String? = null,
+    val dictionaryWords: List<DictionaryEntry> = emptyList(),
+    val dictionaryWordCount: Int = 0,
+    val isBackupInProgress: Boolean = false,
+    val backupStatusMessage: String? = null,
+    val readingStats: ReadingStats = ReadingStats(),
+    val completedBooksCount: Int = 0
 )
 
 @HiltViewModel
@@ -45,6 +57,8 @@ class SettingsViewModel @Inject constructor(
     private val libraryRootRepository: LibraryRootRepository,
     private val updateChecker: GitHubUpdateChecker,
     private val updateDownloader: ApkUpdateDownloader,
+    private val dictionaryRepository: DictionaryRepository,
+    private val backupManager: QuillshelfBackupManager,
     bookRepository: BookRepository
 ) : ViewModel() {
 
@@ -54,6 +68,8 @@ class SettingsViewModel @Inject constructor(
     private val isDownloadingUpdate = MutableStateFlow(false)
     private val updateDownloadProgress = MutableStateFlow(0f)
     private val updateError = MutableStateFlow<String?>(null)
+    private val isBackupInProgress = MutableStateFlow(false)
+    private val backupStatusMessage = MutableStateFlow<String?>(null)
 
     private val baseFlow = combine(
         readerPreferencesDataStore.settings,
@@ -75,11 +91,29 @@ class SettingsViewModel @Inject constructor(
         UpdateSnapshot(checking, message, update, downloading, progress)
     }
 
+    private val dictionaryAndStatsFlow = combine(
+        dictionaryRepository.observeAllWords(),
+        dictionaryRepository.observeWordCount(),
+        readerPreferencesDataStore.readingStats,
+        bookRepository.observeAllBooks().map { books -> books.count { it.haveRead } }
+    ) { words, wordCount, stats, completedCount ->
+        DictionaryAndStatsSnapshot(words, wordCount, stats, completedCount)
+    }
+
+    private val backupAndErrorFlow = combine(
+        isBackupInProgress,
+        backupStatusMessage,
+        updateError
+    ) { backupBusy, backupMsg, err ->
+        BackupAndErrorSnapshot(backupBusy, backupMsg, err)
+    }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         baseFlow,
         updateFlow,
-        updateError
-    ) { base, upd, err ->
+        dictionaryAndStatsFlow,
+        backupAndErrorFlow
+    ) { base, upd, dictStats, backupErr ->
         SettingsUiState(
             settings = base.settings,
             libraryRootUri = base.rootUri,
@@ -92,7 +126,13 @@ class SettingsViewModel @Inject constructor(
             availableUpdate = upd.update,
             isDownloadingUpdate = upd.downloading,
             updateDownloadProgress = upd.progress,
-            updateError = err
+            updateError = backupErr.updateError,
+            dictionaryWords = dictStats.words,
+            dictionaryWordCount = dictStats.wordCount,
+            isBackupInProgress = backupErr.isBackupInProgress,
+            backupStatusMessage = backupErr.backupStatusMessage,
+            readingStats = dictStats.readingStats,
+            completedBooksCount = dictStats.completedBooksCount
         )
     }.stateIn(
         scope = viewModelScope,
@@ -130,6 +170,35 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    // Section 1: File Scan
+    fun setAutoStartScan(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setAutoStartScan(enabled)
+        }
+    }
+
+    fun setScanHiddenFiles(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setScanHiddenFiles(enabled)
+        }
+    }
+
+    fun addScanExclusion(pattern: String) {
+        val trimmed = pattern.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val updated = uiState.value.settings.scanExclusions + trimmed
+            readerPreferencesDataStore.setScanExclusions(updated)
+        }
+    }
+
+    fun removeScanExclusion(pattern: String) {
+        viewModelScope.launch {
+            val updated = uiState.value.settings.scanExclusions - pattern
+            readerPreferencesDataStore.setScanExclusions(updated)
+        }
+    }
+
     fun onFolderPicked(uri: Uri?) {
         if (uri == null) return
         viewModelScope.launch {
@@ -149,6 +218,141 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    // Section 2: Backup & Restore
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setAutoBackupEnabled(enabled)
+        }
+    }
+
+    fun createBackupToUri(uri: Uri?) {
+        if (uri == null || isBackupInProgress.value) return
+        viewModelScope.launch {
+            isBackupInProgress.value = true
+            backupStatusMessage.value = "Creating backup..."
+            runCatching {
+                backupManager.createAutoBackup()
+                backupManager.exportBackupToUri(uri)
+            }.onSuccess { exported ->
+                backupStatusMessage.value = if (exported) {
+                    "Backup saved successfully"
+                } else {
+                    "Failed to export backup to selected file"
+                }
+            }.onFailure { throwable ->
+                backupStatusMessage.value = "Backup failed: ${throwable.message ?: "Unknown error"}"
+            }
+            isBackupInProgress.value = false
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri?) {
+        if (uri == null || isBackupInProgress.value) return
+        viewModelScope.launch {
+            isBackupInProgress.value = true
+            backupStatusMessage.value = "Importing backup..."
+            runCatching {
+                backupManager.importBackupFromUri(uri)
+            }.onSuccess { restoredCount ->
+                backupStatusMessage.value = "Restored $restoredCount item(s) from backup"
+            }.onFailure { throwable ->
+                backupStatusMessage.value = "Import failed: ${throwable.message ?: "Unknown error"}"
+            }
+            isBackupInProgress.value = false
+        }
+    }
+
+    // Section 3: Reading
+    fun setReadBookOnStart(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setReadBookOnStart(enabled)
+        }
+    }
+
+    // Section 4: Flipping & Indicator of Pages
+    fun setDefaultFlipAnimation(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setDefaultFlipAnimation(enabled)
+        }
+    }
+
+    fun setDefaultVolumeButtonsFlip(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setDefaultVolumeButtonsFlip(enabled)
+        }
+    }
+
+    fun setDefaultVerticalFlip(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setDefaultVerticalFlip(enabled)
+        }
+    }
+
+    fun setDefaultProgressIndicatorMode(mode: ProgressIndicatorMode) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setDefaultProgressIndicatorMode(mode)
+        }
+    }
+
+    // Section 5: Translator, Dictionary & Web Search
+    fun setTranslatorBaseUrl(url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTranslatorBaseUrl(trimmed)
+        }
+    }
+
+    fun setUseExternalDictionaryApp(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setUseExternalDictionaryApp(enabled)
+        }
+    }
+
+    fun addDictionaryWord(word: String, definition: String?) {
+        val trimmedWord = word.trim()
+        if (trimmedWord.isEmpty()) return
+        val cleanDefinition = definition?.trim()?.takeIf { it.isNotEmpty() }
+        viewModelScope.launch {
+            dictionaryRepository.addWord(trimmedWord, cleanDefinition)
+        }
+    }
+
+    fun deleteDictionaryWord(id: Long) {
+        viewModelScope.launch {
+            dictionaryRepository.deleteWord(id)
+        }
+    }
+
+    // Section 6: Full-Screen Mode
+    fun setFullScreenReading(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setFullScreenReading(enabled)
+        }
+    }
+
+    // Section 7: Multi-Document Mode
+    fun setMultiDocumentMode(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setMultiDocumentMode(enabled)
+        }
+    }
+
+    // Section 8: Screen-On Timer
+    fun setScreenOnExtraMinutes(minutes: Int) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setScreenOnExtraMinutes(minutes)
+        }
+    }
+
+    // Section 9: Other
+    fun setInterfaceLanguage(languageCode: String) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setInterfaceLanguage(languageCode)
+        }
+    }
+
+    // App Updates
     fun checkForUpdates() {
         if (isCheckingUpdates.value) return
         viewModelScope.launch {
@@ -205,5 +409,18 @@ class SettingsViewModel @Inject constructor(
         val update: AppUpdateInfo?,
         val downloading: Boolean,
         val progress: Float
+    )
+
+    private data class DictionaryAndStatsSnapshot(
+        val words: List<DictionaryEntry>,
+        val wordCount: Int,
+        val readingStats: ReadingStats,
+        val completedBooksCount: Int
+    )
+
+    private data class BackupAndErrorSnapshot(
+        val isBackupInProgress: Boolean,
+        val backupStatusMessage: String?,
+        val updateError: String?
     )
 }

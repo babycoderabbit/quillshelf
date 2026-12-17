@@ -27,12 +27,17 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +51,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.data.saf.SafLibraryManager
 import com.quillshelf.reader.domain.model.AccentPreset
+import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.ScanStatus
 import com.quillshelf.reader.domain.model.ThemeMode
@@ -58,6 +64,31 @@ import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
+private const val GOOGLE_TRANSLATE_BASE_URL = "https://translate.google.com/?sl=auto&tl=en&text="
+private const val DEEPL_BASE_URL = "https://www.deepl.com/translator#auto/en/"
+
+private enum class TranslatorProvider(val label: String, val baseUrl: String?) {
+    GOOGLE("Google", GOOGLE_TRANSLATE_BASE_URL),
+    DEEPL("DeepL", DEEPL_BASE_URL),
+    CUSTOM("Custom", null)
+}
+
+private enum class ScanScopeOption(val label: String) {
+    FULL_DEVICE("Full Device"),
+    PICKED_FOLDER("Picked Folder")
+}
+
+private val INTERFACE_LANGUAGES = listOf(
+    "system" to "System",
+    "en" to "English",
+    "es" to "Español",
+    "fr" to "Français",
+    "de" to "Deutsch",
+    "ar" to "العربية"
+)
+
+private val SCREEN_ON_EXTRA_OPTIONS = listOf(0, 5, 10, 15, 30)
+
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
@@ -67,6 +98,10 @@ fun SettingsScreen(
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
     val context = LocalContext.current
+
+    var showExclusionsDialog by remember { mutableStateOf(false) }
+    var showDictionaryDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -80,6 +115,18 @@ fun SettingsScreen(
         if (viewModel.isAllFilesAccessGranted()) {
             viewModel.enableFullDeviceScan()
         }
+    }
+
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        viewModel.createBackupToUri(uri)
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        viewModel.importBackupFromUri(uri)
     }
 
     fun onScanEntirePhoneClick() {
@@ -97,91 +144,204 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = if (isExpanded) 1040.dp else 760.dp),
-            contentPadding = PaddingValues(
-                start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
-                end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
-                top = 16.dp,
-                bottom = 112.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = glassColors.textPrimary
-                )
-            }
-
-            if (isExpanded) {
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = if (isExpanded) 1040.dp else 760.dp)
+                    .fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
+                    end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
+                    top = 16.dp,
+                    bottom = 112.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = glassColors.textPrimary
+                    )
+                }
+
+                if (isExpanded) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.Top
                         ) {
-                            TextSettingsPanel(uiState, viewModel)
-                            ReadingFeaturesPanel()
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            AppearanceSettingsPanel(uiState, viewModel)
-                            StorageSettingsPanel(
-                                uiState = uiState,
-                                onScanEntirePhone = ::onScanEntirePhoneClick,
-                                onChangeFolder = { folderPickerLauncher.launch(null) },
-                                onRescan = viewModel::onRescanRequested
-                            )
-                            AppUpdatesPanel(
-                                uiState = uiState,
-                                onCheckForUpdates = viewModel::checkForUpdates
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                TextSettingsPanel(uiState, viewModel)
+                                AppearanceSettingsPanel(uiState, viewModel)
+                                ReadingFeaturesPanel(uiState, viewModel)
+                                FlippingAndIndicatorSettingsPanel(uiState, viewModel)
+                                FullScreenSettingsPanel(uiState, viewModel)
+                                MultiDocumentSettingsPanel(uiState, viewModel)
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                FileScanSettingsPanel(
+                                    uiState = uiState,
+                                    viewModel = viewModel,
+                                    onScanEntirePhone = ::onScanEntirePhoneClick,
+                                    onChangeFolder = { folderPickerLauncher.launch(null) },
+                                    onRescan = viewModel::onRescanRequested,
+                                    onOpenExclusions = { showExclusionsDialog = true }
+                                )
+                                BackupRestoreSettingsPanel(
+                                    uiState = uiState,
+                                    onToggleAutoBackup = viewModel::setAutoBackupEnabled,
+                                    onCreateBackup = { createBackupLauncher.launch("quillshelf_backup.json") },
+                                    onImportBackup = {
+                                        importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                                    }
+                                )
+                                TranslatorDictionarySettingsPanel(
+                                    uiState = uiState,
+                                    viewModel = viewModel,
+                                    onOpenDictionary = { showDictionaryDialog = true }
+                                )
+                                ScreenOnTimerSettingsPanel(uiState, viewModel)
+                                OtherSettingsPanel(
+                                    uiState = uiState,
+                                    viewModel = viewModel,
+                                    onOpenAbout = { showAboutDialog = true }
+                                )
+                                AppUpdatesPanel(
+                                    uiState = uiState,
+                                    onCheckForUpdates = viewModel::checkForUpdates
+                                )
+                            }
                         }
                     }
-                }
-            } else {
-                item { TextSettingsPanel(uiState, viewModel) }
-                item { AppearanceSettingsPanel(uiState, viewModel) }
-                item { ReadingFeaturesPanel() }
-                item {
-                    StorageSettingsPanel(
-                        uiState = uiState,
-                        onScanEntirePhone = ::onScanEntirePhoneClick,
-                        onChangeFolder = { folderPickerLauncher.launch(null) },
-                        onRescan = viewModel::onRescanRequested
-                    )
-                }
-                item {
-                    AppUpdatesPanel(
-                        uiState = uiState,
-                        onCheckForUpdates = viewModel::checkForUpdates
-                    )
+                } else {
+                    item { TextSettingsPanel(uiState, viewModel) }
+                    item { AppearanceSettingsPanel(uiState, viewModel) }
+                    item {
+                        FileScanSettingsPanel(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onScanEntirePhone = ::onScanEntirePhoneClick,
+                            onChangeFolder = { folderPickerLauncher.launch(null) },
+                            onRescan = viewModel::onRescanRequested,
+                            onOpenExclusions = { showExclusionsDialog = true }
+                        )
+                    }
+                    item {
+                        BackupRestoreSettingsPanel(
+                            uiState = uiState,
+                            onToggleAutoBackup = viewModel::setAutoBackupEnabled,
+                            onCreateBackup = { createBackupLauncher.launch("quillshelf_backup.json") },
+                            onImportBackup = {
+                                importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                            }
+                        )
+                    }
+                    item { ReadingFeaturesPanel(uiState, viewModel) }
+                    item { FlippingAndIndicatorSettingsPanel(uiState, viewModel) }
+                    item {
+                        TranslatorDictionarySettingsPanel(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onOpenDictionary = { showDictionaryDialog = true }
+                        )
+                    }
+                    item { FullScreenSettingsPanel(uiState, viewModel) }
+                    item { MultiDocumentSettingsPanel(uiState, viewModel) }
+                    item { ScreenOnTimerSettingsPanel(uiState, viewModel) }
+                    item {
+                        OtherSettingsPanel(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onOpenAbout = { showAboutDialog = true }
+                        )
+                    }
+                    item {
+                        AppUpdatesPanel(
+                            uiState = uiState,
+                            onCheckForUpdates = viewModel::checkForUpdates
+                        )
+                    }
                 }
             }
         }
-    }
 
-    uiState.availableUpdate?.let { updateInfo ->
-        UpdateAvailableDialog(
-            updateInfo = updateInfo,
-            isDownloading = uiState.isDownloadingUpdate,
-            downloadProgress = uiState.updateDownloadProgress,
-            error = uiState.updateError,
-            onDownloadAndInstall = viewModel::downloadAndInstallUpdate,
-            onDismiss = viewModel::dismissUpdateDialog
-        )
+        if (showExclusionsDialog) {
+            ScanExclusionsDialog(
+                exclusions = uiState.settings.scanExclusions,
+                onAddExclusion = viewModel::addScanExclusion,
+                onRemoveExclusion = viewModel::removeScanExclusion,
+                onDismiss = { showExclusionsDialog = false }
+            )
+        }
+
+        if (showDictionaryDialog) {
+            DictionaryListDialog(
+                words = uiState.dictionaryWords,
+                onAddWord = viewModel::addDictionaryWord,
+                onDeleteWord = viewModel::deleteDictionaryWord,
+                onDismiss = { showDictionaryDialog = false }
+            )
+        }
+
+        if (showAboutDialog) {
+            AboutAppLicensesDialog(
+                appVersion = uiState.appVersion,
+                onDismiss = { showAboutDialog = false }
+            )
+        }
+
+        uiState.availableUpdate?.let { updateInfo ->
+            UpdateAvailableDialog(
+                updateInfo = updateInfo,
+                isDownloading = uiState.isDownloadingUpdate,
+                downloadProgress = uiState.updateDownloadProgress,
+                error = uiState.updateError,
+                onDownloadAndInstall = viewModel::downloadAndInstallUpdate,
+                onDismiss = viewModel::dismissUpdateDialog
+            )
+        }
     }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = glassColors.textPrimary
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glassColors.textSecondary
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
     }
 }
 
@@ -228,28 +388,12 @@ private fun TextSettingsPanel(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Reflow Text",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = glassColors.textPrimary
-                    )
-                    Text(
-                        text = "Adapt PDF & DOCX paragraphs to screen width",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = glassColors.textSecondary
-                    )
-                }
-                Switch(
-                    checked = uiState.settings.reflowEnabled,
-                    onCheckedChange = viewModel::setReflowEnabled
-                )
-            }
+            SettingsSwitchRow(
+                title = "Reflow Text",
+                subtitle = "Adapt PDF & DOCX paragraphs to screen width",
+                checked = uiState.settings.reflowEnabled,
+                onCheckedChange = viewModel::setReflowEnabled
+            )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -313,23 +457,13 @@ private fun AppearanceSettingsPanel(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Dark Mode",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = glassColors.textPrimary
-                )
-                Switch(
-                    checked = glassColors.isDark,
-                    onCheckedChange = { enabled ->
-                        viewModel.setThemeMode(if (enabled) ThemeMode.DARK else ThemeMode.LIGHT)
-                    }
-                )
-            }
+            SettingsSwitchRow(
+                title = "Dark Mode",
+                checked = glassColors.isDark,
+                onCheckedChange = { enabled ->
+                    viewModel.setThemeMode(if (enabled) ThemeMode.DARK else ThemeMode.LIGHT)
+                }
+            )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -367,8 +501,232 @@ private fun AppearanceSettingsPanel(
     }
 }
 
+// Section 1: File Scan
 @Composable
-private fun ReadingFeaturesPanel() {
+private fun FileScanSettingsPanel(
+    uiState: SettingsUiState,
+    viewModel: SettingsViewModel,
+    onScanEntirePhone: () -> Unit,
+    onChangeFolder: () -> Unit,
+    onRescan: () -> Unit,
+    onOpenExclusions: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    val isFullDevice = uiState.libraryRootUri == SafLibraryManager.FULL_DEVICE_SCAN_URI
+    val selectedScope = if (isFullDevice) ScanScopeOption.FULL_DEVICE else ScanScopeOption.PICKED_FOLDER
+
+    LiquidGlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "File Scan",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = glassColors.textPrimary
+            )
+
+            SettingsSwitchRow(
+                title = "Allow auto-start scan",
+                subtitle = "Automatically scan for new books on app launch",
+                checked = uiState.settings.autoStartScan,
+                onCheckedChange = viewModel::setAutoStartScan
+            )
+
+            HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Scan Scope",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = glassColors.textPrimary
+                )
+                LiquidGlassSegmentedControl(
+                    options = ScanScopeOption.entries,
+                    selectedOption = selectedScope,
+                    labelProvider = { it.label },
+                    onOptionSelected = { option ->
+                        when (option) {
+                            ScanScopeOption.FULL_DEVICE -> onScanEntirePhone()
+                            ScanScopeOption.PICKED_FOLDER -> onChangeFolder()
+                        }
+                    }
+                )
+                Text(
+                    text = "Permission: ${if (uiState.hasValidPermission) "Granted (${uiState.indexedBookCount} books)" else "Missing or revoked"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (uiState.hasValidPermission) glassColors.secondaryTint else MaterialTheme.colorScheme.error
+                )
+                Text(
+                    text = if (isFullDevice) {
+                        "Scanning all phone directories"
+                    } else {
+                        uiState.libraryRootUri ?: "No library folder selected"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = glassColors.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Button(
+                onClick = onRescan,
+                enabled = uiState.hasValidPermission && uiState.scanStatus !is ScanStatus.Scanning,
+                colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (uiState.scanStatus is ScanStatus.Scanning) "Scanning..." else "Scan Now"
+                )
+            }
+
+            val scanStatusText = when (val status = uiState.scanStatus) {
+                ScanStatus.Idle -> "Scan status: Idle"
+                ScanStatus.Scanning -> "Scan status: Scanning library..."
+                is ScanStatus.Success ->
+                    "Last scan: ${status.totalCount} books (+${status.addedCount} added, ${status.updatedCount} updated, -${status.removedCount} removed)"
+                is ScanStatus.Error -> "Scan error: ${status.message}"
+            }
+            Text(
+                text = scanStatusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (uiState.scanStatus is ScanStatus.Error) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    glassColors.textSecondary
+                }
+            )
+
+            HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenExclusions)
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Scan Exclusions",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glassColors.textPrimary
+                    )
+                    Text(
+                        text = if (uiState.settings.scanExclusions.isEmpty()) {
+                            "No excluded folders or patterns"
+                        } else {
+                            "${uiState.settings.scanExclusions.size} excluded pattern(s)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glassColors.textSecondary
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Manage scan exclusions",
+                    tint = glassColors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+
+            SettingsSwitchRow(
+                title = "Scan Hidden Files",
+                subtitle = "Include dotfiles and hidden directories",
+                checked = uiState.settings.scanHiddenFiles,
+                onCheckedChange = viewModel::setScanHiddenFiles
+            )
+        }
+    }
+}
+
+// Section 2: Backup & Restore
+@Composable
+private fun BackupRestoreSettingsPanel(
+    uiState: SettingsUiState,
+    onToggleAutoBackup: (Boolean) -> Unit,
+    onCreateBackup: () -> Unit,
+    onImportBackup: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    LiquidGlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "Backup & Restore",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = glassColors.textPrimary
+            )
+
+            SettingsSwitchRow(
+                title = "Auto-Backup",
+                subtitle = "App-private backup of reading progress, notes, bookmarks, Collections & dictionary only",
+                checked = uiState.settings.autoBackupEnabled,
+                onCheckedChange = onToggleAutoBackup
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onCreateBackup,
+                    enabled = !uiState.isBackupInProgress,
+                    colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "Create a backup",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = onImportBackup,
+                    enabled = !uiState.isBackupInProgress,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "Import backup",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            uiState.backupStatusMessage?.let { status ->
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (status.contains("failed", ignoreCase = true)) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        glassColors.secondaryTint
+                    }
+                )
+            }
+        }
+    }
+}
+
+// Section 3: Reading
+@Composable
+private fun ReadingFeaturesPanel(
+    uiState: SettingsUiState,
+    viewModel: SettingsViewModel
+) {
     val glassColors = LocalGlassColors.current
     LiquidGlassPanel(
         modifier = Modifier.fillMaxWidth(),
@@ -383,12 +741,21 @@ private fun ReadingFeaturesPanel() {
                 color = glassColors.textPrimary
             )
 
+            SettingsSwitchRow(
+                title = "Read book on start",
+                subtitle = "Automatically open your last read book when launching QuillShelf",
+                checked = uiState.settings.readBookOnStart,
+                onCheckedChange = viewModel::setReadBookOnStart
+            )
+
+            HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
                         text = "Text-to-Speech (TTS)",
                         style = MaterialTheme.typography.bodyMedium,
@@ -400,18 +767,7 @@ private fun ReadingFeaturesPanel() {
                         color = glassColors.textSecondary
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ComingSoonBadge(text = "Coming in v2")
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = glassColors.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                ComingSoonBadge(text = "Coming in v2")
             }
 
             HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
@@ -421,7 +777,7 @@ private fun ReadingFeaturesPanel() {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
                         text = "OCR for Scanned PDFs",
                         style = MaterialTheme.typography.bodyMedium,
@@ -433,32 +789,94 @@ private fun ReadingFeaturesPanel() {
                         color = glassColors.textSecondary
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ComingSoonBadge(text = "Coming in v2")
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = glassColors.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                ComingSoonBadge(text = "Coming in v2")
             }
         }
     }
 }
 
+// Section 4: Flipping & Indicator of Pages
 @Composable
-private fun StorageSettingsPanel(
+private fun FlippingAndIndicatorSettingsPanel(
     uiState: SettingsUiState,
-    onScanEntirePhone: () -> Unit,
-    onChangeFolder: () -> Unit,
-    onRescan: () -> Unit
+    viewModel: SettingsViewModel
 ) {
     val glassColors = LocalGlassColors.current
-    val isFullDevice = uiState.libraryRootUri == SafLibraryManager.FULL_DEVICE_SCAN_URI
+    LiquidGlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column {
+                Text(
+                    text = "Flipping & Indicator of Pages",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = glassColors.textPrimary
+                )
+                Text(
+                    text = "App-wide defaults (overridden by per-book settings)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glassColors.textSecondary
+                )
+            }
+
+            SettingsSwitchRow(
+                title = "Flipping animation",
+                checked = uiState.settings.defaultFlipAnimation,
+                onCheckedChange = viewModel::setDefaultFlipAnimation
+            )
+
+            SettingsSwitchRow(
+                title = "Volume buttons flip pages",
+                checked = uiState.settings.defaultVolumeButtonsFlip,
+                onCheckedChange = viewModel::setDefaultVolumeButtonsFlip
+            )
+
+            SettingsSwitchRow(
+                title = "Vertical flipping",
+                checked = uiState.settings.defaultVerticalFlip,
+                onCheckedChange = viewModel::setDefaultVerticalFlip
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Indicator style",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = glassColors.textPrimary
+                )
+                LiquidGlassSegmentedControl(
+                    options = ProgressIndicatorMode.entries,
+                    selectedOption = uiState.settings.defaultProgressIndicatorMode,
+                    labelProvider = { it.label },
+                    onOptionSelected = viewModel::setDefaultProgressIndicatorMode
+                )
+            }
+        }
+    }
+}
+
+// Section 5: Translator, Dictionary & Web Search
+@Composable
+private fun TranslatorDictionarySettingsPanel(
+    uiState: SettingsUiState,
+    viewModel: SettingsViewModel,
+    onOpenDictionary: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    val currentUrl = uiState.settings.translatorBaseUrl
+    val activeProvider = when (currentUrl) {
+        GOOGLE_TRANSLATE_BASE_URL -> TranslatorProvider.GOOGLE
+        DEEPL_BASE_URL -> TranslatorProvider.DEEPL
+        else -> TranslatorProvider.CUSTOM
+    }
+    var customSelected by remember(currentUrl) {
+        mutableStateOf(activeProvider == TranslatorProvider.CUSTOM)
+    }
+    var customUrlInput by remember(currentUrl) { mutableStateOf(currentUrl) }
+    val displayProvider = if (customSelected) TranslatorProvider.CUSTOM else activeProvider
+
     LiquidGlassPanel(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -466,107 +884,323 @@ private fun StorageSettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Storage",
+                text = "Translator, Dictionary & Web Search",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
             )
 
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Translator Provider",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = glassColors.textPrimary
+                )
+                LiquidGlassSegmentedControl(
+                    options = TranslatorProvider.entries,
+                    selectedOption = displayProvider,
+                    labelProvider = { it.label },
+                    onOptionSelected = { provider ->
+                        if (provider.baseUrl != null) {
+                            customSelected = false
+                            viewModel.setTranslatorBaseUrl(provider.baseUrl)
+                        } else {
+                            customSelected = true
+                        }
+                    }
+                )
+                if (displayProvider == TranslatorProvider.CUSTOM) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = customUrlInput,
+                            onValueChange = { customUrlInput = it },
+                            placeholder = {
+                                Text(
+                                    text = "https://translate.example/?q=",
+                                    color = glassColors.textSecondary.copy(alpha = 0.7f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = glassColors.textPrimary,
+                                unfocusedTextColor = glassColors.textPrimary,
+                                cursorColor = glassColors.primaryAccent,
+                                focusedBorderColor = glassColors.primaryAccent,
+                                unfocusedBorderColor = glassColors.textSecondary.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = { viewModel.setTranslatorBaseUrl(customUrlInput) },
+                            enabled = customUrlInput.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent)
+                        ) {
+                            Text("Save")
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+
+            SettingsSwitchRow(
+                title = "Use external dictionary app",
+                subtitle = "Look up selected words in installed dictionary apps",
+                checked = uiState.settings.useExternalDictionaryApp,
+                onCheckedChange = viewModel::setUseExternalDictionaryApp
+            )
+
+            HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onScanEntirePhone)
+                    .clickable(onClick = onOpenDictionary)
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isFullDevice) "Entire Phone Storage" else "Library Folder",
+                        text = "App Dictionary (${uiState.dictionaryWordCount} words)",
                         style = MaterialTheme.typography.bodyMedium,
                         color = glassColors.textPrimary
                     )
                     Text(
-                        text = "Permission: ${if (uiState.hasValidPermission) "Granted (${uiState.indexedBookCount} books)" else "Missing or revoked"}",
+                        text = "View, add, or remove saved vocabulary",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (uiState.hasValidPermission) glassColors.secondaryTint else MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        text = if (isFullDevice) {
-                            "Scanning all phone directories"
-                        } else {
-                            uiState.libraryRootUri ?: "No library folder selected"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = glassColors.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = glassColors.textSecondary
                     )
                 }
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = "Select folder",
+                    contentDescription = "Open App Dictionary",
                     tint = glassColors.textSecondary,
                     modifier = Modifier.size(20.dp)
                 )
             }
+        }
+    }
+}
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onScanEntirePhone,
-                    colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent)
-                ) {
-                    Text(if (isFullDevice) "Full Phone Active" else "Scan Entire Phone")
-                }
-                OutlinedButton(onClick = onChangeFolder) {
-                    Text("Pick Subfolder")
+// Section 6: Full-Screen Mode
+@Composable
+private fun FullScreenSettingsPanel(
+    uiState: SettingsUiState,
+    viewModel: SettingsViewModel
+) {
+    val glassColors = LocalGlassColors.current
+    LiquidGlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "Full-Screen Mode",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = glassColors.textPrimary
+            )
+            SettingsSwitchRow(
+                title = "Hide status & navigation bars while reading",
+                checked = uiState.settings.fullScreenReading,
+                onCheckedChange = viewModel::setFullScreenReading
+            )
+        }
+    }
+}
+
+// Section 7: Multi-Document Mode
+@Composable
+private fun MultiDocumentSettingsPanel(
+    uiState: SettingsUiState,
+    viewModel: SettingsViewModel
+) {
+    val glassColors = LocalGlassColors.current
+    LiquidGlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "Multi-Document Mode",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = glassColors.textPrimary
+            )
+            SettingsSwitchRow(
+                title = "In-app multi-document switcher",
+                subtitle = "Keep multiple open books in a quick-switch tab bar",
+                checked = uiState.settings.multiDocumentMode,
+                onCheckedChange = viewModel::setMultiDocumentMode
+            )
+        }
+    }
+}
+
+// Section 8: Screen-On Timer
+@Composable
+private fun ScreenOnTimerSettingsPanel(
+    uiState: SettingsUiState,
+    viewModel: SettingsViewModel
+) {
+    val glassColors = LocalGlassColors.current
+    LiquidGlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Screen-On Timer",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = glassColors.textPrimary
+            )
+            Text(
+                text = "Extra screen-on duration added on top of the device's system screen timeout while reading.",
+                style = MaterialTheme.typography.labelSmall,
+                color = glassColors.textSecondary
+            )
+            LiquidGlassSegmentedControl(
+                options = SCREEN_ON_EXTRA_OPTIONS,
+                selectedOption = uiState.settings.screenOnExtraMinutes,
+                labelProvider = { "${it}m" },
+                onOptionSelected = viewModel::setScreenOnExtraMinutes
+            )
+        }
+    }
+}
+
+// Section 9: Other
+@Composable
+private fun OtherSettingsPanel(
+    uiState: SettingsUiState,
+    viewModel: SettingsViewModel,
+    onOpenAbout: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    LiquidGlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "Other",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = glassColors.textPrimary
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Interface Language",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = glassColors.textPrimary
+                )
+                INTERFACE_LANGUAGES.chunked(3).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowItems.forEach { (code, label) ->
+                            val isSelected = uiState.settings.interfaceLanguage == code
+                            val pillColor = if (isSelected) {
+                                if (glassColors.isDark) Color.White.copy(alpha = 0.16f)
+                                else Color.White.copy(alpha = 0.85f)
+                            } else {
+                                if (glassColors.isDark) Color.White.copy(alpha = 0.05f)
+                                else Color.Black.copy(alpha = 0.04f)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(pillColor)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(
+                                                1.dp,
+                                                glassColors.primaryAccent.copy(alpha = 0.65f),
+                                                RoundedCornerShape(999.dp)
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable { viewModel.setInterfaceLanguage(code) }
+                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isSelected) glassColors.primaryAccent else glassColors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            OutlinedButton(
-                onClick = onRescan,
-                enabled = uiState.hasValidPermission && uiState.scanStatus !is ScanStatus.Scanning,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Rescan Now")
+            HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Usage Statistics",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = glassColors.textPrimary
+                )
+                Text(
+                    text = "${uiState.readingStats.streakDays}d streak • ${uiState.readingStats.weeklyReadingMinutes}m this week • ${uiState.completedBooksCount} completed",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glassColors.primaryAccent,
+                    fontWeight = FontWeight.Medium
+                )
             }
 
             HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenAbout)
+                    .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Cloud Backup",
+                        text = "About the App",
                         style = MaterialTheme.typography.bodyMedium,
                         color = glassColors.textPrimary
                     )
                     Text(
-                        text = "Sync reading progress & annotations",
+                        text = "QuillShelf v${uiState.appVersion} • Open-source licenses",
                         style = MaterialTheme.typography.labelSmall,
                         color = glassColors.textSecondary
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ComingSoonBadge(text = "Coming in v1.1")
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = glassColors.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "About the app",
+                    tint = glassColors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
