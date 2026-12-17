@@ -55,6 +55,7 @@ class AllFormatsAndErrorHandlingTest {
     private class InMemoryBookRepository(initial: List<Book>) : BookRepository {
         val state = MutableStateFlow(initial)
         override fun observeAllBooks(): Flow<List<Book>> = state
+        override fun observeTrashedBooks(): Flow<List<Book>> = state.map { emptyList() }
         override fun observeBookById(bookId: Long): Flow<Book?> =
             state.map { list -> list.firstOrNull { it.id == bookId } }
         override fun observeBookCount(): Flow<Int> = state.map { it.size }
@@ -71,6 +72,18 @@ class AllFormatsAndErrorHandlingTest {
         }
         override suspend fun setHaveRead(bookId: Long, haveRead: Boolean) {
             state.value = state.value.map { if (it.id == bookId) it.copy(haveRead = haveRead) else it }
+        }
+        override suspend fun clearAllFavorites() {
+            state.value = state.value.map { it.copy(isFavorite = false) }
+        }
+        override suspend fun clearAllToRead() {
+            state.value = state.value.map { it.copy(toRead = false) }
+        }
+        override suspend fun clearAllHaveRead() {
+            state.value = state.value.map { it.copy(haveRead = false) }
+        }
+        override suspend fun deleteBookById(bookId: Long) {
+            state.value = state.value.filterNot { it.id == bookId }
         }
         override suspend fun updateBookMetadata(
             bookId: Long,

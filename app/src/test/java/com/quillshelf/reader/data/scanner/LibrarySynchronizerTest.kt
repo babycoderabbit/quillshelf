@@ -25,6 +25,8 @@ class LibrarySynchronizerTest {
 
         override fun observeAllBooks(): Flow<List<BookEntity>> = booksFlow
 
+        override fun observeTrashedBooks(): Flow<List<BookEntity>> = booksFlow.map { emptyList() }
+
         override fun observeBookById(id: Long): Flow<BookEntity?> =
             booksFlow.map { list -> list.firstOrNull { it.id == id } }
 
@@ -81,6 +83,22 @@ class LibrarySynchronizerTest {
             booksFlow.value = booksFlow.value.map { existing ->
                 if (existing.id == bookId) existing.copy(haveRead = haveRead) else existing
             }
+        }
+
+        override suspend fun clearAllFavorites() {
+            booksFlow.value = booksFlow.value.map { it.copy(isFavorite = false) }
+        }
+
+        override suspend fun clearAllToRead() {
+            booksFlow.value = booksFlow.value.map { it.copy(toRead = false) }
+        }
+
+        override suspend fun clearAllHaveRead() {
+            booksFlow.value = booksFlow.value.map { it.copy(haveRead = false) }
+        }
+
+        override suspend fun deleteBookById(bookId: Long) {
+            booksFlow.value = booksFlow.value.filterNot { it.id == bookId }
         }
 
         override suspend fun updateBookMetadata(
