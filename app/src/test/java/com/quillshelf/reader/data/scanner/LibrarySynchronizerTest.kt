@@ -129,6 +129,9 @@ class LibrarySynchronizerTest {
     private class FakeTrashDao : TrashDao {
         private val trashFlow = MutableStateFlow<List<TrashRecordEntity>>(emptyList())
 
+        override suspend fun getTrashRecord(bookId: Long): TrashRecordEntity? =
+            trashFlow.value.firstOrNull { it.bookId == bookId }
+
         override fun observeAllTrash(): Flow<List<TrashRecordEntity>> = trashFlow
 
         override suspend fun getTrashedBookIds(): List<Long> = trashFlow.value.map { it.bookId }

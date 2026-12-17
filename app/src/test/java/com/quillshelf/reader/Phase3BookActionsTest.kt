@@ -201,6 +201,7 @@ class Phase3BookActionsTest {
 
     private class NoOpChapterRepository : ChapterRepository {
         override fun observeChaptersForBook(bookId: Long): Flow<List<Chapter>> = MutableStateFlow(emptyList())
+        override fun observeChapterCount(): Flow<Int> = MutableStateFlow(0)
         override suspend fun replaceChaptersForBook(bookId: Long, chapters: List<Chapter>) {}
     }
 
