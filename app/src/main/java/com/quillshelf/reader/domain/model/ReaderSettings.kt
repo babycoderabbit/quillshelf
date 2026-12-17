@@ -35,7 +35,22 @@ data class ReaderSettings(
     val fontFamily: ReaderFontFamily = ReaderFontFamily.SERIF,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentPreset: AccentPreset = AccentPreset.OCEAN,
-    val libraryLayoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID
+    val libraryLayoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID,
+    val autoStartScan: Boolean = true,
+    val scanHiddenFiles: Boolean = false,
+    val scanExclusions: Set<String> = emptySet(),
+    val autoBackupEnabled: Boolean = true,
+    val readBookOnStart: Boolean = false,
+    val defaultFlipAnimation: Boolean = true,
+    val defaultVolumeButtonsFlip: Boolean = false,
+    val defaultVerticalFlip: Boolean = false,
+    val defaultProgressIndicatorMode: ProgressIndicatorMode = ProgressIndicatorMode.LINE,
+    val translatorBaseUrl: String = "https://translate.google.com/?sl=auto&tl=en&text=",
+    val useExternalDictionaryApp: Boolean = false,
+    val fullScreenReading: Boolean = false,
+    val multiDocumentMode: Boolean = false,
+    val screenOnExtraMinutes: Int = 10,
+    val interfaceLanguage: String = "system"
 )
 
 data class ReadingStats(

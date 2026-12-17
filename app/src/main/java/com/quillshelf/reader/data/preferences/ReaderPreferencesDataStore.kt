@@ -8,8 +8,10 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.quillshelf.reader.domain.model.AccentPreset
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
+import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.ReaderSettings
 import com.quillshelf.reader.domain.model.ReadingStats
@@ -66,7 +68,25 @@ class ReaderPreferencesDataStore @Inject constructor(
             } ?: AccentPreset.OCEAN,
             libraryLayoutMode = prefs[KEY_LIBRARY_LAYOUT_MODE]?.let { name ->
                 runCatching { LibraryLayoutMode.valueOf(name) }.getOrNull()
-            } ?: LibraryLayoutMode.GRID
+            } ?: LibraryLayoutMode.GRID,
+            autoStartScan = prefs[KEY_AUTO_START_SCAN] ?: true,
+            scanHiddenFiles = prefs[KEY_SCAN_HIDDEN_FILES] ?: false,
+            scanExclusions = prefs[KEY_SCAN_EXCLUSIONS] ?: emptySet(),
+            autoBackupEnabled = prefs[KEY_AUTO_BACKUP_ENABLED] ?: true,
+            readBookOnStart = prefs[KEY_READ_BOOK_ON_START] ?: false,
+            defaultFlipAnimation = prefs[KEY_DEFAULT_FLIP_ANIMATION] ?: true,
+            defaultVolumeButtonsFlip = prefs[KEY_DEFAULT_VOLUME_BUTTONS_FLIP] ?: false,
+            defaultVerticalFlip = prefs[KEY_DEFAULT_VERTICAL_FLIP] ?: false,
+            defaultProgressIndicatorMode = prefs[KEY_DEFAULT_PROGRESS_INDICATOR_MODE]?.let { name ->
+                runCatching { ProgressIndicatorMode.valueOf(name) }.getOrNull()
+            } ?: ProgressIndicatorMode.LINE,
+            translatorBaseUrl = prefs[KEY_TRANSLATOR_BASE_URL]
+                ?: "https://translate.google.com/?sl=auto&tl=en&text=",
+            useExternalDictionaryApp = prefs[KEY_USE_EXTERNAL_DICTIONARY_APP] ?: false,
+            fullScreenReading = prefs[KEY_FULL_SCREEN_READING] ?: false,
+            multiDocumentMode = prefs[KEY_MULTI_DOCUMENT_MODE] ?: false,
+            screenOnExtraMinutes = (prefs[KEY_SCREEN_ON_EXTRA_MINUTES] ?: 10).coerceAtLeast(0),
+            interfaceLanguage = prefs[KEY_INTERFACE_LANGUAGE] ?: "system"
         )
     }
 
@@ -125,6 +145,96 @@ class ReaderPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun setAutoStartScan(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AUTO_START_SCAN] = enabled
+        }
+    }
+
+    suspend fun setScanHiddenFiles(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SCAN_HIDDEN_FILES] = enabled
+        }
+    }
+
+    suspend fun setScanExclusions(exclusions: Set<String>) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SCAN_EXCLUSIONS] = exclusions
+        }
+    }
+
+    suspend fun setAutoBackupEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AUTO_BACKUP_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setReadBookOnStart(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_READ_BOOK_ON_START] = enabled
+        }
+    }
+
+    suspend fun setDefaultFlipAnimation(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DEFAULT_FLIP_ANIMATION] = enabled
+        }
+    }
+
+    suspend fun setDefaultVolumeButtonsFlip(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DEFAULT_VOLUME_BUTTONS_FLIP] = enabled
+        }
+    }
+
+    suspend fun setDefaultVerticalFlip(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DEFAULT_VERTICAL_FLIP] = enabled
+        }
+    }
+
+    suspend fun setDefaultProgressIndicatorMode(mode: ProgressIndicatorMode) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DEFAULT_PROGRESS_INDICATOR_MODE] = mode.name
+        }
+    }
+
+    suspend fun setTranslatorBaseUrl(url: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TRANSLATOR_BASE_URL] = url
+        }
+    }
+
+    suspend fun setUseExternalDictionaryApp(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_USE_EXTERNAL_DICTIONARY_APP] = enabled
+        }
+    }
+
+    suspend fun setFullScreenReading(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_FULL_SCREEN_READING] = enabled
+        }
+    }
+
+    suspend fun setMultiDocumentMode(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_MULTI_DOCUMENT_MODE] = enabled
+        }
+    }
+
+    suspend fun setScreenOnExtraMinutes(minutes: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SCREEN_ON_EXTRA_MINUTES] = minutes.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setInterfaceLanguage(language: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_INTERFACE_LANGUAGE] = language
+        }
+    }
+
     suspend fun recordReadingSession(
         durationSeconds: Long,
         todayEpochDay: Long = LocalDate.now().toEpochDay(),
@@ -155,6 +265,21 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEY_THEME_MODE = stringPreferencesKey("reader_theme_mode")
         val KEY_ACCENT_PRESET = stringPreferencesKey("reader_accent_preset")
         val KEY_LIBRARY_LAYOUT_MODE = stringPreferencesKey("library_layout_mode")
+        val KEY_AUTO_START_SCAN = booleanPreferencesKey("auto_start_scan")
+        val KEY_SCAN_HIDDEN_FILES = booleanPreferencesKey("scan_hidden_files")
+        val KEY_SCAN_EXCLUSIONS = stringSetPreferencesKey("scan_exclusions")
+        val KEY_AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val KEY_READ_BOOK_ON_START = booleanPreferencesKey("read_book_on_start")
+        val KEY_DEFAULT_FLIP_ANIMATION = booleanPreferencesKey("default_flip_animation")
+        val KEY_DEFAULT_VOLUME_BUTTONS_FLIP = booleanPreferencesKey("default_volume_buttons_flip")
+        val KEY_DEFAULT_VERTICAL_FLIP = booleanPreferencesKey("default_vertical_flip")
+        val KEY_DEFAULT_PROGRESS_INDICATOR_MODE = stringPreferencesKey("default_progress_indicator_mode")
+        val KEY_TRANSLATOR_BASE_URL = stringPreferencesKey("translator_base_url")
+        val KEY_USE_EXTERNAL_DICTIONARY_APP = booleanPreferencesKey("use_external_dictionary_app")
+        val KEY_FULL_SCREEN_READING = booleanPreferencesKey("full_screen_reading")
+        val KEY_MULTI_DOCUMENT_MODE = booleanPreferencesKey("multi_document_mode")
+        val KEY_SCREEN_ON_EXTRA_MINUTES = intPreferencesKey("screen_on_extra_minutes")
+        val KEY_INTERFACE_LANGUAGE = stringPreferencesKey("interface_language")
         val KEY_STREAK_DAYS = intPreferencesKey("stats_streak_days")
         val KEY_LAST_READ_EPOCH_DAY = longPreferencesKey("stats_last_read_epoch_day")
         val KEY_WEEK_KEY = stringPreferencesKey("stats_week_key")

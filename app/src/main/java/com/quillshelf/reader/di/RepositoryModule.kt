@@ -10,6 +10,8 @@ import com.quillshelf.reader.data.repository.ChapterRepository
 import com.quillshelf.reader.data.repository.ChapterRepositoryImpl
 import com.quillshelf.reader.data.repository.CollectionRepository
 import com.quillshelf.reader.data.repository.CollectionRepositoryImpl
+import com.quillshelf.reader.data.repository.DictionaryRepository
+import com.quillshelf.reader.data.repository.DictionaryRepositoryImpl
 import com.quillshelf.reader.data.repository.LibraryRootRepository
 import com.quillshelf.reader.data.repository.LibraryRootRepositoryImpl
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
@@ -81,4 +83,10 @@ abstract class RepositoryModule {
     abstract fun bindBookReaderSettingsRepository(
         impl: BookReaderSettingsRepositoryImpl
     ): BookReaderSettingsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindDictionaryRepository(
+        impl: DictionaryRepositoryImpl
+    ): DictionaryRepository
 }

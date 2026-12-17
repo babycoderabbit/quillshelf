@@ -5,6 +5,7 @@ import com.quillshelf.reader.data.local.database.entity.BookEntity
 import com.quillshelf.reader.data.local.database.entity.BookReaderSettingsEntity
 import com.quillshelf.reader.data.local.database.entity.ChapterEntity
 import com.quillshelf.reader.data.local.database.entity.CollectionEntity
+import com.quillshelf.reader.data.local.database.entity.DictionaryEntryEntity
 import com.quillshelf.reader.data.local.database.entity.ReadingProgressEntity
 import com.quillshelf.reader.data.local.database.entity.TrashRecordEntity
 import com.quillshelf.reader.domain.model.Annotation
@@ -12,6 +13,7 @@ import com.quillshelf.reader.domain.model.Book
 import com.quillshelf.reader.domain.model.BookCollection
 import com.quillshelf.reader.domain.model.BookReaderSettings
 import com.quillshelf.reader.domain.model.Chapter
+import com.quillshelf.reader.domain.model.DictionaryEntry
 import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderColorMode
@@ -163,4 +165,18 @@ fun BookReaderSettings.toEntity(): BookReaderSettingsEntity = BookReaderSettings
     textDirection = textDirection.name,
     pageMarginDp = pageMarginDp.coerceIn(8, 48),
     progressIndicatorMode = progressIndicatorMode.name
+)
+
+fun DictionaryEntryEntity.toDomain(): DictionaryEntry = DictionaryEntry(
+    id = id,
+    word = word,
+    definition = definition,
+    createdAt = createdAt
+)
+
+fun DictionaryEntry.toEntity(): DictionaryEntryEntity = DictionaryEntryEntity(
+    id = id,
+    word = word,
+    definition = definition,
+    createdAt = createdAt
 )
