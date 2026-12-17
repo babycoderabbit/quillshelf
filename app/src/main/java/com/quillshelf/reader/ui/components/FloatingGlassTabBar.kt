@@ -95,7 +95,13 @@ fun FloatingGlassTabBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TopLevelTab.entries.forEach { tab ->
-                        val selected = currentRoute == tab.route
+                        val selected = when (tab) {
+                            TopLevelTab.LIBRARY -> currentRoute == tab.route ||
+                                currentRoute?.startsWith("drawer/") == true
+                            TopLevelTab.SETTINGS -> currentRoute == tab.route ||
+                                currentRoute?.startsWith("${tab.route}?") == true
+                            else -> currentRoute == tab.route
+                        }
                         val tint = if (selected) glassColors.primaryAccent else glassColors.textPrimary.copy(alpha = 0.75f)
 
                         Column(

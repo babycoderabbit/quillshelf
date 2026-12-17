@@ -1,5 +1,6 @@
 package com.quillshelf.reader.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -55,6 +56,10 @@ fun FormatFilterSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler(enabled = visible) {
+        onDismiss()
+    }
+
     val glassColors = LocalGlassColors.current
     val nestedGroupBg = if (glassColors.isDark) {
         Color.White.copy(alpha = 0.06f)

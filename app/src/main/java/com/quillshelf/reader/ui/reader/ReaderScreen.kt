@@ -888,6 +888,7 @@ fun ReaderScreen(
                 }
                 isAnnotationsVisible = false
             },
+            onDeleteAnnotation = viewModel::deleteAnnotation,
             onDismiss = { isAnnotationsVisible = false }
         )
 
@@ -1320,6 +1321,7 @@ private fun AnnotationsOverlay(
     visible: Boolean,
     annotations: List<Annotation>,
     onSelectAnnotation: (Annotation) -> Unit,
+    onDeleteAnnotation: (Long) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1445,47 +1447,62 @@ private fun AnnotationsOverlay(
                             ) {
                                 items(sortedAnnotations, key = { it.id }) { annotation ->
                                     val isBookmark = annotation.position.startsWith("bookmark:")
-                                    Column(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable { onSelectAnnotation(annotation) }
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (isBookmark) glassColors.secondaryTint
-                                                        else Color(annotation.color.argbHex)
-                                                    )
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(10.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (isBookmark) glassColors.secondaryTint
+                                                            else Color(annotation.color.argbHex)
+                                                        )
+                                                )
+                                                Text(
+                                                    text = if (isBookmark) "Bookmark" else "Highlight",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = glassColors.primaryAccent
+                                                )
+                                            }
                                             Text(
-                                                text = if (isBookmark) "Bookmark" else "Highlight",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = glassColors.primaryAccent
-                                            )
-                                        }
-                                        Text(
-                                            text = annotation.highlightedText,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = glassColors.textPrimary,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (!annotation.note.isNullOrBlank()) {
-                                            Text(
-                                                text = annotation.note,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = glassColors.textSecondary,
-                                                maxLines = 2,
+                                                text = annotation.highlightedText,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = glassColors.textPrimary,
+                                                maxLines = 3,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (!annotation.note.isNullOrBlank()) {
+                                                Text(
+                                                    text = annotation.note,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = glassColors.textSecondary,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteAnnotation(annotation.id) }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Delete annotation",
+                                                tint = glassColors.textSecondary
                                             )
                                         }
                                     }

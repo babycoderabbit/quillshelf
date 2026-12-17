@@ -9,8 +9,12 @@ import androidx.activity.viewModels
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.Locale
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.ui.components.UpdateAvailableDialog
 import com.quillshelf.reader.ui.navigation.QuillshelfNavHost
@@ -35,14 +39,28 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OpenDocumentsManager.suppressHook = { openDocumentsManager.suppressNextLeaveHint() }
         enableEdgeToEdge()
         setContent {
             val windowSizeClass = calculateWindowSizeClass(this)
             val settings by mainViewModel.readerSettings.collectAsStateWithLifecycle()
             val updateState by mainViewModel.updateState.collectAsStateWithLifecycle()
+            val systemLayoutDirection = LocalLayoutDirection.current
+            val interfaceLayoutDirection = when (settings.interfaceLanguage) {
+                "ar" -> LayoutDirection.Rtl
+                "system" -> systemLayoutDirection
+                else -> LayoutDirection.Ltr
+            }
+
+            LaunchedEffect(settings.interfaceLanguage) {
+                if (settings.interfaceLanguage != "system") {
+                    Locale.setDefault(Locale.forLanguageTag(settings.interfaceLanguage))
+                }
+            }
 
             CompositionLocalProvider(
-                LocalWindowWidthSizeClass provides windowSizeClass.widthSizeClass
+                LocalWindowWidthSizeClass provides windowSizeClass.widthSizeClass,
+                LocalLayoutDirection provides interfaceLayoutDirection
             ) {
                 QuillshelfTheme(
                     themeMode = settings.themeMode,
@@ -67,7 +85,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (mainViewModel.readerSettings.value.multiDocumentMode &&
+        if (!openDocumentsManager.shouldSuppressLeaveHint() &&
+            mainViewModel.readerSettings.value.multiDocumentMode &&
             openDocumentsManager.isReaderActive.value
         ) {
             openDocumentsManager.openSwitcher()

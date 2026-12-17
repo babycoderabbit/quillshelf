@@ -1,6 +1,7 @@
 package com.quillshelf.reader.ui.navigation
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -26,11 +28,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -42,7 +48,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.quillshelf.reader.data.backup.QuillshelfBackupManager
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
+import com.quillshelf.reader.data.repository.CollectionRepository
+import com.quillshelf.reader.data.repository.LibraryRootRepository
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
+import com.quillshelf.reader.data.repository.TrashRepository
 import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.ui.collections.CollectionsScreen
 import com.quillshelf.reader.ui.components.FloatingGlassTabBar
@@ -51,6 +60,7 @@ import com.quillshelf.reader.ui.components.LibraryDrawerDestination
 import com.quillshelf.reader.ui.components.LibraryNavigationDrawer
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.TopLevelTab
+import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.components.readingBackdropBlur
 import com.quillshelf.reader.ui.folders.FoldersScreen
 import com.quillshelf.reader.ui.library.BooksAndDocumentsScreen
@@ -71,11 +81,16 @@ import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.trash.TrashScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
 
 @HiltViewModel
@@ -83,11 +98,43 @@ class QuillshelfNavHostViewModel @Inject constructor(
     private val openDocumentsManager: OpenDocumentsManager,
     private val readerPreferencesDataStore: ReaderPreferencesDataStore,
     private val readingProgressRepository: ReadingProgressRepository,
-    private val backupManager: QuillshelfBackupManager
+    private val backupManager: QuillshelfBackupManager,
+    collectionRepository: CollectionRepository,
+    trashRepository: TrashRepository,
+    private val libraryRootRepository: LibraryRootRepository
 ) : ViewModel() {
 
     val openDocuments: StateFlow<List<OpenDocumentEntry>> = openDocumentsManager.openDocuments
     val isSwitcherVisible: StateFlow<Boolean> = openDocumentsManager.isSwitcherVisible
+
+    private val permissionRefreshTrigger = MutableStateFlow(0)
+
+    val collectionsCount: StateFlow<Int> = collectionRepository.observeAllCollections()
+        .map { it.size }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0
+        )
+
+    val trashCount: StateFlow<Int> = trashRepository.observeAllTrash()
+        .map { it.size }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0
+        )
+
+    val hasStoragePermission: StateFlow<Boolean> = combine(
+        libraryRootRepository.hasValidPermission,
+        permissionRefreshTrigger
+    ) { hasPermission, _ ->
+        hasPermission || libraryRootRepository.isAllFilesAccessGranted()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = libraryRootRepository.isAllFilesAccessGranted()
+    )
 
     private val _startupBookId = MutableStateFlow<Long?>(null)
     val startupBookId: StateFlow<Long?> = _startupBookId.asStateFlow()
@@ -146,6 +193,24 @@ class QuillshelfNavHostViewModel @Inject constructor(
             _showRestorePrompt.value = false
         }
     }
+
+    fun onAllFilesAccessResult() {
+        permissionRefreshTrigger.value++
+        if (libraryRootRepository.isAllFilesAccessGranted()) {
+            viewModelScope.launch {
+                libraryRootRepository.enableFullDeviceScan()
+            }
+        }
+    }
+
+    fun refreshPermissionState() {
+        permissionRefreshTrigger.value++
+        if (libraryRootRepository.isAllFilesAccessGranted() && !hasStoragePermission.value) {
+            viewModelScope.launch {
+                libraryRootRepository.enableFullDeviceScan()
+            }
+        }
+    }
 }
 
 @Composable
@@ -158,9 +223,11 @@ fun QuillshelfNavHost() {
     var isFormatFilterOpen by remember { mutableStateOf(false) }
     var activeFormatFilter by remember { mutableStateOf<BookFormat?>(null) }
     var selectedDrawerDestination by remember {
-        mutableStateOf(LibraryDrawerDestination.BOOKS_AND_DOCUMENTS)
+        mutableStateOf<LibraryDrawerDestination?>(null)
     }
 
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val sectionsViewModel: LibrarySectionsViewModel = hiltViewModel()
     val navHostViewModel: QuillshelfNavHostViewModel = hiltViewModel()
     val sectionsUiState by sectionsViewModel.uiState.collectAsStateWithLifecycle()
@@ -169,10 +236,57 @@ fun QuillshelfNavHost() {
     val startupBookId by navHostViewModel.startupBookId.collectAsStateWithLifecycle()
     val showRestorePrompt by navHostViewModel.showRestorePrompt.collectAsStateWithLifecycle()
     val isRestoringBackup by navHostViewModel.isRestoringBackup.collectAsStateWithLifecycle()
+    val collectionsCount by navHostViewModel.collectionsCount.collectAsStateWithLifecycle()
+    val trashCount by navHostViewModel.trashCount.collectAsStateWithLifecycle()
+    val hasStoragePermission by navHostViewModel.hasStoragePermission.collectAsStateWithLifecycle()
     var hasHandledStartupBook by rememberSaveable { mutableStateOf(false) }
+
+    val allFilesAccessLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        navHostViewModel.onAllFilesAccessResult()
+    }
+
+    fun launchAllFilesAccessSettings() {
+        allFilesAccessLauncher.launch(createAllFilesAccessIntent(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                navHostViewModel.refreshPermissionState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val formatCounts = remember(sectionsUiState.books) {
         sectionsUiState.books.groupingBy { it.book.format }.eachCount()
+    }
+
+    val drawerCounts = remember(sectionsUiState.books, collectionsCount, trashCount) {
+        val books = sectionsUiState.books
+        mapOf(
+            LibraryDrawerDestination.READING_NOW to books.count { item ->
+                (item.progress?.characterOffset ?: 0L) > 0L ||
+                    (item.progress?.percentageComplete ?: 0f) > 0f
+            },
+            LibraryDrawerDestination.BOOKS_AND_DOCUMENTS to books.size,
+            LibraryDrawerDestination.FAVORITES to books.count { it.book.isFavorite },
+            LibraryDrawerDestination.TO_READ to books.count { it.book.toRead },
+            LibraryDrawerDestination.HAVE_READ to books.count { it.book.haveRead },
+            LibraryDrawerDestination.COLLECTIONS to collectionsCount,
+            LibraryDrawerDestination.FORMATS to books.map { it.book.format }.distinct().size,
+            LibraryDrawerDestination.FOLDERS to books.map { File(it.book.filePath).parent.orEmpty() }.distinct().size,
+            LibraryDrawerDestination.DOWNLOADS to books.count { item ->
+                item.book.filePath.contains("/Download/", ignoreCase = true) ||
+                    item.book.filePath.contains("/Downloads/", ignoreCase = true)
+            },
+            LibraryDrawerDestination.TRASH to trashCount
+        )
     }
 
     LaunchedEffect(startupBookId) {
@@ -196,19 +310,23 @@ fun QuillshelfNavHost() {
         LibraryDrawerDestination.entries.associateBy { it.route }
     }
     LaunchedEffect(currentRoute) {
-        drawerDestinationByRoute[currentRoute]?.let { destination ->
-            selectedDrawerDestination = destination
-        }
+        selectedDrawerDestination = drawerDestinationByRoute[currentRoute]
     }
 
-    BackHandler(enabled = isFormatFilterOpen) {
-        isFormatFilterOpen = false
-    }
-
-    val showBottomTabBar = currentRoute != null && !currentRoute.startsWith("reader/")
+    val isSettingsFromReader = currentRoute?.startsWith(TopLevelTab.SETTINGS.route) == true &&
+        backStackEntry?.arguments?.getBoolean("fromReader") == true
+    val showBottomTabBar = currentRoute != null &&
+        !currentRoute.startsWith("reader/") &&
+        !isSettingsFromReader
 
     fun navigateTopLevelOrDrawer(route: String) {
         if (currentRoute == route) return
+        if (route == TopLevelTab.SETTINGS.route &&
+            currentRoute?.startsWith("${TopLevelTab.SETTINGS.route}?") == true &&
+            backStackEntry?.arguments?.getBoolean("fromReader") != true
+        ) {
+            return
+        }
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -257,7 +375,9 @@ fun QuillshelfNavHost() {
                         },
                         onOpenDrawer = { isDrawerOpen = true },
                         activeFormatFilter = activeFormatFilter,
-                        onClearFormatFilter = { activeFormatFilter = null }
+                        onClearFormatFilter = { activeFormatFilter = null },
+                        hasStoragePermission = hasStoragePermission,
+                        onGrantStoragePermission = ::launchAllFilesAccessSettings
                     )
                 }
 
@@ -311,7 +431,9 @@ fun QuillshelfNavHost() {
                         onOpenBook = { bookId ->
                             navController.navigate("reader/$bookId")
                         },
-                        onOpenDrawer = { isDrawerOpen = true }
+                        onOpenDrawer = { isDrawerOpen = true },
+                        hasStoragePermission = hasStoragePermission,
+                        onGrantStoragePermission = ::launchAllFilesAccessSettings
                     )
                 }
 
@@ -329,7 +451,15 @@ fun QuillshelfNavHost() {
                     )
                 }
 
-                composable(TopLevelTab.SETTINGS.route) {
+                composable(
+                    route = "${TopLevelTab.SETTINGS.route}?fromReader={fromReader}",
+                    arguments = listOf(
+                        navArgument("fromReader") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        }
+                    )
+                ) {
                     SettingsScreen()
                 }
 
@@ -340,7 +470,7 @@ fun QuillshelfNavHost() {
                     ReaderScreen(
                         onBack = { navController.popBackStack() },
                         onOpenSettings = {
-                            navController.navigate(TopLevelTab.SETTINGS.route) {
+                            navController.navigate("${TopLevelTab.SETTINGS.route}?fromReader=true") {
                                 launchSingleTop = true
                             }
                         }
@@ -373,11 +503,15 @@ fun QuillshelfNavHost() {
                 if (destination == LibraryDrawerDestination.FORMATS) {
                     isFormatFilterOpen = true
                 } else {
+                    if (destination == LibraryDrawerDestination.BOOKS_AND_DOCUMENTS) {
+                        activeFormatFilter = null
+                    }
                     selectedDrawerDestination = destination
                     navigateTopLevelOrDrawer(destination.route)
                 }
             },
-            onDismiss = { isDrawerOpen = false }
+            onDismiss = { isDrawerOpen = false },
+            counts = drawerCounts
         )
 
         FormatFilterSheet(
@@ -401,7 +535,11 @@ fun QuillshelfNavHost() {
             onSelectDocument = { bookId ->
                 navHostViewModel.closeSwitcher()
                 if (currentReaderBookId != bookId) {
+                    val activeReaderId = currentReaderBookId
                     navController.navigate("reader/$bookId") {
+                        if (activeReaderId != null) {
+                            popUpTo("reader/$activeReaderId") { inclusive = true }
+                        }
                         launchSingleTop = true
                     }
                 }

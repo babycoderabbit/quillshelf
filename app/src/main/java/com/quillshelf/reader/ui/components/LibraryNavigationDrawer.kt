@@ -50,7 +50,7 @@ import com.quillshelf.reader.ui.theme.LocalGlassColors
 @Composable
 fun LibraryNavigationDrawer(
     visible: Boolean,
-    selectedDestination: LibraryDrawerDestination,
+    selectedDestination: LibraryDrawerDestination?,
     onSelectDestination: (LibraryDrawerDestination) -> Unit,
     onDismiss: () -> Unit,
     counts: Map<LibraryDrawerDestination, Int> = emptyMap(),

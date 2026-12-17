@@ -491,6 +491,12 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun deleteAnnotation(annotationId: Long) {
+        viewModelScope.launch {
+            annotationRepository.deleteAnnotation(annotationId)
+        }
+    }
+
     fun flushReadingSession() {
         val now = System.currentTimeMillis()
         val elapsedSeconds = ((now - sessionStartMillis) / 1000L).coerceAtLeast(0L)
