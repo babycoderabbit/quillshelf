@@ -47,12 +47,13 @@ object ReaderPaginator {
         for (item in blocks) {
             val blockChars = item.block.text.length.coerceAtLeast(80)
             if (currentBlocks.isNotEmpty() && currentChars + blockChars > charBudget) {
+                val lastBlock = currentBlocks.last().block
                 pages.add(
                     ReaderPage(
                         pageIndex = pages.size,
                         blocks = currentBlocks,
                         startOffset = currentBlocks.first().block.startOffset,
-                        endOffset = currentBlocks.last().block.endOffset
+                        endOffset = lastBlock.startOffset + lastBlock.text.length
                     )
                 )
                 currentBlocks = mutableListOf()
@@ -63,12 +64,13 @@ object ReaderPaginator {
         }
 
         if (currentBlocks.isNotEmpty()) {
+            val lastBlock = currentBlocks.last().block
             pages.add(
                 ReaderPage(
                     pageIndex = pages.size,
                     blocks = currentBlocks,
                     startOffset = currentBlocks.first().block.startOffset,
-                    endOffset = currentBlocks.last().block.endOffset
+                    endOffset = lastBlock.startOffset + lastBlock.text.length
                 )
             )
         }

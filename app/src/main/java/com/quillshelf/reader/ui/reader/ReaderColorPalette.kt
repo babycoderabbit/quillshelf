@@ -2,7 +2,7 @@ package com.quillshelf.reader.ui.reader
 
 import androidx.compose.ui.graphics.Color
 import com.quillshelf.reader.domain.model.ReaderColorMode
-import com.quillshelf.reader.ui.theme.GlassColors
+import com.quillshelf.reader.ui.theme.QuillshelfGlassColors
 
 data class ReaderPageColors(
     val background: Color,
@@ -17,7 +17,7 @@ data class ReaderPageColors(
  */
 fun resolveReaderPageColors(
     mode: ReaderColorMode,
-    glassColors: GlassColors
+    glassColors: QuillshelfGlassColors
 ): ReaderPageColors = when (mode) {
     ReaderColorMode.WHITE -> ReaderPageColors(
         background = Color(0xFFFFFFFF),

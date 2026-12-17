@@ -15,7 +15,7 @@ import com.quillshelf.reader.domain.model.document.DocumentBlock
 import com.quillshelf.reader.ui.reader.ReaderBlockItem
 import com.quillshelf.reader.ui.reader.ReaderPaginator
 import com.quillshelf.reader.ui.reader.resolveReaderPageColors
-import com.quillshelf.reader.ui.theme.GlassColors
+import com.quillshelf.reader.ui.theme.QuillshelfGlassColors
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -30,7 +30,7 @@ class Phase4ReaderSettingsAndModesTest {
 
     @Test
     fun allSixColorModes_resolveDistinctAndExpectedColors() {
-        val lightGlass = GlassColors(
+        val lightGlass = QuillshelfGlassColors(
             isDark = false,
             background = Color(0xFFF9F9FE),
             glassTint = Color(0xFFE8ECF5),
@@ -131,8 +131,7 @@ class Phase4ReaderSettingsAndModesTest {
                 block = DocumentBlock(
                     type = BlockType.PARAGRAPH,
                     text = "Paragraph $i " + "word ".repeat(75),
-                    startOffset = start,
-                    endOffset = start + 390L
+                    startOffset = start
                 )
             )
         }

@@ -5,8 +5,6 @@ import com.quillshelf.reader.data.repository.AnnotationRepositoryImpl
 import com.quillshelf.reader.data.repository.BookReaderSettingsRepository
 import com.quillshelf.reader.data.repository.BookReaderSettingsRepositoryImpl
 import com.quillshelf.reader.data.repository.BookRepository
-import com.quillshelf.reader.data.repository.BookReaderSettingsRepository
-import com.quillshelf.reader.data.repository.BookReaderSettingsRepositoryImpl
 import com.quillshelf.reader.data.repository.BookRepositoryImpl
 import com.quillshelf.reader.data.repository.ChapterRepository
 import com.quillshelf.reader.data.repository.ChapterRepositoryImpl
