@@ -149,4 +149,21 @@ class CollectionsViewModel @Inject constructor(
             }
         }
     }
+
+    fun renameCollection(collectionId: Long, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            collectionRepository.renameCollection(collectionId, trimmed)
+        }
+    }
+
+    fun deleteCollection(collectionId: Long) {
+        viewModelScope.launch {
+            collectionRepository.deleteCollection(collectionId)
+            if (selectedCollectionId.value == collectionId) {
+                selectedCollectionId.value = null
+            }
+        }
+    }
 }

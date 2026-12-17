@@ -10,13 +10,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,17 +29,22 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,9 +58,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.Book
+import com.quillshelf.reader.domain.model.BookCollection
 import com.quillshelf.reader.ui.components.BookActionsOverlays
 import com.quillshelf.reader.ui.components.BookCollectionView
 import com.quillshelf.reader.ui.components.LayoutModeToggleButton
@@ -75,26 +86,34 @@ fun CollectionsScreen(
     val horizontalPadding = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp
 
     var showCreateDialog by remember { mutableStateOf(false) }
+    var collectionToRename by remember { mutableStateOf<BookCollection?>(null) }
+    var collectionToDelete by remember { mutableStateOf<BookCollection?>(null) }
 
     val selectedCollection = uiState.selectedCollection
     BackHandler(enabled = selectedCollection != null) {
         viewModel.clearSelectedCollection()
     }
 
-    LiquidGlassBackdrop(
-        modifier = Modifier.statusBarsPadding()
-    ) {
+    LiquidGlassBackdrop {
         if (selectedCollection == null) {
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = horizontalPadding,
-                    end = horizontalPadding,
-                    top = 16.dp,
-                    bottom = 112.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
+            val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter
             ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = horizontalPadding,
+                        end = horizontalPadding,
+                        top = statusBarTop + 16.dp,
+                        bottom = 112.dp + navBarBottom
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .widthIn(max = 840.dp)
+                        .fillMaxSize()
+                ) {
                 item {
                     Row(
                         modifier = Modifier
@@ -193,8 +212,9 @@ fun CollectionsScreen(
                         LiquidGlassPanel(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
                                 .clickable { viewModel.selectCollection(entry.collection.id) },
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(20.dp),
                             tintAlpha = 0.68f,
                             contentPadding = PaddingValues(16.dp)
                         ) {
@@ -232,10 +252,29 @@ fun CollectionsScreen(
                                         color = glassColors.textSecondary
                                     )
                                 }
+                                IconButton(
+                                    onClick = { collectionToRename = entry.collection }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Rename collection",
+                                        tint = glassColors.textSecondary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { collectionToDelete = entry.collection }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete collection",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
             }
         } else {
             val actionsController = rememberBookActionsController(
@@ -344,6 +383,68 @@ fun CollectionsScreen(
                 onDismiss = { showCreateDialog = false }
             )
         }
+
+        collectionToRename?.let { target ->
+            var renameText by remember(target.id) { mutableStateOf(target.name) }
+            AlertDialog(
+                onDismissRequest = { collectionToRename = null },
+                title = { Text("Rename collection") },
+                text = {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        label = { Text("Collection name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.renameCollection(target.id, renameText)
+                            collectionToRename = null
+                        },
+                        enabled = renameText.isNotBlank()
+                    ) {
+                        Text("Rename")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { collectionToRename = null }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
+        collectionToDelete?.let { target ->
+            AlertDialog(
+                onDismissRequest = { collectionToDelete = null },
+                title = { Text("Delete collection?") },
+                text = {
+                    Text("Delete \"${target.name}\"? Books in this collection won't be deleted from your library.")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.deleteCollection(target.id)
+                            collectionToDelete = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text("Delete")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { collectionToDelete = null }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -357,6 +458,10 @@ private fun CreateCollectionGlassDialog(
     var name by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
 
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -524,5 +629,6 @@ private fun CreateCollectionGlassDialog(
                 }
             }
         }
+    }
     }
 }

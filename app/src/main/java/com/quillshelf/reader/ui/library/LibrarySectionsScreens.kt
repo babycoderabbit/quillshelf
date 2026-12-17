@@ -3,17 +3,24 @@ package com.quillshelf.reader.ui.library
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -28,6 +35,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -136,7 +145,7 @@ fun ReadingNowScreen(
             .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
     }
 
-    LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+    LiquidGlassBackdrop {
         val actionsController = rememberBookActionsController(
             visibleBooks = readingNowBooks.map { it.book }
         )
@@ -187,6 +196,8 @@ fun BooksAndDocumentsScreen(
     onOpenDrawer: () -> Unit = {},
     activeFormatFilter: BookFormat? = null,
     onClearFormatFilter: () -> Unit = {},
+    hasStoragePermission: Boolean = true,
+    onGrantStoragePermission: () -> Unit = {},
     viewModel: LibrarySectionsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -265,7 +276,7 @@ fun BooksAndDocumentsScreen(
         }
     }
 
-    LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+    LiquidGlassBackdrop {
         if (activeSort != null || formatFilteredBooks.isEmpty()) {
             BookCollectionView(
                 books = sortedBooks,
@@ -284,16 +295,22 @@ fun BooksAndDocumentsScreen(
                 headerContent = headerBlock,
                 emptyContent = {
                     SectionEmptyGlassCard(
-                        title = if (effectiveFormatFilter != null) {
+                        title = if (!hasStoragePermission) {
+                            "Access Device Books"
+                        } else if (effectiveFormatFilter != null) {
                             "No ${effectiveFormatFilter.name} files"
                         } else {
                             "No books indexed"
                         },
-                        subtitle = if (effectiveFormatFilter != null) {
+                        subtitle = if (!hasStoragePermission) {
+                            "Grant 'All files access' so Quillshelf can automatically find your books and documents."
+                        } else if (effectiveFormatFilter != null) {
                             "Clear the format filter to see all indexed books and documents."
                         } else {
                             "Indexed PDF, EPUB, MOBI, Markdown, TXT, and DOCX files will appear here."
-                        }
+                        },
+                        actionLabel = if (!hasStoragePermission) "Allow All Files Access" else null,
+                        onAction = if (!hasStoragePermission) onGrantStoragePermission else null
                     )
                 }
             )
@@ -333,7 +350,7 @@ fun FavoritesScreen(
         if (sort != null) sortBooks(filtered, sort) else filtered
     }
 
-    LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+    LiquidGlassBackdrop {
         val actionsController = rememberBookActionsController(
             visibleBooks = favoriteBooks.map { it.book }
         )
@@ -397,7 +414,7 @@ fun ToReadScreen(
         if (sort != null) sortBooks(filtered, sort) else filtered
     }
 
-    LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+    LiquidGlassBackdrop {
         val actionsController = rememberBookActionsController(
             visibleBooks = toReadBooks.map { it.book }
         )
@@ -461,7 +478,7 @@ fun HaveReadScreen(
         if (sort != null) sortBooks(filtered, sort) else filtered
     }
 
-    LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+    LiquidGlassBackdrop {
         val actionsController = rememberBookActionsController(
             visibleBooks = haveReadBooks.map { it.book }
         )
@@ -516,6 +533,8 @@ fun HaveReadScreen(
 fun DownloadsScreen(
     onOpenBook: (Long) -> Unit,
     onOpenDrawer: () -> Unit = {},
+    hasStoragePermission: Boolean = true,
+    onGrantStoragePermission: () -> Unit = {},
     viewModel: LibrarySectionsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -526,7 +545,7 @@ fun DownloadsScreen(
         }
     }
 
-    LiquidGlassBackdrop(modifier = Modifier.statusBarsPadding()) {
+    LiquidGlassBackdrop {
         val actionsController = rememberBookActionsController(
             visibleBooks = downloadBooks.map { it.book }
         )
@@ -560,8 +579,14 @@ fun DownloadsScreen(
             },
             emptyContent = {
                 SectionEmptyGlassCard(
-                    title = "No books in Downloads",
-                    subtitle = "Supported books found in your Download or Downloads folder will appear here."
+                    title = if (!hasStoragePermission) "Access Device Books" else "No books in Downloads",
+                    subtitle = if (!hasStoragePermission) {
+                        "Grant 'All files access' so Quillshelf can scan your Download and Downloads folders."
+                    } else {
+                        "Supported books found in your Download or Downloads folder will appear here."
+                    },
+                    actionLabel = if (!hasStoragePermission) "Allow All Files Access" else null,
+                    onAction = if (!hasStoragePermission) onGrantStoragePermission else null
                 )
             }
         )
@@ -614,11 +639,13 @@ private fun GroupedBookCollectionView(
     headerContent: @Composable () -> Unit
 ) {
     val widthSizeClass = LocalWindowWidthSizeClass.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val resolvedPadding = PaddingValues(
         start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
         end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
-        top = 16.dp,
-        bottom = 112.dp
+        top = statusBarTop + 16.dp,
+        bottom = 112.dp + navBarBottom
     )
 
     when (layoutMode) {
@@ -666,33 +693,40 @@ private fun GroupedBookCollectionView(
         }
 
         LibraryLayoutMode.LIST -> {
-            LazyColumn(
-                contentPadding = resolvedPadding,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                item {
-                    headerContent()
-                }
-                sections.forEach { section ->
-                    item(key = "section_${section.title}") {
-                        SectionGroupHeader(
-                            title = section.title,
-                            count = section.books.size
-                        )
+                LazyColumn(
+                    contentPadding = resolvedPadding,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .widthIn(max = 840.dp)
+                        .fillMaxSize()
+                ) {
+                    item {
+                        headerContent()
                     }
-                    items(
-                        items = section.books,
-                        key = { it.book.id }
-                    ) { item ->
-                        BookListRow(
-                            item = item,
-                            onClick = { onBookClick(item) },
-                            onLongPress = { onBookLongPress(item) },
-                            isSelected = item.book.id in selectedBookIds,
-                            isActionRowExpanded = expandedActionBookId == item.book.id,
-                            actionRowContent = actionRowContent
-                        )
+                    sections.forEach { section ->
+                        item(key = "section_${section.title}") {
+                            SectionGroupHeader(
+                                title = section.title,
+                                count = section.books.size
+                            )
+                        }
+                        items(
+                            items = section.books,
+                            key = { it.book.id }
+                        ) { item ->
+                            BookListRow(
+                                item = item,
+                                onClick = { onBookClick(item) },
+                                onLongPress = { onBookLongPress(item) },
+                                isSelected = item.book.id in selectedBookIds,
+                                isActionRowExpanded = expandedActionBookId == item.book.id,
+                                actionRowContent = actionRowContent
+                            )
+                        }
                     }
                 }
             }
@@ -840,7 +874,9 @@ private fun HaveReadBookActionRow(
 @Composable
 private fun SectionEmptyGlassCard(
     title: String,
-    subtitle: String
+    subtitle: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
 ) {
     val glassColors = LocalGlassColors.current
     LiquidGlassPanel(
@@ -864,6 +900,17 @@ private fun SectionEmptyGlassCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = glassColors.textSecondary
             )
+            if (actionLabel != null && onAction != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Button(
+                    onClick = onAction,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = glassColors.primaryAccent
+                    )
+                ) {
+                    Text(actionLabel)
+                }
+            }
         }
     }
 }
