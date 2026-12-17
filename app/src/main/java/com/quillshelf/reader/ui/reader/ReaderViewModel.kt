@@ -8,6 +8,7 @@ import com.quillshelf.reader.data.repository.AnnotationRepository
 import com.quillshelf.reader.data.repository.BookReaderSettingsRepository
 import com.quillshelf.reader.data.repository.BookRepository
 import com.quillshelf.reader.data.repository.ChapterRepository
+import com.quillshelf.reader.data.repository.DictionaryRepository
 import com.quillshelf.reader.data.repository.DocumentRepository
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
 import com.quillshelf.reader.data.repository.TrashRepository
@@ -15,6 +16,7 @@ import com.quillshelf.reader.di.ApplicationScope
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.AnnotationColor
 import com.quillshelf.reader.domain.model.BookReaderSettings
+import com.quillshelf.reader.domain.model.DictionaryEntry
 import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderColorMode
@@ -27,9 +29,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -44,6 +48,8 @@ class ReaderViewModel @Inject constructor(
     private val chapterRepository: ChapterRepository,
     private val readingProgressRepository: ReadingProgressRepository,
     private val annotationRepository: AnnotationRepository,
+    private val dictionaryRepository: DictionaryRepository,
+    private val openDocumentsManager: OpenDocumentsManager,
     private val readerPreferencesDataStore: ReaderPreferencesDataStore,
     @ApplicationScope private val applicationScope: CoroutineScope
 ) : ViewModel() {
@@ -52,6 +58,13 @@ class ReaderViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(ReaderUiState(bookSettings = BookReaderSettings(bookId = bookId)))
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
+
+    val dictionaryWords: StateFlow<List<DictionaryEntry>> = dictionaryRepository.observeAllWords()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
 
     private var savePositionJob: Job? = null
     private var sessionStartMillis: Long = System.currentTimeMillis()
@@ -126,6 +139,7 @@ class ReaderViewModel @Inject constructor(
                         isBookmarked = isPositionBookmarked(savedOffset)
                     )
                 }
+                registerOpenDocument(doc = doc, progressPercent = pct)
             }.onFailure { throwable ->
                 _uiState.update {
                     it.copy(
@@ -141,6 +155,11 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch {
             bookRepository.observeBookById(bookId).collect { book ->
                 _uiState.update { it.copy(book = book) }
+                val state = _uiState.value
+                val doc = state.document
+                if (book != null && doc != null) {
+                    registerOpenDocument(doc = doc, progressPercent = state.progressPercent)
+                }
             }
         }
     }
@@ -226,6 +245,33 @@ class ReaderViewModel @Inject constructor(
                 ),
                 isBookmarked = isPositionBookmarked(offset)
             )
+        }
+        registerOpenDocument(doc = doc, progressPercent = pct)
+    }
+
+    private fun registerOpenDocument(doc: Document, progressPercent: Int) {
+        val book = _uiState.value.book
+        openDocumentsManager.registerOpen(
+            bookId = bookId,
+            title = book?.displayTitle ?: doc.title,
+            formatName = book?.format?.name ?: doc.format.name,
+            progressPercent = progressPercent
+        )
+    }
+
+    fun openDocumentSwitcher() {
+        openDocumentsManager.openSwitcher()
+    }
+
+    fun setReaderActive(active: Boolean) {
+        openDocumentsManager.setReaderActive(active)
+    }
+
+    fun addWord(word: String, definition: String? = null) {
+        val trimmed = word.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            dictionaryRepository.addWord(trimmed, definition)
         }
     }
 

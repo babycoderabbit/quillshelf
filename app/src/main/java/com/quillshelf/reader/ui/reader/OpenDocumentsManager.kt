@@ -27,6 +27,9 @@ class OpenDocumentsManager @Inject constructor() {
     private val _isSwitcherVisible = MutableStateFlow(false)
     val isSwitcherVisible: StateFlow<Boolean> = _isSwitcherVisible.asStateFlow()
 
+    private val _isReaderActive = MutableStateFlow(false)
+    val isReaderActive: StateFlow<Boolean> = _isReaderActive.asStateFlow()
+
     fun registerOpen(
         bookId: Long,
         title: String,
@@ -60,5 +63,9 @@ class OpenDocumentsManager @Inject constructor() {
 
     fun closeSwitcher() {
         _isSwitcherVisible.value = false
+    }
+
+    fun setReaderActive(active: Boolean) {
+        _isReaderActive.value = active
     }
 }

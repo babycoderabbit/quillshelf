@@ -11,15 +11,24 @@ import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.ui.components.UpdateAvailableDialog
 import com.quillshelf.reader.ui.navigation.QuillshelfNavHost
+import com.quillshelf.reader.ui.reader.OpenDocumentsManager
 import com.quillshelf.reader.ui.reader.VolumeKeyPageTurnDispatcher
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 import com.quillshelf.reader.ui.theme.QuillshelfTheme
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var openDocumentsManager: OpenDocumentsManager
+
+    @Inject
+    lateinit var readerPreferencesDataStore: ReaderPreferencesDataStore
 
     private val mainViewModel: MainViewModel by viewModels()
 
@@ -53,6 +62,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (mainViewModel.readerSettings.value.multiDocumentMode &&
+            openDocumentsManager.isReaderActive.value
+        ) {
+            openDocumentsManager.openSwitcher()
         }
     }
 

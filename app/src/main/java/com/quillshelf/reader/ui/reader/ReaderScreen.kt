@@ -2,6 +2,7 @@ package com.quillshelf.reader.ui.reader
 
 import android.app.Activity
 import android.content.res.Configuration
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +17,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,11 +53,14 @@ import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -171,6 +177,19 @@ fun ReaderScreen(
     var brightnessLevel by remember { mutableFloatStateOf(0.5f) }
     var hasRestoredPosition by remember(uiState.document?.bookId) { mutableStateOf(false) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
+
+    FullScreenImmersiveEffect(enabled = uiState.settings.fullScreenReading)
+    ReaderScreenOnTimerEffect(
+        extraMinutes = uiState.settings.screenOnExtraMinutes,
+        interactionKey = pagerState.currentPage
+    )
+
+    DisposableEffect(Unit) {
+        viewModel.setReaderActive(true)
+        onDispose {
+            viewModel.setReaderActive(false)
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -444,6 +463,18 @@ fun ReaderScreen(
                         color = glassColors.primaryAccent,
                         modifier = Modifier.padding(end = 2.dp)
                     )
+                    if (uiState.settings.multiDocumentMode) {
+                        IconButton(
+                            onClick = viewModel::openDocumentSwitcher,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LibraryBooks,
+                                contentDescription = "Open documents switcher",
+                                tint = glassColors.textPrimary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = viewModel::openBookSettings,
                         modifier = Modifier.size(38.dp)
@@ -855,6 +886,9 @@ fun ReaderScreen(
         uiState.selectedBlockForHighlight?.let { targetItem ->
             HighlightAnnotationDialog(
                 blockText = targetItem.block.text,
+                translatorBaseUrl = uiState.settings.translatorBaseUrl,
+                useExternalDictionaryApp = uiState.settings.useExternalDictionaryApp,
+                onAddToDictionary = { word -> viewModel.addWord(word) },
                 onDismiss = viewModel::onDismissHighlightDialog,
                 onSave = { selectedText, note, color ->
                     viewModel.saveHighlight(
@@ -1067,13 +1101,18 @@ private fun ReaderBlockView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HighlightAnnotationDialog(
     blockText: String,
+    translatorBaseUrl: String,
+    useExternalDictionaryApp: Boolean,
+    onAddToDictionary: (String) -> Unit,
     onDismiss: () -> Unit,
     onSave: (highlightedText: String, note: String?, color: AnnotationColor) -> Unit
 ) {
     val glassColors = LocalGlassColors.current
+    val context = LocalContext.current
     var selectedText by remember(blockText) { mutableStateOf(blockText.take(240)) }
     var noteText by remember { mutableStateOf("") }
     var selectedColor by remember { mutableStateOf(AnnotationColor.YELLOW) }
@@ -1100,6 +1139,68 @@ private fun HighlightAnnotationDialog(
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AssistChip(
+                        onClick = {
+                            ExternalLookupHelper.openTranslator(
+                                context = context,
+                                text = selectedText,
+                                baseUrl = translatorBaseUrl
+                            )
+                        },
+                        label = { Text("Translate") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Translate,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    AssistChip(
+                        onClick = {
+                            val trimmed = selectedText.trim()
+                            if (trimmed.isNotEmpty()) {
+                                if (useExternalDictionaryApp) {
+                                    ExternalLookupHelper.lookupInExternalDictionary(context, trimmed)
+                                } else {
+                                    onAddToDictionary(trimmed)
+                                    Toast.makeText(
+                                        context,
+                                        "Added \"$trimmed\" to Dictionary",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        },
+                        label = { Text("Dictionary") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.LibraryBooks,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    AssistChip(
+                        onClick = {
+                            ExternalLookupHelper.openWebSearch(context, selectedText)
+                        },
+                        label = { Text("Web Search") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

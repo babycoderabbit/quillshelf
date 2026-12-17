@@ -1,8 +1,12 @@
 package com.quillshelf.reader
 
 import androidx.compose.ui.graphics.Color
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import com.quillshelf.reader.data.local.database.dao.BookReaderSettingsDao
 import com.quillshelf.reader.data.local.database.entity.BookReaderSettingsEntity
+import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.data.repository.BookReaderSettingsRepositoryImpl
 import com.quillshelf.reader.domain.model.BookReaderSettings
 import com.quillshelf.reader.domain.model.PageFlipStyle
@@ -67,7 +71,8 @@ class Phase4ReaderSettingsAndModesTest {
     @Test
     fun perBookSettings_areIsolatedAcrossDifferentBooks() = runBlocking {
         val dao = InMemoryBookReaderSettingsDao()
-        val repo = BookReaderSettingsRepositoryImpl(dao)
+        val prefsDataStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
+        val repo = BookReaderSettingsRepositoryImpl(dao, prefsDataStore)
 
         // Book 1 customized across every per-book setting
         val book1Custom = BookReaderSettings(
@@ -156,6 +161,16 @@ class Phase4ReaderSettingsAndModesTest {
 
         override suspend fun upsertSettings(entity: BookReaderSettingsEntity) {
             store.value = store.value + (entity.bookId to entity)
+        }
+    }
+
+    private class InMemoryPreferencesDataStore : DataStore<Preferences> {
+        private val state = MutableStateFlow(emptyPreferences())
+        override val data: Flow<Preferences> = state
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+            val updated = transform(state.value)
+            state.value = updated
+            return updated
         }
     }
 }

@@ -5,10 +5,12 @@ import android.net.Uri
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
+import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.di.IoDispatcher
 import com.quillshelf.reader.domain.model.BookFormat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -21,11 +23,16 @@ interface SafDocumentScanner {
 @Singleton
 class SafDocumentScannerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
-    @IoDispatcher private val ioDispatcher: CoroutineDispatcher
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val readerPreferencesDataStore: ReaderPreferencesDataStore
 ) : SafDocumentScanner {
 
     override suspend fun scanTree(treeUriString: String): List<DiscoveredDocument> =
         withContext(ioDispatcher) {
+            val settings = readerPreferencesDataStore.settings.first()
+            val scanHiddenFiles = settings.scanHiddenFiles
+            val scanExclusions = settings.scanExclusions
+
             if (treeUriString == SafLibraryManager.FULL_DEVICE_SCAN_URI) {
                 val storageManager = context.getSystemService(StorageManager::class.java)
                 val volumeDirs = storageManager?.storageVolumes
@@ -38,7 +45,7 @@ class SafDocumentScannerImpl @Inject constructor(
                 val seenUris = HashSet<String>()
                 val allDiscovered = mutableListOf<DiscoveredDocument>()
                 for (rootDir in roots) {
-                    for (doc in scanFileDirectory(rootDir)) {
+                    for (doc in scanFileDirectory(rootDir, scanHiddenFiles, scanExclusions)) {
                         if (seenUris.add(doc.documentUri)) {
                             allDiscovered.add(doc)
                         }
@@ -54,6 +61,8 @@ class SafDocumentScannerImpl @Inject constructor(
                 treeUri = treeUri,
                 parentDocumentId = rootDocumentId,
                 relativePrefix = "",
+                scanHiddenFiles = scanHiddenFiles,
+                scanExclusions = scanExclusions,
                 out = discovered
             )
             discovered
@@ -63,6 +72,8 @@ class SafDocumentScannerImpl @Inject constructor(
         treeUri: Uri,
         parentDocumentId: String,
         relativePrefix: String,
+        scanHiddenFiles: Boolean,
+        scanExclusions: Set<String>,
         out: MutableList<DiscoveredDocument>
     ) {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
@@ -86,7 +97,7 @@ class SafDocumentScannerImpl @Inject constructor(
             while (cursor.moveToNext()) {
                 val docId = if (idCol >= 0) cursor.getString(idCol) else continue
                 val displayName = if (nameCol >= 0) cursor.getString(nameCol) else continue
-                if (displayName.startsWith(".")) continue
+                if (!scanHiddenFiles && displayName.startsWith(".")) continue
 
                 val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) else ""
                 val relativePath = if (relativePrefix.isEmpty()) {
@@ -94,12 +105,15 @@ class SafDocumentScannerImpl @Inject constructor(
                 } else {
                     "$relativePrefix/$displayName"
                 }
+                if (isPathExcluded(relativePath, scanExclusions)) continue
 
                 if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
                     scanSafDirectory(
                         treeUri = treeUri,
                         parentDocumentId = docId,
                         relativePrefix = relativePath,
+                        scanHiddenFiles = scanHiddenFiles,
+                        scanExclusions = scanExclusions,
                         out = out
                     )
                 } else {
@@ -139,12 +153,18 @@ class SafDocumentScannerImpl @Inject constructor(
             DocumentsContract.Document.COLUMN_LAST_MODIFIED
         )
 
-        fun scanFileDirectory(rootDir: File): List<DiscoveredDocument> {
+        fun scanFileDirectory(
+            rootDir: File,
+            scanHiddenFiles: Boolean = false,
+            scanExclusions: Set<String> = emptySet()
+        ): List<DiscoveredDocument> {
             if (!rootDir.exists() || !rootDir.isDirectory) return emptyList()
             val discovered = mutableListOf<DiscoveredDocument>()
             walkFileSystem(
                 dir = rootDir,
                 relativePrefix = "",
+                scanHiddenFiles = scanHiddenFiles,
+                scanExclusions = scanExclusions,
                 out = discovered
             )
             return discovered
@@ -153,20 +173,25 @@ class SafDocumentScannerImpl @Inject constructor(
         private fun walkFileSystem(
             dir: File,
             relativePrefix: String,
+            scanHiddenFiles: Boolean,
+            scanExclusions: Set<String>,
             out: MutableList<DiscoveredDocument>
         ) {
             val children = dir.listFiles() ?: return
             for (child in children) {
                 val name = child.name
-                if (name.startsWith(".")) continue
+                if (!scanHiddenFiles && name.startsWith(".")) continue
 
                 val relativePath = if (relativePrefix.isEmpty()) name else "$relativePrefix/$name"
+                val realPath = runCatching { child.canonicalPath }.getOrElse { child.absolutePath }
+                if (isPathExcluded(relativePath, scanExclusions) || isPathExcluded(realPath, scanExclusions)) {
+                    continue
+                }
                 if (child.isDirectory) {
                     if (relativePath == "Android/data" || relativePath == "Android/obb") continue
-                    walkFileSystem(child, relativePath, out)
+                    walkFileSystem(child, relativePath, scanHiddenFiles, scanExclusions, out)
                 } else if (child.isFile) {
                     val format = BookFormat.fromFileName(name) ?: continue
-                    val realPath = runCatching { child.canonicalPath }.getOrElse { child.absolutePath }
                     out.add(
                         DiscoveredDocument(
                             documentUri = realPath,
@@ -179,6 +204,13 @@ class SafDocumentScannerImpl @Inject constructor(
                         )
                     )
                 }
+            }
+        }
+
+        private fun isPathExcluded(path: String, exclusions: Set<String>): Boolean {
+            if (exclusions.isEmpty()) return false
+            return exclusions.any { exclusion ->
+                exclusion.isNotBlank() && path.contains(exclusion, ignoreCase = true)
             }
         }
     }
