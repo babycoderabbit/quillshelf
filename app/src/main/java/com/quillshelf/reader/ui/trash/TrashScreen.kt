@@ -1,0 +1,221 @@
+package com.quillshelf.reader.ui.trash
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
+import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
+import com.quillshelf.reader.ui.components.LiquidGlassPanel
+import com.quillshelf.reader.ui.theme.LocalGlassColors
+import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
+
+@Composable
+fun TrashScreen(
+    onOpenDrawer: () -> Unit = {},
+    viewModel: TrashViewModel = hiltViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val glassColors = LocalGlassColors.current
+    val widthSizeClass = LocalWindowWidthSizeClass.current
+    val horizontalPadding = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp
+
+    LiquidGlassBackdrop(
+        modifier = Modifier.statusBarsPadding()
+    ) {
+        LazyColumn(
+            contentPadding = PaddingValues(
+                start = horizontalPadding,
+                end = horizontalPadding,
+                top = 16.dp,
+                bottom = 112.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    LiquidGlassCircleButton(
+                        icon = Icons.Rounded.Menu,
+                        contentDescription = "Open navigation drawer",
+                        onClick = onOpenDrawer,
+                        size = 40.dp,
+                        tint = glassColors.textPrimary
+                    )
+                    Column {
+                        Text(
+                            text = "Trash",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = glassColors.textPrimary
+                        )
+                        Text(
+                            text = if (uiState.items.isEmpty()) {
+                                "7-day recovery window"
+                            } else {
+                                "${uiState.items.size} items · 7-day recovery window"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glassColors.textSecondary
+                        )
+                    }
+                }
+            }
+
+            if (uiState.items.isEmpty()) {
+                item {
+                    LiquidGlassPanel(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(24.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Trash is empty",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = glassColors.textPrimary
+                            )
+                            Text(
+                                text = "Books you move to Trash stay here for 7 days before being permanently deleted.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = glassColors.textSecondary
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(
+                    items = uiState.items,
+                    key = { it.book.id }
+                ) { item ->
+                    val remainingLabel = if (item.daysRemaining == 1L) {
+                        "1 day remaining"
+                    } else {
+                        "${item.daysRemaining} days remaining"
+                    }
+
+                    LiquidGlassPanel(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        tintAlpha = 0.68f,
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = item.book.displayTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = glassColors.textPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.record.originalFilePath,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glassColors.textSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = remainingLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (item.daysRemaining <= 1L) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        glassColors.primaryAccent
+                                    }
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.restoreBook(item.book.id) },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RestoreFromTrash,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("Restore")
+                                }
+
+                                Button(
+                                    onClick = {
+                                        viewModel.deletePermanently(
+                                            bookId = item.book.id,
+                                            originalFilePath = item.record.originalFilePath
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteForever,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("Delete Now")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
