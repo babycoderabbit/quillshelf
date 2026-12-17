@@ -131,7 +131,7 @@ fun MultiDocumentSwitcherOverlay(
                                     )
                                     .border(
                                         width = 0.5.dp,
-                                        color = Color.White.copy(alpha = 0.35f),
+                                        color = if (glassColors.isDark) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.14f),
                                         shape = CircleShape
                                     )
                             )
@@ -180,7 +180,7 @@ fun MultiDocumentSwitcherOverlay(
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                    contentPadding = PaddingValues(vertical = 6.dp)
                                 ) {
                                     itemsIndexed(
                                         items = openDocuments,
@@ -191,7 +191,7 @@ fun MultiDocumentSwitcherOverlay(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable { onSelectDocument(doc.bookId) }
-                                                .padding(vertical = 10.dp),
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -227,20 +227,37 @@ fun MultiDocumentSwitcherOverlay(
                                                 )
                                             }
 
-                                            IconButton(
-                                                onClick = { onCloseDocument(doc.bookId) },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Close ${doc.title}",
-                                                    tint = glassColors.textSecondary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                            if (isCurrent) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(glassColors.primaryAccent.copy(alpha = 0.14f))
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Active",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = glassColors.primaryAccent
+                                                    )
+                                                }
+                                            } else {
+                                                IconButton(
+                                                    onClick = { onCloseDocument(doc.bookId) },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Close ${doc.title}",
+                                                        tint = glassColors.textSecondary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                         if (index < openDocuments.lastIndex) {
                                             HorizontalDivider(
+                                                modifier = Modifier.padding(horizontal = 16.dp),
                                                 color = glassColors.textSecondary.copy(alpha = 0.12f)
                                             )
                                         }

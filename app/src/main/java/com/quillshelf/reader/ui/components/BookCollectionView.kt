@@ -17,13 +17,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -103,11 +108,13 @@ fun BookCollectionView(
     contentPadding: PaddingValues? = null
 ) {
     val widthSizeClass = LocalWindowWidthSizeClass.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val resolvedPadding = contentPadding ?: PaddingValues(
         start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
         end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
-        top = 16.dp,
-        bottom = 112.dp
+        top = 16.dp + statusBarTop,
+        bottom = 112.dp + navBarBottom
     )
 
     when (layoutMode) {
@@ -154,35 +161,42 @@ fun BookCollectionView(
         }
 
         LibraryLayoutMode.LIST -> {
-            LazyColumn(
-                contentPadding = resolvedPadding,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = modifier.fillMaxSize()
+            Box(
+                modifier = modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                if (headerContent != null) {
-                    item {
-                        headerContent()
-                    }
-                }
-                if (books.isEmpty()) {
-                    if (emptyContent != null) {
+                LazyColumn(
+                    contentPadding = resolvedPadding,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .widthIn(max = 840.dp)
+                        .fillMaxSize()
+                ) {
+                    if (headerContent != null) {
                         item {
-                            emptyContent()
+                            headerContent()
                         }
                     }
-                } else {
-                    items(
-                        items = books,
-                        key = { it.book.id }
-                    ) { item ->
-                        BookListRow(
-                            item = item,
-                            onClick = { onBookClick(item) },
-                            onLongPress = { onBookLongPress(item) },
-                            isSelected = item.book.id in selectedBookIds,
-                            isActionRowExpanded = expandedActionBookId == item.book.id,
-                            actionRowContent = actionRowContent
-                        )
+                    if (books.isEmpty()) {
+                        if (emptyContent != null) {
+                            item {
+                                emptyContent()
+                            }
+                        }
+                    } else {
+                        items(
+                            items = books,
+                            key = { it.book.id }
+                        ) { item ->
+                            BookListRow(
+                                item = item,
+                                onClick = { onBookClick(item) },
+                                onLongPress = { onBookLongPress(item) },
+                                isSelected = item.book.id in selectedBookIds,
+                                isActionRowExpanded = expandedActionBookId == item.book.id,
+                                actionRowContent = actionRowContent
+                            )
+                        }
                     }
                 }
             }
@@ -243,7 +257,8 @@ fun BookCoverCard(
                         coverGradientForFormat(
                             format = book.format,
                             primary = glassColors.primaryAccent,
-                            secondary = glassColors.secondaryTint
+                            secondary = glassColors.secondaryTint,
+                            isDark = glassColors.isDark
                         )
                     )
                     .padding(12.dp)
@@ -441,7 +456,8 @@ fun BookListRow(
                             coverGradientForFormat(
                                 format = book.format,
                                 primary = glassColors.primaryAccent,
-                                secondary = glassColors.secondaryTint
+                                secondary = glassColors.secondaryTint,
+                                isDark = glassColors.isDark
                             )
                         )
                         .padding(5.dp)
@@ -624,11 +640,12 @@ fun BookQuickActionPlaceholderRow(
 private fun coverGradientForFormat(
     format: BookFormat,
     primary: Color,
-    secondary: Color
+    secondary: Color,
+    isDark: Boolean
 ): Brush {
     val (start, end) = when (format) {
-        BookFormat.PDF -> primary to Color(0xFF1F3659)
-        BookFormat.EPUB -> secondary to Color(0xFF335746)
+        BookFormat.PDF -> (if (isDark) Color(0xFF2B4C7E) else primary) to Color(0xFF1F3659)
+        BookFormat.EPUB -> (if (isDark) Color(0xFF3E6B56) else secondary) to Color(0xFF335746)
         BookFormat.MOBI -> Color(0xFF5D6A8A) to Color(0xFF2E384D)
         BookFormat.MD -> Color(0xFF4F6D7A) to Color(0xFF293B45)
         BookFormat.TXT -> Color(0xFF6B7280) to Color(0xFF374151)

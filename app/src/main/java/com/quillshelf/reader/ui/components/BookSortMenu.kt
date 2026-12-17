@@ -5,15 +5,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +59,7 @@ fun BookSortDropdownButton(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
     val glassColors = LocalGlassColors.current
 
     Box(modifier = modifier) {
@@ -67,7 +71,9 @@ fun BookSortDropdownButton(
 
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false }
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = glassColors.glassTint.copy(alpha = 0.96f)
         ) {
             BookSortOption.entries.forEach { option ->
                 val isSelected = option == selectedSort
@@ -108,11 +114,37 @@ fun BookSortDropdownButton(
                     },
                     onClick = {
                         expanded = false
-                        onClearList()
+                        showClearConfirm = true
                     }
                 )
             }
         }
+    }
+
+    if (showClearConfirm && onClearList != null) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear list?") },
+            text = { Text("This will remove all items from this list. Your files will not be deleted.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearList()
+                    }
+                ) {
+                    Text(
+                        text = "Clear",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

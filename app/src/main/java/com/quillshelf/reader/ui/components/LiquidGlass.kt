@@ -102,9 +102,9 @@ fun LiquidGlassPanel(
     } else {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.75f),
-                Color.White.copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.55f)
+                Color(0xFF9AA8C2).copy(alpha = 0.28f),
+                Color(0xFF9AA8C2).copy(alpha = 0.14f),
+                Color(0xFF9AA8C2).copy(alpha = 0.24f)
             )
         )
     }
@@ -125,8 +125,8 @@ fun LiquidGlassPanel(
                 // 1px white inner-edge highlight at ~20% opacity along the top edge
                 drawLine(
                     color = Color.White.copy(alpha = 0.20f),
-                    start = Offset(0f, 0.5f),
-                    end = Offset(size.width, 0.5f),
+                    start = Offset(12f, 0.5f),
+                    end = Offset((size.width - 12f).coerceAtLeast(12f), 0.5f),
                     strokeWidth = 1f
                 )
             }
@@ -134,16 +134,16 @@ fun LiquidGlassPanel(
     ) {
         val backdropModifier = Modifier
             .matchParentSize()
-            .graphicsLayer {
-                this.shape = shape
-                this.clip = true
-            }
             .let { base ->
                 if (isApi31Plus) {
                     base.blur(blurRadius)
                 } else {
                     base
                 }
+            }
+            .graphicsLayer {
+                this.shape = shape
+                this.clip = true
             }
             .background(
                 brush = Brush.verticalGradient(
