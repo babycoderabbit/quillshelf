@@ -8,5 +8,6 @@ data class DiscoveredDocument(
     val format: BookFormat,
     val sizeBytes: Long,
     val lastModified: Long,
-    val relativePath: String
+    val relativePath: String,
+    val contentHash: String? = null
 )

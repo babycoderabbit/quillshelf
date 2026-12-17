@@ -9,4 +9,13 @@ interface BookRepository {
     fun observeBookCount(): Flow<Int>
     suspend fun getBookByFilePath(filePath: String): Book?
     suspend fun updateBookError(bookId: Long, error: String?)
+    suspend fun setFavorite(bookId: Long, isFavorite: Boolean)
+    suspend fun setToRead(bookId: Long, toRead: Boolean)
+    suspend fun setHaveRead(bookId: Long, haveRead: Boolean)
+    suspend fun updateBookMetadata(
+        bookId: Long,
+        titleOverride: String?,
+        author: String?,
+        series: String?
+    )
 }

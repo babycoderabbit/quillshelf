@@ -63,6 +63,29 @@ class AllFormatsAndErrorHandlingTest {
         override suspend fun updateBookError(bookId: Long, error: String?) {
             state.value = state.value.map { if (it.id == bookId) it.copy(lastError = error) else it }
         }
+        override suspend fun setFavorite(bookId: Long, isFavorite: Boolean) {
+            state.value = state.value.map { if (it.id == bookId) it.copy(isFavorite = isFavorite) else it }
+        }
+        override suspend fun setToRead(bookId: Long, toRead: Boolean) {
+            state.value = state.value.map { if (it.id == bookId) it.copy(toRead = toRead) else it }
+        }
+        override suspend fun setHaveRead(bookId: Long, haveRead: Boolean) {
+            state.value = state.value.map { if (it.id == bookId) it.copy(haveRead = haveRead) else it }
+        }
+        override suspend fun updateBookMetadata(
+            bookId: Long,
+            titleOverride: String?,
+            author: String?,
+            series: String?
+        ) {
+            state.value = state.value.map {
+                if (it.id == bookId) {
+                    it.copy(titleOverride = titleOverride, author = author, series = series)
+                } else {
+                    it
+                }
+            }
+        }
     }
 
     private class InMemoryChapterRepository : ChapterRepository {

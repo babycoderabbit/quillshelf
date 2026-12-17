@@ -1,7 +1,9 @@
 package com.quillshelf.reader.data.scanner
 
 import com.quillshelf.reader.data.local.database.dao.BookDao
+import com.quillshelf.reader.data.local.database.dao.TrashDao
 import com.quillshelf.reader.data.local.database.entity.BookEntity
+import com.quillshelf.reader.data.saf.DiscoveredDocument
 import com.quillshelf.reader.data.saf.SafDocumentScanner
 import com.quillshelf.reader.domain.model.BookFormat
 import javax.inject.Inject
@@ -17,6 +19,7 @@ data class SyncResult(
 @Singleton
 class LibrarySynchronizer @Inject constructor(
     private val bookDao: BookDao,
+    private val trashDao: TrashDao,
     private val safDocumentScanner: SafDocumentScanner
 ) {
 
@@ -25,16 +28,28 @@ class LibrarySynchronizer @Inject constructor(
         nowMillis: Long = System.currentTimeMillis()
     ): SyncResult {
         val discoveredDocs = safDocumentScanner.scanTree(treeUriString)
-        val discoveredByPath = discoveredDocs.associateBy { it.documentUri }
-
         val existingBooks = bookDao.getAllBooksOnce()
+        val trashedIds = trashDao.getTrashedBookIds().toSet()
+
         val existingByPath = existingBooks.associateBy { it.filePath }
+        val existingByHash = existingBooks
+            .filter { !it.contentHash.isNullOrBlank() }
+            .associateBy { it.contentHash!! }
+
+        val deduplicatedDocs = deduplicateDiscoveredDocs(
+            docs = discoveredDocs,
+            existingPaths = existingByPath.keys
+        )
 
         val toInsert = mutableListOf<BookEntity>()
         val toUpdate = mutableListOf<BookEntity>()
+        val matchedExistingIds = HashSet<Long>()
 
-        for ((path, doc) in discoveredByPath) {
-            val existing = existingByPath[path]
+        for (doc in deduplicatedDocs) {
+            val existingByExactPath = existingByPath[doc.documentUri]
+            val existingByContentHash = doc.contentHash?.let { existingByHash[it] }
+            val existing = existingByExactPath ?: existingByContentHash
+
             if (existing == null) {
                 toInsert.add(
                     BookEntity(
@@ -45,25 +60,42 @@ class LibrarySynchronizer @Inject constructor(
                         coverImagePath = null,
                         dateAdded = nowMillis,
                         fileSizeBytes = doc.sizeBytes,
-                        lastModified = doc.lastModified
+                        lastModified = doc.lastModified,
+                        contentHash = doc.contentHash
                     )
                 )
-            } else if (
-                existing.lastModified != doc.lastModified ||
-                existing.fileSizeBytes != doc.sizeBytes ||
-                existing.format != doc.format
-            ) {
-                toUpdate.add(
-                    existing.copy(
-                        format = doc.format,
-                        fileSizeBytes = doc.sizeBytes,
-                        lastModified = doc.lastModified
+            } else {
+                matchedExistingIds.add(existing.id)
+                val targetPath = if (existingByExactPath != null) {
+                    existing.filePath
+                } else {
+                    doc.documentUri
+                }
+                val newHash = doc.contentHash ?: existing.contentHash
+                if (
+                    existing.filePath != targetPath ||
+                    existing.lastModified != doc.lastModified ||
+                    existing.fileSizeBytes != doc.sizeBytes ||
+                    existing.format != doc.format ||
+                    existing.contentHash != newHash
+                ) {
+                    toUpdate.add(
+                        existing.copy(
+                            filePath = targetPath,
+                            format = doc.format,
+                            fileSizeBytes = doc.sizeBytes,
+                            lastModified = doc.lastModified,
+                            contentHash = newHash
+                        )
                     )
-                )
+                }
             }
         }
 
-        val toDeletePaths = existingByPath.keys.filter { it !in discoveredByPath }
+        // Preserve trashed books during the 7-day grace period
+        val toDeletePaths = existingBooks
+            .filter { it.id !in matchedExistingIds && it.id !in trashedIds }
+            .map { it.filePath }
 
         if (toInsert.isNotEmpty()) {
             bookDao.insertBooks(toInsert)
@@ -81,8 +113,29 @@ class LibrarySynchronizer @Inject constructor(
             addedCount = toInsert.size,
             updatedCount = toUpdate.size,
             removedCount = toDeletePaths.size,
-            totalCount = discoveredByPath.size
+            totalCount = deduplicatedDocs.size
         )
+    }
+
+    private fun deduplicateDiscoveredDocs(
+        docs: List<DiscoveredDocument>,
+        existingPaths: Set<String>
+    ): List<DiscoveredDocument> {
+        val uniqueByPath = docs.associateBy { it.documentUri }.values.toList()
+        val grouped = uniqueByPath.groupBy { doc ->
+            doc.contentHash?.takeIf { it.isNotBlank() } ?: "path:${doc.documentUri}"
+        }
+        return grouped.values.map { group ->
+            if (group.size == 1) {
+                group.first()
+            } else {
+                group.sortedWith(
+                    compareByDescending<DiscoveredDocument> { it.documentUri in existingPaths }
+                        .thenBy { it.documentUri.length }
+                        .thenBy { it.documentUri }
+                ).first()
+            }
+        }
     }
 
     private companion object {

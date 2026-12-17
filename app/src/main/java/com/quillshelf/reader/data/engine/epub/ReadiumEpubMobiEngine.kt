@@ -69,12 +69,18 @@ class ReadiumEpubMobiEngine @Inject constructor(
     }
 
     private suspend fun tryParseWithReadium(book: Book): Document? {
-        val asset = if (book.filePath.startsWith("file:")) {
-            val filePath = Uri.parse(book.filePath).path ?: return null
-            assetRetriever.retrieve(File(filePath)).getOrElse { return null }
-        } else {
-            val absoluteUrl = AbsoluteUrl(book.filePath) ?: return null
-            assetRetriever.retrieve(absoluteUrl).getOrElse { return null }
+        val asset = when {
+            book.filePath.startsWith("/") -> {
+                assetRetriever.retrieve(File(book.filePath)).getOrElse { return null }
+            }
+            book.filePath.startsWith("file:") -> {
+                val filePath = Uri.parse(book.filePath).path ?: return null
+                assetRetriever.retrieve(File(filePath)).getOrElse { return null }
+            }
+            else -> {
+                val absoluteUrl = AbsoluteUrl(book.filePath) ?: return null
+                assetRetriever.retrieve(absoluteUrl).getOrElse { return null }
+            }
         }
         val publication = publicationOpener.open(
             asset = asset,

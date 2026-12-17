@@ -3,11 +3,15 @@ package com.quillshelf.reader.data.mapper
 import com.quillshelf.reader.data.local.database.entity.AnnotationEntity
 import com.quillshelf.reader.data.local.database.entity.BookEntity
 import com.quillshelf.reader.data.local.database.entity.ChapterEntity
+import com.quillshelf.reader.data.local.database.entity.CollectionEntity
 import com.quillshelf.reader.data.local.database.entity.ReadingProgressEntity
+import com.quillshelf.reader.data.local.database.entity.TrashRecordEntity
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.Book
+import com.quillshelf.reader.domain.model.BookCollection
 import com.quillshelf.reader.domain.model.Chapter
 import com.quillshelf.reader.domain.model.ReadingProgress
+import com.quillshelf.reader.domain.model.TrashRecord
 
 fun BookEntity.toDomain(): Book = Book(
     id = id,
@@ -19,7 +23,13 @@ fun BookEntity.toDomain(): Book = Book(
     dateAdded = dateAdded,
     fileSizeBytes = fileSizeBytes,
     lastModified = lastModified,
-    lastError = lastError
+    lastError = lastError,
+    isFavorite = isFavorite,
+    toRead = toRead,
+    haveRead = haveRead,
+    series = series,
+    titleOverride = titleOverride,
+    contentHash = contentHash
 )
 
 fun Book.toEntity(): BookEntity = BookEntity(
@@ -32,7 +42,13 @@ fun Book.toEntity(): BookEntity = BookEntity(
     dateAdded = dateAdded,
     fileSizeBytes = fileSizeBytes,
     lastModified = lastModified,
-    lastError = lastError
+    lastError = lastError,
+    isFavorite = isFavorite,
+    toRead = toRead,
+    haveRead = haveRead,
+    series = series,
+    titleOverride = titleOverride,
+    contentHash = contentHash
 )
 
 fun ReadingProgressEntity.toDomain(): ReadingProgress = ReadingProgress(
@@ -87,4 +103,28 @@ fun Annotation.toEntity(): AnnotationEntity = AnnotationEntity(
     position = position,
     color = color,
     timestamp = timestamp
+)
+
+fun TrashRecordEntity.toDomain(): TrashRecord = TrashRecord(
+    bookId = bookId,
+    originalFilePath = originalFilePath,
+    trashedTimestamp = trashedTimestamp
+)
+
+fun TrashRecord.toEntity(): TrashRecordEntity = TrashRecordEntity(
+    bookId = bookId,
+    originalFilePath = originalFilePath,
+    trashedTimestamp = trashedTimestamp
+)
+
+fun CollectionEntity.toDomain(): BookCollection = BookCollection(
+    id = id,
+    name = name,
+    createdAt = createdAt
+)
+
+fun BookCollection.toEntity(): CollectionEntity = CollectionEntity(
+    id = id,
+    name = name,
+    createdAt = createdAt
 )

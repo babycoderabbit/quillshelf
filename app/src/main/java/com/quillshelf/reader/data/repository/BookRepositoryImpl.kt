@@ -28,4 +28,30 @@ class BookRepositoryImpl @Inject constructor(
     override suspend fun updateBookError(bookId: Long, error: String?) {
         bookDao.updateBookError(bookId, error)
     }
+
+    override suspend fun setFavorite(bookId: Long, isFavorite: Boolean) {
+        bookDao.setFavorite(bookId, isFavorite)
+    }
+
+    override suspend fun setToRead(bookId: Long, toRead: Boolean) {
+        bookDao.setToRead(bookId, toRead)
+    }
+
+    override suspend fun setHaveRead(bookId: Long, haveRead: Boolean) {
+        bookDao.setHaveRead(bookId, haveRead)
+    }
+
+    override suspend fun updateBookMetadata(
+        bookId: Long,
+        titleOverride: String?,
+        author: String?,
+        series: String?
+    ) {
+        bookDao.updateBookMetadata(
+            bookId = bookId,
+            titleOverride = titleOverride?.trim()?.ifEmpty { null },
+            author = author?.trim()?.ifEmpty { null },
+            series = series?.trim()?.ifEmpty { null }
+        )
+    }
 }

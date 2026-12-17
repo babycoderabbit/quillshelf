@@ -6,10 +6,14 @@ import com.quillshelf.reader.data.repository.BookRepository
 import com.quillshelf.reader.data.repository.BookRepositoryImpl
 import com.quillshelf.reader.data.repository.ChapterRepository
 import com.quillshelf.reader.data.repository.ChapterRepositoryImpl
+import com.quillshelf.reader.data.repository.CollectionRepository
+import com.quillshelf.reader.data.repository.CollectionRepositoryImpl
 import com.quillshelf.reader.data.repository.LibraryRootRepository
 import com.quillshelf.reader.data.repository.LibraryRootRepositoryImpl
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
 import com.quillshelf.reader.data.repository.ReadingProgressRepositoryImpl
+import com.quillshelf.reader.data.repository.TrashRepository
+import com.quillshelf.reader.data.repository.TrashRepositoryImpl
 import com.quillshelf.reader.data.saf.SafDocumentScanner
 import com.quillshelf.reader.data.saf.SafDocumentScannerImpl
 import dagger.Binds
@@ -57,4 +61,16 @@ abstract class RepositoryModule {
     abstract fun bindLibraryRootRepository(
         impl: LibraryRootRepositoryImpl
     ): LibraryRootRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTrashRepository(
+        impl: TrashRepositoryImpl
+    ): TrashRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindCollectionRepository(
+        impl: CollectionRepositoryImpl
+    ): CollectionRepository
 }

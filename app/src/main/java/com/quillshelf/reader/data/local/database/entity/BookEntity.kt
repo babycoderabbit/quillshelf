@@ -9,7 +9,8 @@ import com.quillshelf.reader.domain.model.BookFormat
 @Entity(
     tableName = "books",
     indices = [
-        Index(value = ["file_path"], unique = true)
+        Index(value = ["file_path"], unique = true),
+        Index(value = ["content_hash"])
     ]
 )
 data class BookEntity(
@@ -42,5 +43,23 @@ data class BookEntity(
     val lastModified: Long = 0L,
 
     @ColumnInfo(name = "last_error")
-    val lastError: String? = null
+    val lastError: String? = null,
+
+    @ColumnInfo(name = "is_favorite")
+    val isFavorite: Boolean = false,
+
+    @ColumnInfo(name = "to_read")
+    val toRead: Boolean = false,
+
+    @ColumnInfo(name = "have_read")
+    val haveRead: Boolean = false,
+
+    @ColumnInfo(name = "series")
+    val series: String? = null,
+
+    @ColumnInfo(name = "title_override")
+    val titleOverride: String? = null,
+
+    @ColumnInfo(name = "content_hash")
+    val contentHash: String? = null
 )

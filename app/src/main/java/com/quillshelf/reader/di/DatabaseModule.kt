@@ -2,11 +2,14 @@ package com.quillshelf.reader.di
 
 import android.content.Context
 import androidx.room.Room
+import com.quillshelf.reader.data.local.database.Migrations
 import com.quillshelf.reader.data.local.database.QuillshelfDatabase
 import com.quillshelf.reader.data.local.database.dao.AnnotationDao
 import com.quillshelf.reader.data.local.database.dao.BookDao
 import com.quillshelf.reader.data.local.database.dao.ChapterDao
+import com.quillshelf.reader.data.local.database.dao.CollectionDao
 import com.quillshelf.reader.data.local.database.dao.ReadingProgressDao
+import com.quillshelf.reader.data.local.database.dao.TrashDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -29,7 +32,9 @@ object DatabaseModule {
             context,
             QuillshelfDatabase::class.java,
             DATABASE_NAME
-        ).build()
+        )
+            .addMigrations(Migrations.MIGRATION_1_2)
+            .build()
     }
 
     @Provides
@@ -44,4 +49,11 @@ object DatabaseModule {
 
     @Provides
     fun provideAnnotationDao(database: QuillshelfDatabase): AnnotationDao = database.annotationDao()
+
+    @Provides
+    fun provideTrashDao(database: QuillshelfDatabase): TrashDao = database.trashDao()
+
+    @Provides
+    fun provideCollectionDao(database: QuillshelfDatabase): CollectionDao =
+        database.collectionDao()
 }

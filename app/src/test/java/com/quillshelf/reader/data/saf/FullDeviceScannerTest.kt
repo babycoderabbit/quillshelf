@@ -2,6 +2,8 @@ package com.quillshelf.reader.data.saf
 
 import com.quillshelf.reader.domain.model.BookFormat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -10,7 +12,7 @@ import kotlin.io.path.createTempDirectory
 class FullDeviceScannerTest {
 
     @Test
-    fun `scanFileDirectory indexes nested book formats and skips hidden and Android cache dirs`() {
+    fun `scanFileDirectory emits plain absolute paths and SHA-256 content hashes`() {
         val root = createTempDirectory("quillshelf_device_scan").toFile()
         try {
             File(root, "Books/SciFi").mkdirs()
@@ -33,7 +35,11 @@ class FullDeviceScannerTest {
 
             val formats = discovered.map { it.format }.toSet()
             assertEquals(BookFormat.entries.toSet(), formats)
-            assertTrue(discovered.all { it.documentUri.startsWith("file:") })
+            assertTrue(discovered.all { !it.documentUri.startsWith("file:") })
+            assertTrue(discovered.all { File(it.documentUri).exists() })
+            assertTrue(discovered.all { !it.contentHash.isNullOrBlank() && it.contentHash!!.length == 64 })
+            assertNotNull(discovered.first().contentHash)
+            assertFalse(discovered.any { it.relativePath.contains(".hidden") })
         } finally {
             root.deleteRecursively()
         }

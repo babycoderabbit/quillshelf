@@ -166,14 +166,16 @@ class SafDocumentScannerImpl @Inject constructor(
                     walkFileSystem(child, relativePath, out)
                 } else if (child.isFile) {
                     val format = BookFormat.fromFileName(name) ?: continue
+                    val realPath = runCatching { child.canonicalPath }.getOrElse { child.absolutePath }
                     out.add(
                         DiscoveredDocument(
-                            documentUri = child.toURI().toString(),
+                            documentUri = realPath,
                             displayName = name,
                             format = format,
                             sizeBytes = child.length(),
                             lastModified = child.lastModified(),
-                            relativePath = relativePath
+                            relativePath = relativePath,
+                            contentHash = ContentHashCalculator.computeSha256(child)
                         )
                     )
                 }

@@ -19,6 +19,10 @@ class SafDocumentInputSource @Inject constructor(
 ) : DocumentInputSource {
 
     override fun openInputStream(uriString: String): InputStream? {
+        if (uriString.startsWith("/")) {
+            val file = File(uriString)
+            return if (file.exists() && file.canRead()) file.inputStream() else null
+        }
         val uri = Uri.parse(uriString)
         return if (uri.scheme == "file") {
             uri.path?.let { File(it).inputStream() }
@@ -29,6 +33,6 @@ class SafDocumentInputSource @Inject constructor(
 
     override fun readBytes(uriString: String): ByteArray {
         return openInputStream(uriString)?.use { it.readBytes() }
-            ?: error("Unable to open input stream for URI: $uriString")
+            ?: error("Unable to open input stream for path/URI: $uriString")
     }
 }
