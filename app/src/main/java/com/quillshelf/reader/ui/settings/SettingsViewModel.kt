@@ -1,6 +1,10 @@
 package com.quillshelf.reader.ui.settings
 
+import android.app.LocaleManager
+import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.LocaleList
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.BuildConfig
@@ -21,6 +25,7 @@ import com.quillshelf.reader.domain.model.ReadingStats
 import com.quillshelf.reader.domain.model.ScanStatus
 import com.quillshelf.reader.domain.model.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 import javax.inject.Inject
 
 data class SettingsUiState(
@@ -47,12 +53,14 @@ data class SettingsUiState(
     val dictionaryWordCount: Int = 0,
     val isBackupInProgress: Boolean = false,
     val backupStatusMessage: String? = null,
+    val translatorUrlError: String? = null,
     val readingStats: ReadingStats = ReadingStats(),
     val completedBooksCount: Int = 0
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val readerPreferencesDataStore: ReaderPreferencesDataStore,
     private val libraryRootRepository: LibraryRootRepository,
     private val updateChecker: GitHubUpdateChecker,
@@ -70,6 +78,7 @@ class SettingsViewModel @Inject constructor(
     private val updateError = MutableStateFlow<String?>(null)
     private val isBackupInProgress = MutableStateFlow(false)
     private val backupStatusMessage = MutableStateFlow<String?>(null)
+    private val translatorUrlError = MutableStateFlow<String?>(null)
 
     private val baseFlow = combine(
         readerPreferencesDataStore.settings,
@@ -103,9 +112,10 @@ class SettingsViewModel @Inject constructor(
     private val backupAndErrorFlow = combine(
         isBackupInProgress,
         backupStatusMessage,
-        updateError
-    ) { backupBusy, backupMsg, err ->
-        BackupAndErrorSnapshot(backupBusy, backupMsg, err)
+        updateError,
+        translatorUrlError
+    ) { backupBusy, backupMsg, err, urlErr ->
+        BackupAndErrorSnapshot(backupBusy, backupMsg, err, urlErr)
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
@@ -131,6 +141,7 @@ class SettingsViewModel @Inject constructor(
             dictionaryWordCount = dictStats.wordCount,
             isBackupInProgress = backupErr.isBackupInProgress,
             backupStatusMessage = backupErr.backupStatusMessage,
+            translatorUrlError = backupErr.translatorUrlError,
             readingStats = dictStats.readingStats,
             completedBooksCount = dictStats.completedBooksCount
         )
@@ -254,7 +265,11 @@ class SettingsViewModel @Inject constructor(
             runCatching {
                 backupManager.importBackupFromUri(uri)
             }.onSuccess { restoredCount ->
-                backupStatusMessage.value = "Restored $restoredCount item(s) from backup"
+                backupStatusMessage.value = if (restoredCount < 0) {
+                    "Invalid or unreadable backup file"
+                } else {
+                    "Restored $restoredCount item(s) from backup"
+                }
             }.onFailure { throwable ->
                 backupStatusMessage.value = "Import failed: ${throwable.message ?: "Unknown error"}"
             }
@@ -297,10 +312,19 @@ class SettingsViewModel @Inject constructor(
     // Section 5: Translator, Dictionary & Web Search
     fun setTranslatorBaseUrl(url: String) {
         val trimmed = url.trim()
-        if (trimmed.isEmpty()) return
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            translatorUrlError.value = "Translator URL must start with http:// or https://"
+            return
+        }
+        translatorUrlError.value = null
         viewModelScope.launch {
             readerPreferencesDataStore.setTranslatorBaseUrl(trimmed)
         }
+    }
+
+    fun clearTranslatorUrlError() {
+        translatorUrlError.value = null
     }
 
     fun setUseExternalDictionaryApp(enabled: Boolean) {
@@ -349,6 +373,17 @@ class SettingsViewModel @Inject constructor(
     fun setInterfaceLanguage(languageCode: String) {
         viewModelScope.launch {
             readerPreferencesDataStore.setInterfaceLanguage(languageCode)
+            if (languageCode != "system") {
+                Locale.setDefault(Locale.forLanguageTag(languageCode))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.getSystemService(LocaleManager::class.java)?.applicationLocales =
+                    if (languageCode == "system") {
+                        LocaleList.getEmptyLocaleList()
+                    } else {
+                        LocaleList.forLanguageTags(languageCode)
+                    }
+            }
         }
     }
 
@@ -421,6 +456,7 @@ class SettingsViewModel @Inject constructor(
     private data class BackupAndErrorSnapshot(
         val isBackupInProgress: Boolean,
         val backupStatusMessage: String?,
-        val updateError: String?
+        val updateError: String?,
+        val translatorUrlError: String?
     )
 }

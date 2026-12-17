@@ -30,6 +30,21 @@ class OpenDocumentsManager @Inject constructor() {
     private val _isReaderActive = MutableStateFlow(false)
     val isReaderActive: StateFlow<Boolean> = _isReaderActive.asStateFlow()
 
+    @Volatile
+    private var suppressLeaveHintUntilMillis: Long = 0L
+
+    init {
+        suppressHook = { suppressNextLeaveHint() }
+    }
+
+    fun suppressNextLeaveHint(durationMs: Long = 3_000L) {
+        suppressLeaveHintUntilMillis = System.currentTimeMillis() + durationMs.coerceAtLeast(0L)
+    }
+
+    fun shouldSuppressLeaveHint(): Boolean {
+        return System.currentTimeMillis() <= suppressLeaveHintUntilMillis
+    }
+
     fun registerOpen(
         bookId: Long,
         title: String,
@@ -67,5 +82,14 @@ class OpenDocumentsManager @Inject constructor() {
 
     fun setReaderActive(active: Boolean) {
         _isReaderActive.value = active
+    }
+
+    companion object {
+        @Volatile
+        var suppressHook: (() -> Unit)? = null
+
+        fun suppressNextLeaveHintGlobal() {
+            suppressHook?.invoke()
+        }
     }
 }

@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 
 /**
  * Helpers for launching external dictionary, translation, and web search intents
@@ -43,12 +44,17 @@ object ExternalLookupHelper {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             }
-            try {
+            val launched = runCatching {
                 context.startActivity(chooser)
+            }.onFailure { throwable ->
+                if (throwable !is ActivityNotFoundException) {
+                    return
+                }
+            }.isSuccess
+            if (launched) {
                 return
-            } catch (_: ActivityNotFoundException) {
-                // Fall back to web search if no handler can be launched.
             }
+            // Fall back to web search if no handler can be launched.
         }
 
         openWebSearch(context, "define $trimmed")
@@ -60,10 +66,16 @@ object ExternalLookupHelper {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
-        try {
+        runCatching {
             context.startActivity(intent)
-        } catch (_: ActivityNotFoundException) {
-            // No browser or handler available on device.
+        }.onFailure { throwable ->
+            if (throwable is ActivityNotFoundException) {
+                Toast.makeText(
+                    context,
+                    "No app available to handle this action",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 }

@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -81,10 +84,12 @@ private enum class ScanScopeOption(val label: String) {
 private val INTERFACE_LANGUAGES = listOf(
     "system" to "System",
     "en" to "English",
-    "es" to "Español",
-    "fr" to "Français",
+    "ar" to "العربية",
+    "el" to "Ελληνικά",
+    "la" to "Latina",
     "de" to "Deutsch",
-    "ar" to "العربية"
+    "fr" to "Français",
+    "es" to "Español"
 )
 
 private val SCREEN_ON_EXTRA_OPTIONS = listOf(0, 5, 10, 15, 30)
@@ -137,9 +142,10 @@ fun SettingsScreen(
         }
     }
 
-    LiquidGlassBackdrop(
-        modifier = Modifier.statusBarsPadding()
-    ) {
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    LiquidGlassBackdrop {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
@@ -151,8 +157,8 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(
                     start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
                     end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
-                    top = 16.dp,
-                    bottom = 112.dp
+                    top = statusBarTop + 16.dp,
+                    bottom = navBarBottom + 112.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -191,6 +197,9 @@ fun SettingsScreen(
                                     uiState = uiState,
                                     viewModel = viewModel,
                                     onScanEntirePhone = ::onScanEntirePhoneClick,
+                                    onAllowAllFilesAccess = {
+                                        allFilesAccessLauncher.launch(createAllFilesAccessIntent(context))
+                                    },
                                     onChangeFolder = { folderPickerLauncher.launch(null) },
                                     onRescan = viewModel::onRescanRequested,
                                     onOpenExclusions = { showExclusionsDialog = true }
@@ -229,6 +238,9 @@ fun SettingsScreen(
                             uiState = uiState,
                             viewModel = viewModel,
                             onScanEntirePhone = ::onScanEntirePhoneClick,
+                            onAllowAllFilesAccess = {
+                                allFilesAccessLauncher.launch(createAllFilesAccessIntent(context))
+                            },
                             onChangeFolder = { folderPickerLauncher.launch(null) },
                             onRescan = viewModel::onRescanRequested,
                             onOpenExclusions = { showExclusionsDialog = true }
@@ -507,6 +519,7 @@ private fun FileScanSettingsPanel(
     uiState: SettingsUiState,
     viewModel: SettingsViewModel,
     onScanEntirePhone: () -> Unit,
+    onAllowAllFilesAccess: () -> Unit,
     onChangeFolder: () -> Unit,
     onRescan: () -> Unit,
     onOpenExclusions: () -> Unit
@@ -571,6 +584,14 @@ private fun FileScanSettingsPanel(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!uiState.hasValidPermission) {
+                    OutlinedButton(
+                        onClick = onAllowAllFilesAccess,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Allow All Files Access")
+                    }
+                }
             }
 
             Button(
@@ -710,7 +731,10 @@ private fun BackupRestoreSettingsPanel(
                 Text(
                     text = status,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (status.contains("failed", ignoreCase = true)) {
+                    color = if (
+                        status.contains("failed", ignoreCase = true) ||
+                        status.contains("invalid", ignoreCase = true)
+                    ) {
                         MaterialTheme.colorScheme.error
                     } else {
                         glassColors.secondaryTint
@@ -917,7 +941,10 @@ private fun TranslatorDictionarySettingsPanel(
                     ) {
                         OutlinedTextField(
                             value = customUrlInput,
-                            onValueChange = { customUrlInput = it },
+                            onValueChange = {
+                                customUrlInput = it
+                                viewModel.clearTranslatorUrlError()
+                            },
                             placeholder = {
                                 Text(
                                     text = "https://translate.example/?q=",
@@ -943,6 +970,13 @@ private fun TranslatorDictionarySettingsPanel(
                         ) {
                             Text("Save")
                         }
+                    }
+                    uiState.translatorUrlError?.let { errorMsg ->
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }

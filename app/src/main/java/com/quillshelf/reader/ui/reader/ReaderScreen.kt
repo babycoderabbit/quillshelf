@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,7 +31,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -45,6 +49,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.FormatSize
@@ -66,12 +71,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -177,6 +184,7 @@ fun ReaderScreen(
     var brightnessLevel by remember { mutableFloatStateOf(0.5f) }
     var hasRestoredPosition by remember(uiState.document?.bookId) { mutableStateOf(false) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
+    var isAnnotationsVisible by remember { mutableStateOf(false) }
 
     FullScreenImmersiveEffect(enabled = uiState.settings.fullScreenReading)
     ReaderScreenOnTimerEffect(
@@ -258,6 +266,7 @@ fun ReaderScreen(
     val isOverlayOpen = uiState.isTocVisible ||
         uiState.isBookSettingsVisible ||
         uiState.isAboutDialogVisible ||
+        isAnnotationsVisible ||
         collectionsSheetIds != null
 
     Box(
@@ -512,7 +521,20 @@ fun ReaderScreen(
                                 enabled = currentBook != null,
                                 onClick = {
                                     moreMenuExpanded = false
-                                    currentBook?.let { BookFileSharer.shareBooks(context, listOf(it)) }
+                                    currentBook?.let {
+                                        OpenDocumentsManager.suppressNextLeaveHintGlobal()
+                                        BookFileSharer.shareBooks(context, listOf(it))
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Notes & Highlights", color = glassColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Bookmark, null, tint = glassColors.textPrimary)
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    isAnnotationsVisible = true
                                 }
                             )
                             DropdownMenuItem(
@@ -853,6 +875,22 @@ fun ReaderScreen(
             onDismiss = viewModel::dismissToc
         )
 
+        AnnotationsOverlay(
+            visible = isAnnotationsVisible,
+            annotations = uiState.annotations,
+            onSelectAnnotation = { annotation ->
+                val targetOffset = parseAnnotationOffset(annotation.position)
+                if (targetOffset != null) {
+                    val targetPage = ReaderPaginator.pageIndexForOffset(pages, targetOffset)
+                    coroutineScope.launch {
+                        pagerState.scrollToPage(targetPage)
+                    }
+                }
+                isAnnotationsVisible = false
+            },
+            onDismiss = { isAnnotationsVisible = false }
+        )
+
         // Dedicated per-book Reader Settings Liquid Glass sheet
         BookReaderSettingsSheet(
             visible = uiState.isBookSettingsVisible,
@@ -1132,11 +1170,22 @@ private fun HighlightAnnotationDialog(
                     color = glassColors.textPrimary
                 )
 
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = glassColors.textPrimary,
+                    unfocusedTextColor = glassColors.textPrimary,
+                    cursorColor = glassColors.primaryAccent,
+                    focusedBorderColor = glassColors.primaryAccent,
+                    unfocusedBorderColor = glassColors.textSecondary.copy(alpha = 0.35f),
+                    focusedLabelColor = glassColors.primaryAccent,
+                    unfocusedLabelColor = glassColors.textSecondary
+                )
+
                 OutlinedTextField(
                     value = selectedText,
                     onValueChange = { selectedText = it },
                     label = { Text("Highlighted text") },
                     maxLines = 3,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1147,6 +1196,7 @@ private fun HighlightAnnotationDialog(
                 ) {
                     AssistChip(
                         onClick = {
+                            OpenDocumentsManager.suppressNextLeaveHintGlobal()
                             ExternalLookupHelper.openTranslator(
                                 context = context,
                                 text = selectedText,
@@ -1167,6 +1217,7 @@ private fun HighlightAnnotationDialog(
                             val trimmed = selectedText.trim()
                             if (trimmed.isNotEmpty()) {
                                 if (useExternalDictionaryApp) {
+                                    OpenDocumentsManager.suppressNextLeaveHintGlobal()
                                     ExternalLookupHelper.lookupInExternalDictionary(context, trimmed)
                                 } else {
                                     onAddToDictionary(trimmed)
@@ -1189,6 +1240,7 @@ private fun HighlightAnnotationDialog(
                     )
                     AssistChip(
                         onClick = {
+                            OpenDocumentsManager.suppressNextLeaveHintGlobal()
                             ExternalLookupHelper.openWebSearch(context, selectedText)
                         },
                         label = { Text("Web Search") },
@@ -1231,6 +1283,7 @@ private fun HighlightAnnotationDialog(
                     onValueChange = { noteText = it },
                     label = { Text("Note (optional)") },
                     maxLines = 3,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1247,6 +1300,202 @@ private fun HighlightAnnotationDialog(
                         colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent)
                     ) {
                         Text("Save")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun parseAnnotationOffset(position: String): Long? {
+    return if (position.startsWith("bookmark:")) {
+        position.removePrefix("bookmark:").toLongOrNull()
+    } else {
+        position.substringBefore(":").toLongOrNull()
+    }
+}
+
+@Composable
+private fun AnnotationsOverlay(
+    visible: Boolean,
+    annotations: List<Annotation>,
+    onSelectAnnotation: (Annotation) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val glassColors = LocalGlassColors.current
+    val sortedAnnotations = remember(annotations) {
+        annotations.sortedByDescending { it.timestamp }
+    }
+    val nestedGroupBg = if (glassColors.isDark) {
+        Color.White.copy(alpha = 0.06f)
+    } else {
+        Color.Black.copy(alpha = 0.04f)
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = slideInVertically(initialOffsetY = { it }),
+                exit = slideOutVertically(targetOffsetY = { it })
+            ) {
+                LiquidGlassPanel(
+                    modifier = Modifier
+                        .widthIn(max = 580.dp)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.70f)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
+                    tintAlpha = 0.74f,
+                    blurRadius = 26.dp,
+                    shadowElevation = 20.dp,
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 18.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (glassColors.isDark) Color.White.copy(alpha = 0.28f)
+                                        else Color.Black.copy(alpha = 0.20f)
+                                    )
+                                    .border(
+                                        width = 0.5.dp,
+                                        color = Color.White.copy(alpha = 0.35f),
+                                        shape = CircleShape
+                                    )
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 14.dp, start = 4.dp, end = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Notes & Highlights",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = glassColors.textPrimary
+                            )
+                            LiquidGlassCircleButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = "Close Notes & Highlights",
+                                onClick = onDismiss,
+                                size = 36.dp
+                            )
+                        }
+
+                        if (sortedAnnotations.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No notes, highlights, or bookmarks yet.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glassColors.textSecondary
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(nestedGroupBg),
+                                contentPadding = PaddingValues(vertical = 8.dp)
+                            ) {
+                                items(sortedAnnotations, key = { it.id }) { annotation ->
+                                    val isBookmark = annotation.position.startsWith("bookmark:")
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSelectAnnotation(annotation) }
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isBookmark) glassColors.secondaryTint
+                                                        else Color(annotation.color.argbHex)
+                                                    )
+                                            )
+                                            Text(
+                                                text = if (isBookmark) "Bookmark" else "Highlight",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = glassColors.primaryAccent
+                                            )
+                                        }
+                                        Text(
+                                            text = annotation.highlightedText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = glassColors.textPrimary,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (!annotation.note.isNullOrBlank()) {
+                                            Text(
+                                                text = annotation.note,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = glassColors.textSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(
+                                        color = glassColors.textSecondary.copy(alpha = 0.12f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

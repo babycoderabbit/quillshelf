@@ -143,7 +143,7 @@ class QuillshelfBackupManager @Inject constructor(
     }
 
     suspend fun importBackupFromJson(json: String): Int {
-        val root = runCatching { JSONObject(json) }.getOrNull() ?: return 0
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return -1
         val booksByPath = bookDao.getAllBooksOnce().associateBy { it.filePath }
         var restoredCount = 0
 
@@ -288,14 +288,14 @@ class QuillshelfBackupManager @Inject constructor(
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 stream.bufferedReader(Charsets.UTF_8).readText()
             }
-        }.getOrNull() ?: return@withContext 0
+        }.getOrNull() ?: return@withContext -1
         importBackupFromJson(json)
     }
 
     suspend fun importAutoBackup(): Int = withContext(Dispatchers.IO) {
         val file = autoBackupFile()
         if (!file.exists() || file.length() == 0L) return@withContext 0
-        val json = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return@withContext 0
+        val json = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return@withContext -1
         importBackupFromJson(json)
     }
 
