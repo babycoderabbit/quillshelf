@@ -64,6 +64,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
 import com.quillshelf.reader.ui.components.UpdateAvailableDialog
 import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -164,7 +165,7 @@ fun SettingsScreen(
             ) {
                 item {
                     Text(
-                        text = "Settings",
+                        text = LocalAppStrings.current.settingsTitle,
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = glassColors.textPrimary
@@ -370,7 +371,7 @@ private fun TextSettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Text",
+                text = LocalAppStrings.current.sectionText,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -443,7 +444,7 @@ private fun AppearanceSettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(
-                text = "Appearance",
+                text = LocalAppStrings.current.sectionAppearance,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -535,7 +536,7 @@ private fun FileScanSettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "File Scan",
+                text = LocalAppStrings.current.sectionFileScan,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -685,7 +686,7 @@ private fun BackupRestoreSettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Backup & Restore",
+                text = LocalAppStrings.current.sectionBackupRestore,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -759,7 +760,7 @@ private fun ReadingFeaturesPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Reading",
+                text = LocalAppStrings.current.sectionReading,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -834,7 +835,7 @@ private fun FlippingAndIndicatorSettingsPanel(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column {
                 Text(
-                    text = "Flipping & Indicator of Pages",
+                    text = LocalAppStrings.current.sectionFlipping,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = glassColors.textPrimary
@@ -859,7 +860,7 @@ private fun FlippingAndIndicatorSettingsPanel(
             )
 
             SettingsSwitchRow(
-                title = "Vertical flipping",
+                title = LocalAppStrings.current.verticalFlipping,
                 checked = uiState.settings.defaultVerticalFlip,
                 onCheckedChange = viewModel::setDefaultVerticalFlip
             )
@@ -908,7 +909,7 @@ private fun TranslatorDictionarySettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Translator, Dictionary & Web Search",
+                text = LocalAppStrings.current.sectionLookup,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -1038,7 +1039,7 @@ private fun FullScreenSettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Full-Screen Mode",
+                text = LocalAppStrings.current.sectionFullScreen,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -1066,7 +1067,7 @@ private fun MultiDocumentSettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Multi-Document Mode",
+                text = LocalAppStrings.current.sectionMultiDocument,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -1095,7 +1096,7 @@ private fun ScreenOnTimerSettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "Screen-On Timer",
+                text = LocalAppStrings.current.sectionScreenOn,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -1130,7 +1131,7 @@ private fun OtherSettingsPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Other",
+                text = LocalAppStrings.current.sectionOther,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -1138,7 +1139,7 @@ private fun OtherSettingsPanel(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Interface Language",
+                    text = LocalAppStrings.current.interfaceLanguage,
                     style = MaterialTheme.typography.bodyMedium,
                     color = glassColors.textPrimary
                 )
@@ -1219,7 +1220,7 @@ private fun OtherSettingsPanel(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "About the App",
+                        text = LocalAppStrings.current.aboutApp,
                         style = MaterialTheme.typography.bodyMedium,
                         color = glassColors.textPrimary
                     )

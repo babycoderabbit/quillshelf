@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -248,6 +250,7 @@ fun BookCoverCard(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val coverBitmap = rememberBookCoverBitmap(book)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -261,10 +264,19 @@ fun BookCoverCard(
                             isDark = glassColors.isDark
                         )
                     )
-                    .padding(12.dp)
             ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = book.displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Row(
-                    modifier = Modifier.align(Alignment.TopEnd),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -309,27 +321,31 @@ fun BookCoverCard(
                     }
                 }
 
-                Column(
-                    modifier = Modifier.align(Alignment.BottomStart),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = book.displayTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    book.author?.let { author ->
+                if (coverBitmap == null) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
-                            text = author,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1,
+                            text = book.displayTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
+                        book.author?.let { author ->
+                            Text(
+                                text = author,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -447,6 +463,7 @@ fun BookListRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val listCoverBitmap = rememberBookCoverBitmap(book)
                 Box(
                     modifier = Modifier
                         .width(56.dp)
@@ -460,16 +477,26 @@ fun BookListRow(
                                 isDark = glassColors.isDark
                             )
                         )
-                        .padding(5.dp)
                 ) {
-                    Text(
-                        text = book.format.name,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.align(Alignment.BottomStart)
-                    )
+                    if (listCoverBitmap != null) {
+                        Image(
+                            bitmap = listCoverBitmap,
+                            contentDescription = book.displayTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = book.format.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(5.dp)
+                        )
+                    }
                     if (isSelected) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
@@ -477,6 +504,7 @@ fun BookListRow(
                             tint = glassColors.primaryAccent,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
+                                .padding(3.dp)
                                 .size(18.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(Color.White.copy(alpha = 0.90f))
@@ -486,6 +514,7 @@ fun BookListRow(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
+                                .padding(4.dp)
                                 .size(8.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(MaterialTheme.colorScheme.error)

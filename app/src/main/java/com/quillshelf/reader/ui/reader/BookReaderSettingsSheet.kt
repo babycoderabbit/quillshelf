@@ -55,6 +55,7 @@ import com.quillshelf.reader.domain.model.ReaderTextDirection
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 
 /**
@@ -76,7 +77,11 @@ fun BookReaderSettingsSheet(
     onSelectPageMarginDp: (Int) -> Unit,
     onSelectProgressMode: (ProgressIndicatorMode) -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPdf: Boolean = false,
+    isScannedPdf: Boolean = false,
+    reflowEnabled: Boolean = true,
+    onToggleReflow: (Boolean) -> Unit = {}
 ) {
     val glassColors = LocalGlassColors.current
     val nestedGroupBg = if (glassColors.isDark) {
@@ -160,7 +165,7 @@ fun BookReaderSettingsSheet(
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                 Text(
-                                    text = "Reader Settings",
+                                    text = LocalAppStrings.current.readerSettings,
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = glassColors.textPrimary
@@ -189,6 +194,43 @@ fun BookReaderSettingsSheet(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(bottom = 18.dp)
                         ) {
+                            if (isPdf) {
+                                item {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(nestedGroupBg)
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = LocalAppStrings.current.pdfViewMode,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = glassColors.textPrimary
+                                        )
+                                        if (isScannedPdf) {
+                                            Text(
+                                                text = "Image-only PDF detected — displaying original pages",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = glassColors.secondaryTint
+                                            )
+                                        } else {
+                                            val strings = LocalAppStrings.current
+                                            LiquidGlassSegmentedControl(
+                                                options = listOf(false, true),
+                                                selectedOption = reflowEnabled,
+                                                labelProvider = { reflow ->
+                                                    if (reflow) strings.reflowedText else strings.originalPages
+                                                },
+                                                onOptionSelected = onToggleReflow
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             // 1. Reader Color Modes
                             item {
                                 Column(

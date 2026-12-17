@@ -60,6 +60,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSearchBar
 import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.components.rememberBookActionsController
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -142,10 +143,12 @@ fun LibraryScreen(
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically()
                     ) {
+                        val appStrings = LocalAppStrings.current
                         LiquidGlassSearchBar(
                             query = uiState.searchQuery,
                             onQueryChange = viewModel::onSearchQueryChanged,
-                            onClose = viewModel::closeSearch
+                            onClose = viewModel::closeSearch,
+                            placeholder = appStrings.searchPlaceholder
                         )
                     }
                     LibraryStatsGlassCard(
@@ -200,6 +203,7 @@ private fun LibraryHeader(
     onRescan: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -217,8 +221,9 @@ private fun LibraryHeader(
                 tint = glassColors.textPrimary
             )
             Column {
+                val appStrings = LocalAppStrings.current
                 Text(
-                    text = "Quillshelf",
+                    text = appStrings.libraryTitle,
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = glassColors.textPrimary
@@ -316,6 +321,7 @@ private fun StatsMetricsRow(
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -339,7 +345,7 @@ private fun StatsMetricsRow(
                     color = glassColors.textPrimary
                 )
                 Text(
-                    text = "Reading streak",
+                    text = appStrings.readingStreak,
                     style = MaterialTheme.typography.labelSmall,
                     color = glassColors.textSecondary
                 )
@@ -368,7 +374,7 @@ private fun StatsMetricsRow(
                     color = glassColors.textPrimary
                 )
                 Text(
-                    text = "Read this week",
+                    text = appStrings.timeThisWeek,
                     style = MaterialTheme.typography.labelSmall,
                     color = glassColors.textSecondary
                 )

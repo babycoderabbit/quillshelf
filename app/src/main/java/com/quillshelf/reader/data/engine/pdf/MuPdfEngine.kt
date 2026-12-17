@@ -65,7 +65,7 @@ class MuPdfEngine @Inject constructor(
                 }
             }
 
-            val reflowedBlocks = ReflowEngine.reflow(runs)
+            val reflowedBlocks = ReflowEngine.mergeBrokenPdfParagraphs(ReflowEngine.reflow(runs))
             val bodyFontSize = ReflowEngine.computeBodyFontSize(runs)
 
             val outline = runCatching { pdfDoc.loadOutline() }.getOrNull()
@@ -111,7 +111,8 @@ class MuPdfEngine @Inject constructor(
                 format = BookFormat.PDF,
                 chapters = chapters,
                 totalCharacterCount = totalChars,
-                hasChapterStructure = hasStructure
+                hasChapterStructure = hasStructure,
+                pdfPageCount = pageCount
             )
         } finally {
             pdfDoc.destroy()

@@ -82,7 +82,7 @@ fun LiquidGlassPanel(
     content: @Composable BoxScope.() -> Unit
 ) {
     val glassColors = LocalGlassColors.current
-    val clampedAlpha = tintAlpha.coerceIn(0.60f, 0.75f)
+    val clampedAlpha = tintAlpha.coerceIn(0.60f, 0.94f)
     val isApi31Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val panelBackgroundColor = if (isApi31Plus) {
@@ -173,7 +173,8 @@ fun LiquidGlassCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
-    tint: Color? = null
+    tint: Color? = null,
+    tintAlpha: Float = 0.72f
 ) {
     val glassColors = LocalGlassColors.current
     LiquidGlassPanel(
@@ -182,7 +183,7 @@ fun LiquidGlassCircleButton(
             .clip(CircleShape)
             .clickable(onClick = onClick),
         shape = CircleShape,
-        tintAlpha = 0.72f,
+        tintAlpha = tintAlpha,
         blurRadius = 24.dp,
         shadowElevation = 10.dp,
         contentPadding = PaddingValues(0.dp)

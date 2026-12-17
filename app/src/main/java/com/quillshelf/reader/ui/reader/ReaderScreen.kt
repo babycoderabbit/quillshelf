@@ -3,6 +3,7 @@ package com.quillshelf.reader.ui.reader
 import android.app.Activity
 import android.content.res.Configuration
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,8 +37,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -112,7 +114,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -120,6 +121,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.AnnotationColor
+import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
@@ -134,6 +136,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
 import com.quillshelf.reader.ui.components.readingBackdropBlur
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -180,6 +183,13 @@ fun ReaderScreen(
         initialPage = 0,
         pageCount = { pages.size.coerceAtLeast(1) }
     )
+    val verticalListState = rememberLazyListState()
+    var pdfExternalTargetPage by remember { mutableStateOf<Int?>(null) }
+
+    val isPdf = uiState.book?.format == BookFormat.PDF
+    val pdfPageCount = uiState.document?.pdfPageCount ?: 0
+    val isScannedPdf = isPdf && pdfPageCount > 0 && (uiState.document?.totalCharacterCount ?: 0L) < 100L
+    val useOriginalPdfPages = isPdf && pdfPageCount > 0 && (isScannedPdf || !uiState.settings.reflowEnabled)
 
     var brightnessLevel by remember { mutableFloatStateOf(0.5f) }
     var hasRestoredPosition by remember(uiState.document?.bookId) { mutableStateOf(false) }
@@ -189,7 +199,13 @@ fun ReaderScreen(
     FullScreenImmersiveEffect(enabled = uiState.settings.fullScreenReading)
     ReaderScreenOnTimerEffect(
         extraMinutes = uiState.settings.screenOnExtraMinutes,
-        interactionKey = pagerState.currentPage
+        interactionKey = if (useOriginalPdfPages) {
+            uiState.currentPageIndex
+        } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+            verticalListState.firstVisibleItemIndex
+        } else {
+            pagerState.currentPage
+        }
     )
 
     DisposableEffect(Unit) {
@@ -212,24 +228,47 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(uiState.document, pages) {
+    LaunchedEffect(uiState.document, pages, bookSettings.pageFlipStyle, useOriginalPdfPages) {
+        if (useOriginalPdfPages) {
+            hasRestoredPosition = true
+            return@LaunchedEffect
+        }
         if (uiState.document != null && !hasRestoredPosition) {
-            val targetPage = ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
-            if (targetPage in 0 until pages.size) {
-                pagerState.scrollToPage(targetPage)
+            if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                val targetBlock = uiState.initialScrollBlockIndex
+                    .coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
+                if (uiState.flattenedBlocks.isNotEmpty()) {
+                    verticalListState.scrollToItem(targetBlock)
+                }
+            } else {
+                val targetPage = ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+                if (targetPage in 0 until pages.size) {
+                    pagerState.scrollToPage(targetPage)
+                }
             }
             hasRestoredPosition = true
         } else if (hasRestoredPosition && pages.isNotEmpty()) {
-            val clampedPage = ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
-                .coerceIn(0, pages.lastIndex)
-            if (pagerState.currentPage != clampedPage) {
-                pagerState.scrollToPage(clampedPage)
+            if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                val targetBlock = uiState.flattenedBlocks.indexOfLast {
+                    it.block.startOffset <= uiState.currentOffset
+                }.coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
+                if (uiState.flattenedBlocks.isNotEmpty() && verticalListState.firstVisibleItemIndex != targetBlock) {
+                    verticalListState.scrollToItem(targetBlock)
+                }
+            } else {
+                val clampedPage = ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+                    .coerceIn(0, pages.lastIndex)
+                if (pagerState.currentPage != clampedPage) {
+                    pagerState.scrollToPage(clampedPage)
+                }
             }
         }
     }
 
-    LaunchedEffect(pagerState, pages, hasRestoredPosition) {
-        if (!hasRestoredPosition) return@LaunchedEffect
+    LaunchedEffect(pagerState, pages, hasRestoredPosition, bookSettings.pageFlipStyle, useOriginalPdfPages) {
+        if (!hasRestoredPosition || useOriginalPdfPages || bookSettings.pageFlipStyle != PageFlipStyle.HORIZONTAL) {
+            return@LaunchedEffect
+        }
         snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
             .collect { pageIdx ->
@@ -243,22 +282,56 @@ fun ReaderScreen(
             }
     }
 
-    DisposableEffect(bookSettings.volumeButtonsFlip, pagerState, pages.size) {
-        if (bookSettings.volumeButtonsFlip) {
-            VolumeKeyPageTurnDispatcher.onVolumePageTurn = { delta ->
-                val next = (pagerState.currentPage + delta).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-                if (next != pagerState.currentPage) {
-                    coroutineScope.launch { pagerState.animateScrollToPage(next) }
-                    true
-                } else {
-                    false
-                }
+    LaunchedEffect(verticalListState, uiState.flattenedBlocks, hasRestoredPosition, bookSettings.pageFlipStyle, useOriginalPdfPages) {
+        if (!hasRestoredPosition || useOriginalPdfPages || bookSettings.pageFlipStyle != PageFlipStyle.VERTICAL) {
+            return@LaunchedEffect
+        }
+        snapshotFlow { verticalListState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { blockIdx ->
+                viewModel.onVisibleBlockChanged(blockIdx)
             }
-        } else {
-            VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+    }
+
+    DisposableEffect(
+        bookSettings.volumeButtonsFlip,
+        bookSettings.pageFlipStyle,
+        useOriginalPdfPages,
+        pagerState,
+        verticalListState,
+        pages.size,
+        uiState.flattenedBlocks.size
+    ) {
+        if (!useOriginalPdfPages) {
+            if (bookSettings.volumeButtonsFlip) {
+                VolumeKeyPageTurnDispatcher.onVolumePageTurn = { delta ->
+                    if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                        val maxIdx = (uiState.flattenedBlocks.size - 1).coerceAtLeast(0)
+                        val next = (verticalListState.firstVisibleItemIndex + delta * 3).coerceIn(0, maxIdx)
+                        if (next != verticalListState.firstVisibleItemIndex) {
+                            coroutineScope.launch { verticalListState.animateScrollToItem(next) }
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        val next = (pagerState.currentPage + delta).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                        if (next != pagerState.currentPage) {
+                            coroutineScope.launch { pagerState.animateScrollToPage(next) }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+            } else {
+                VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+            }
         }
         onDispose {
-            VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+            if (!useOriginalPdfPages) {
+                VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+            }
         }
     }
 
@@ -267,7 +340,8 @@ fun ReaderScreen(
         uiState.isBookSettingsVisible ||
         uiState.isAboutDialogVisible ||
         isAnnotationsVisible ||
-        collectionsSheetIds != null
+        collectionsSheetIds != null ||
+        uiState.selectedBlockForHighlight != null
 
     Box(
         modifier = Modifier
@@ -321,7 +395,7 @@ fun ReaderScreen(
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     OutlinedButton(onClick = onBack) {
-                                        Text("Back to Library")
+                                        Text(LocalAppStrings.current.backToLibrary)
                                     }
                                     Button(
                                         onClick = viewModel::retryLoad,
@@ -329,7 +403,7 @@ fun ReaderScreen(
                                             containerColor = glassColors.primaryAccent
                                         )
                                     ) {
-                                        Text("Retry")
+                                        Text(LocalAppStrings.current.retry)
                                     }
                                 }
                             }
@@ -388,30 +462,80 @@ fun ReaderScreen(
                             }
 
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                when (bookSettings.pageFlipStyle) {
-                                    PageFlipStyle.HORIZONTAL -> {
-                                        HorizontalPager(
-                                            state = pagerState,
-                                            modifier = Modifier.fillMaxSize()
-                                        ) { pageIndex ->
-                                            pageContent(pageIndex)
+                                if (useOriginalPdfPages) {
+                                    PdfPageViewer(
+                                        filePath = uiState.book?.filePath.orEmpty(),
+                                        pageCount = pdfPageCount,
+                                        pageFlipStyle = bookSettings.pageFlipStyle,
+                                        initialPage = uiState.currentPageIndex,
+                                        volumeButtonsFlip = bookSettings.volumeButtonsFlip,
+                                        externalTargetPage = pdfExternalTargetPage,
+                                        onExternalTargetConsumed = { pdfExternalTargetPage = null },
+                                        onPageChanged = { pageIdx ->
+                                            viewModel.onPdfPageChanged(pageIdx, pdfPageCount)
+                                        },
+                                        onTap = viewModel::toggleChrome,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    when (bookSettings.pageFlipStyle) {
+                                        PageFlipStyle.HORIZONTAL -> {
+                                            HorizontalPager(
+                                                state = pagerState,
+                                                modifier = Modifier.fillMaxSize()
+                                            ) { pageIndex ->
+                                                pageContent(pageIndex)
+                                            }
                                         }
-                                    }
-                                    PageFlipStyle.VERTICAL -> {
-                                        VerticalPager(
-                                            state = pagerState,
-                                            modifier = Modifier.fillMaxSize()
-                                        ) { pageIndex ->
-                                            pageContent(pageIndex)
+                                        PageFlipStyle.VERTICAL -> {
+                                            LazyColumn(
+                                                state = verticalListState,
+                                                contentPadding = PaddingValues(
+                                                    horizontal = bookSettings.pageMarginDp.dp,
+                                                    vertical = if (isLandscape) 44.dp else 64.dp
+                                                ),
+                                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                items(
+                                                    items = uiState.flattenedBlocks,
+                                                    key = { it.id }
+                                                ) { item ->
+                                                    ReaderBlockView(
+                                                        block = item.block,
+                                                        baseFontSizeSp = bookSettings.fontSizeSp,
+                                                        fontFamily = composeFontFamily,
+                                                        textColor = pageColors.text,
+                                                        secondaryColor = pageColors.secondaryText,
+                                                        accentColor = pageColors.accent,
+                                                        annotations = uiState.annotations,
+                                                        onTap = viewModel::toggleChrome,
+                                                        onLongPress = { viewModel.onRequestHighlight(item) }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
 
+                            val indicatorCurrentPage = if (useOriginalPdfPages) {
+                                uiState.currentPageIndex
+                            } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                                ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+                            } else {
+                                pagerState.currentPage
+                            }
+                            val indicatorTotalPages = if (useOriginalPdfPages) {
+                                pdfPageCount.coerceAtLeast(1)
+                            } else {
+                                pages.size.coerceAtLeast(1)
+                            }
+
                             ReaderProgressIndicatorBar(
                                 mode = bookSettings.progressIndicatorMode,
-                                currentPage = pagerState.currentPage,
-                                totalPages = pages.size,
+                                currentPage = indicatorCurrentPage,
+                                totalPages = indicatorTotalPages,
                                 progressPercent = uiState.progressPercent,
                                 pageColors = pageColors
                             )
@@ -514,7 +638,7 @@ fun ReaderScreen(
                             containerColor = glassColors.glassTint.copy(alpha = 0.96f)
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Share file", color = glassColors.textPrimary) },
+                                text = { Text(LocalAppStrings.current.shareFile, color = glassColors.textPrimary) },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.Share, null, tint = glassColors.textPrimary)
                                 },
@@ -528,7 +652,7 @@ fun ReaderScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Notes & Highlights", color = glassColors.textPrimary) },
+                                text = { Text(LocalAppStrings.current.notesAndHighlights, color = glassColors.textPrimary) },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.Bookmark, null, tint = glassColors.textPrimary)
                                 },
@@ -616,7 +740,7 @@ fun ReaderScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
+                                text = { Text(LocalAppStrings.current.moveToTrash, color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
@@ -631,7 +755,7 @@ fun ReaderScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("About this document", color = glassColors.textPrimary) },
+                                text = { Text(LocalAppStrings.current.aboutDocument, color = glassColors.textPrimary) },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.Info, null, tint = glassColors.textPrimary)
                                 },
@@ -741,7 +865,22 @@ fun ReaderScreen(
                 }
 
                 // Horizontal progress scrubber
-                if (pages.size > 1) {
+                val scrubberTotal = if (useOriginalPdfPages) {
+                    pdfPageCount
+                } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                    uiState.flattenedBlocks.size
+                } else {
+                    pages.size
+                }
+                val scrubberCurrent = if (useOriginalPdfPages) {
+                    uiState.currentPageIndex
+                } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                    verticalListState.firstVisibleItemIndex
+                } else {
+                    pagerState.currentPage
+                }
+
+                if (scrubberTotal > 1) {
                     LiquidGlassPanel(
                         modifier = Modifier
                             .widthIn(max = if (isTablet) 520.dp else 400.dp)
@@ -756,20 +895,30 @@ fun ReaderScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "${pagerState.currentPage + 1}/${pages.size}",
+                                text = if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL && !useOriginalPdfPages) {
+                                    "${uiState.progressPercent}%"
+                                } else {
+                                    "${scrubberCurrent + 1}/$scrubberTotal"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = glassColors.textPrimary
                             )
                             Slider(
-                                value = pagerState.currentPage.toFloat(),
+                                value = scrubberCurrent.toFloat(),
                                 onValueChange = { raw ->
-                                    val target = raw.roundToInt().coerceIn(0, pages.lastIndex)
-                                    if (target != pagerState.currentPage) {
-                                        coroutineScope.launch { pagerState.scrollToPage(target) }
+                                    val target = raw.roundToInt().coerceIn(0, scrubberTotal - 1)
+                                    if (target != scrubberCurrent) {
+                                        if (useOriginalPdfPages) {
+                                            pdfExternalTargetPage = target
+                                        } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                                            coroutineScope.launch { verticalListState.scrollToItem(target) }
+                                        } else {
+                                            coroutineScope.launch { pagerState.scrollToPage(target) }
+                                        }
                                     }
                                 },
-                                valueRange = 0f..pages.lastIndex.toFloat(),
+                                valueRange = 0f..(scrubberTotal - 1).toFloat(),
                                 colors = SliderDefaults.colors(
                                     thumbColor = glassColors.primaryAccent,
                                     activeTrackColor = glassColors.primaryAccent
@@ -866,9 +1015,25 @@ fun ReaderScreen(
             onSelectChapter = { chapter ->
                 val targetBlockIndex = viewModel.jumpToChapter(chapter)
                 if (targetBlockIndex != null) {
-                    val targetPage = ReaderPaginator.pageIndexForBlockIndex(pages, targetBlockIndex)
-                    coroutineScope.launch {
-                        pagerState.scrollToPage(targetPage)
+                    if (useOriginalPdfPages && pdfPageCount > 0) {
+                        val docTotal = uiState.document?.totalCharacterCount ?: 0L
+                        val targetPdfPage = if (docTotal > 0L) {
+                            ((chapter.startOffset.toDouble() / docTotal.toDouble()) * (pdfPageCount - 1))
+                                .toInt()
+                                .coerceIn(0, pdfPageCount - 1)
+                        } else {
+                            0
+                        }
+                        pdfExternalTargetPage = targetPdfPage
+                    } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                        coroutineScope.launch {
+                            verticalListState.scrollToItem(targetBlockIndex)
+                        }
+                    } else {
+                        val targetPage = ReaderPaginator.pageIndexForBlockIndex(pages, targetBlockIndex)
+                        coroutineScope.launch {
+                            pagerState.scrollToPage(targetPage)
+                        }
                     }
                 }
             },
@@ -881,9 +1046,20 @@ fun ReaderScreen(
             onSelectAnnotation = { annotation ->
                 val targetOffset = parseAnnotationOffset(annotation.position)
                 if (targetOffset != null) {
-                    val targetPage = ReaderPaginator.pageIndexForOffset(pages, targetOffset)
-                    coroutineScope.launch {
-                        pagerState.scrollToPage(targetPage)
+                    if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                        val targetBlock = uiState.flattenedBlocks.indexOfLast {
+                            it.block.startOffset <= targetOffset
+                        }.coerceAtLeast(0)
+                        if (uiState.flattenedBlocks.isNotEmpty()) {
+                            coroutineScope.launch {
+                                verticalListState.scrollToItem(targetBlock)
+                            }
+                        }
+                    } else {
+                        val targetPage = ReaderPaginator.pageIndexForOffset(pages, targetOffset)
+                        coroutineScope.launch {
+                            pagerState.scrollToPage(targetPage)
+                        }
                     }
                 }
                 isAnnotationsVisible = false
@@ -897,6 +1073,10 @@ fun ReaderScreen(
             visible = uiState.isBookSettingsVisible,
             bookTitle = uiState.book?.displayTitle ?: uiState.document?.title.orEmpty(),
             settings = bookSettings,
+            isPdf = isPdf,
+            isScannedPdf = isScannedPdf,
+            reflowEnabled = uiState.settings.reflowEnabled,
+            onToggleReflow = viewModel::setReflowEnabled,
             onSelectColorMode = viewModel::setColorMode,
             onSelectPageFlipStyle = viewModel::setPageFlipStyle,
             onToggleVolumeButtonsFlip = viewModel::setVolumeButtonsFlip,
@@ -1156,16 +1336,42 @@ private fun HighlightAnnotationDialog(
     var noteText by remember { mutableStateOf("") }
     var selectedColor by remember { mutableStateOf(AnnotationColor.YELLOW) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    BackHandler(onBack = onDismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .imePadding()
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
         LiquidGlassPanel(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
             shape = RoundedCornerShape(28.dp),
-            tintAlpha = 0.75f,
+            tintAlpha = 0.92f,
+            blurRadius = 26.dp,
+            shadowElevation = 20.dp,
             contentPadding = PaddingValues(20.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
-                    text = "Highlight & Note",
+                    text = LocalAppStrings.current.highlightAndNote,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = glassColors.textPrimary
@@ -1293,14 +1499,14 @@ private fun HighlightAnnotationDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     OutlinedButton(onClick = onDismiss) {
-                        Text("Cancel")
+                        Text(LocalAppStrings.current.cancel)
                     }
                     Spacer(modifier = Modifier.size(10.dp))
                     Button(
                         onClick = { onSave(selectedText, noteText, selectedColor) },
                         colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent)
                     ) {
-                        Text("Save")
+                        Text(LocalAppStrings.current.save)
                     }
                 }
             }

@@ -167,6 +167,123 @@ object ReflowEngine {
         return results
     }
 
+    /**
+     * Merges consecutive PDF paragraph blocks that were split across visual lines or page breaks
+     * mid-sentence, preserving real paragraph breaks, headings, and list items.
+     */
+    fun mergeBrokenPdfParagraphs(blocks: List<ReflowBlockResult>): List<ReflowBlockResult> {
+        if (blocks.size <= 1) return blocks
+
+        val merged = mutableListOf<ReflowBlockResult>()
+        var current = blocks.first()
+
+        for (i in 1 until blocks.size) {
+            val next = blocks[i]
+            if (shouldMergePdfParagraphs(current, next)) {
+                current = mergeTwoBlocks(current, next)
+            } else {
+                merged.add(current)
+                current = next
+            }
+        }
+        merged.add(current)
+
+        // Recompute monotonic startOffset across all blocks
+        var offset = 0L
+        return merged.map { item ->
+            val updatedBlock = item.block.copy(startOffset = offset)
+            offset += updatedBlock.text.length + 2L
+            item.copy(block = updatedBlock)
+        }
+    }
+
+    private fun shouldMergePdfParagraphs(
+        current: ReflowBlockResult,
+        next: ReflowBlockResult
+    ): Boolean {
+        if (current.block.type != BlockType.PARAGRAPH || next.block.type != BlockType.PARAGRAPH) {
+            return false
+        }
+        val currText = current.block.text
+        val nextText = next.block.text
+        if (currText.isEmpty() || nextText.isEmpty()) return false
+        if (startsWithListMarker(currText) || startsWithListMarker(nextText)) return false
+
+        val fontDiff = if (current.maxFontSize > 0f && next.maxFontSize > 0f) {
+            kotlin.math.abs(current.maxFontSize - next.maxFontSize)
+        } else {
+            0f
+        }
+        if (fontDiff > 1.5f) return false
+
+        val nextFirst = nextText.firstOrNull()
+        val endsWithTerminal = endsWithTerminalPunctuation(currText)
+        return !endsWithTerminal || (nextFirst != null && nextFirst.isLowerCase())
+    }
+
+    private fun mergeTwoBlocks(
+        current: ReflowBlockResult,
+        next: ReflowBlockResult
+    ): ReflowBlockResult {
+        val currText = current.block.text
+        val nextText = next.block.text
+        val nextFirst = nextText.firstOrNull()
+        val dehyphenate = currText.endsWith("-") &&
+            currText.length >= 2 &&
+            currText[currText.length - 2].isLetterOrDigit() &&
+            nextFirst != null &&
+            nextFirst.isLowerCase()
+
+        val baseText = if (dehyphenate) currText.dropLast(1) else currText
+        val separator = if (dehyphenate) "" else " "
+        val combinedText = baseText + separator + nextText
+        val shift = baseText.length + separator.length
+
+        val baseSpans = if (dehyphenate) {
+            current.block.spans.mapNotNull { span ->
+                val e = span.end.coerceAtMost(baseText.length)
+                if (span.start < e) span.copy(end = e) else null
+            }
+        } else {
+            current.block.spans
+        }
+
+        val shiftedNextSpans = next.block.spans.map { span ->
+            span.copy(start = span.start + shift, end = span.end + shift)
+        }
+
+        return current.copy(
+            block = current.block.copy(
+                text = combinedText,
+                spans = baseSpans + shiftedNextSpans
+            ),
+            maxFontSize = maxOf(current.maxFontSize, next.maxFontSize)
+        )
+    }
+
+    private fun startsWithListMarker(text: String): Boolean {
+        return text.startsWith("•") ||
+            text.startsWith("- ") ||
+            text.startsWith("* ") ||
+            text.startsWith("— ") ||
+            NUMBERED_LIST_REGEX.containsMatchIn(text)
+    }
+
+    private fun endsWithTerminalPunctuation(text: String): Boolean {
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return false
+        val last = trimmed.last()
+        if (last in TERMINAL_CHARS) return true
+        if (trimmed.length >= 2 && last in CLOSING_QUOTES_OR_PARENS) {
+            return trimmed[trimmed.length - 2] in TERMINAL_CHARS
+        }
+        return false
+    }
+
+    private val NUMBERED_LIST_REGEX = Regex("^\\d+[.)]\\s+")
+    private val TERMINAL_CHARS = setOf('.', '!', '?', ':', '…')
+    private val CLOSING_QUOTES_OR_PARENS = setOf('"', '”', '’', '\'', ')', ']')
+
     private fun resolveBlockType(
         text: String,
         maxFontSize: Float,

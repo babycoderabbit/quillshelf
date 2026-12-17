@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -56,6 +57,7 @@ fun FloatingGlassTabBar(
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
 
@@ -84,7 +86,7 @@ fun FloatingGlassTabBar(
             LiquidGlassPanel(
                 modifier = Modifier.weight(1f),
                 shape = CircleShape,
-                tintAlpha = 0.72f,
+                tintAlpha = if (glassColors.isDark) 0.84f else 0.90f,
                 blurRadius = 24.dp,
                 shadowElevation = 12.dp,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
@@ -104,6 +106,12 @@ fun FloatingGlassTabBar(
                         }
                         val tint = if (selected) glassColors.primaryAccent else glassColors.textPrimary.copy(alpha = 0.75f)
 
+                        val tabLabel = when (tab) {
+                            TopLevelTab.LIBRARY -> appStrings.tabLibrary
+                            TopLevelTab.STATS -> appStrings.tabStats
+                            TopLevelTab.SETTINGS -> appStrings.tabSettings
+                        }
+
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -116,12 +124,12 @@ fun FloatingGlassTabBar(
                         ) {
                             Icon(
                                 imageVector = tab.icon,
-                                contentDescription = tab.label,
+                                contentDescription = tabLabel,
                                 tint = tint,
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
-                                text = tab.label,
+                                text = tabLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = tint
@@ -133,10 +141,11 @@ fun FloatingGlassTabBar(
 
             LiquidGlassCircleButton(
                 icon = Icons.Rounded.Search,
-                contentDescription = "Search Library",
+                contentDescription = appStrings.searchLibrary,
                 onClick = onSearchClick,
                 size = 56.dp,
-                tint = glassColors.textPrimary
+                tint = glassColors.textPrimary,
+                tintAlpha = if (glassColors.isDark) 0.84f else 0.90f
             )
         }
     }

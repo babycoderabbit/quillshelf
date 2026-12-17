@@ -35,6 +35,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -45,6 +46,7 @@ fun StatsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -69,7 +71,7 @@ fun StatsScreen(
         ) {
             item {
                 Text(
-                    text = "Reading Stats",
+                    text = appStrings.statsTitle,
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = glassColors.textPrimary
@@ -88,12 +90,12 @@ fun StatsScreen(
                     ) {
                         StatMetricTile(
                             value = "${uiState.readingStats.streakDays}",
-                            label = "Day Streak",
+                            label = appStrings.dayStreak,
                             modifier = Modifier.weight(1f)
                         )
                         StatMetricTile(
                             value = weekTimeLabel,
-                            label = "This Week",
+                            label = appStrings.timeThisWeek,
                             modifier = Modifier.weight(1f)
                         )
                         StatMetricTile(
@@ -103,7 +105,7 @@ fun StatsScreen(
                         )
                         StatMetricTile(
                             value = "${uiState.booksCompleted}",
-                            label = "Completed",
+                            label = appStrings.booksCompleted,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -115,7 +117,7 @@ fun StatsScreen(
                         ) {
                             StatMetricTile(
                                 value = "${uiState.readingStats.streakDays}",
-                                label = "Day Streak",
+                                label = appStrings.dayStreak,
                                 modifier = Modifier.weight(1f)
                             )
                             StatMetricTile(

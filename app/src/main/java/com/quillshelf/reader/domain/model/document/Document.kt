@@ -9,7 +9,8 @@ data class Document(
     val format: BookFormat,
     val chapters: List<DocumentChapter>,
     val totalCharacterCount: Long,
-    val hasChapterStructure: Boolean = true
+    val hasChapterStructure: Boolean = true,
+    val pdfPageCount: Int = 0
 ) {
     fun offsetToPercentage(offset: Long): Float {
         if (totalCharacterCount <= 0L) return 0f

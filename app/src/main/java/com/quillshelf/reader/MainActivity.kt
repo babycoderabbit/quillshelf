@@ -20,8 +20,10 @@ import com.quillshelf.reader.ui.components.UpdateAvailableDialog
 import com.quillshelf.reader.ui.navigation.QuillshelfNavHost
 import com.quillshelf.reader.ui.reader.OpenDocumentsManager
 import com.quillshelf.reader.ui.reader.VolumeKeyPageTurnDispatcher
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 import com.quillshelf.reader.ui.theme.QuillshelfTheme
+import com.quillshelf.reader.ui.theme.stringsForLanguage
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -58,9 +60,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val appStrings = stringsForLanguage(settings.interfaceLanguage)
             CompositionLocalProvider(
                 LocalWindowWidthSizeClass provides windowSizeClass.widthSizeClass,
-                LocalLayoutDirection provides interfaceLayoutDirection
+                LocalLayoutDirection provides interfaceLayoutDirection,
+                LocalAppStrings provides appStrings
             ) {
                 QuillshelfTheme(
                     themeMode = settings.themeMode,

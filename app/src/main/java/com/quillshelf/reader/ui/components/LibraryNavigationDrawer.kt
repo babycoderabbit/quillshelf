@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 
 /**
@@ -57,6 +58,7 @@ fun LibraryNavigationDrawer(
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     val nestedGroupBg = if (glassColors.isDark) {
         Color.White.copy(alpha = 0.06f)
     } else {
@@ -119,7 +121,7 @@ fun LibraryNavigationDrawer(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Quillshelf",
+                                text = appStrings.libraryTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = glassColors.textPrimary
@@ -179,7 +181,7 @@ fun LibraryNavigationDrawer(
                                         )
                                         Spacer(modifier = Modifier.size(12.dp))
                                         Text(
-                                            text = destination.label,
+                                            text = appStrings.drawerLabel(destination),
                                             style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = if (isSelected) {
                                                 FontWeight.SemiBold
