@@ -7,6 +7,7 @@ import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.data.repository.BookRepository
 import com.quillshelf.reader.data.repository.LibraryRootRepository
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
+import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.domain.model.ReadingStats
 import com.quillshelf.reader.domain.model.ScanStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -23,13 +24,14 @@ class LibraryViewModel @Inject constructor(
     private val libraryRootRepository: LibraryRootRepository,
     bookRepository: BookRepository,
     readingProgressRepository: ReadingProgressRepository,
-    readerPreferencesDataStore: ReaderPreferencesDataStore
+    private val readerPreferencesDataStore: ReaderPreferencesDataStore
 ) : ViewModel() {
 
     private val hasDismissedInitialPrompt = MutableStateFlow(false)
     private val permissionRefreshTrigger = MutableStateFlow(0)
     private val searchQuery = MutableStateFlow("")
     private val isSearchVisible = MutableStateFlow(false)
+    private val expandedActionBookId = MutableStateFlow<Long?>(null)
 
     private val configFlow = combine(
         libraryRootRepository.libraryRootUri,
@@ -68,22 +70,34 @@ class LibraryViewModel @Inject constructor(
         )
     }
 
-    private val searchFlow = combine(searchQuery, isSearchVisible) { query, visible ->
-        query to visible
+    private val uiInteractionFlow = combine(
+        searchQuery,
+        isSearchVisible,
+        readerPreferencesDataStore.settings,
+        expandedActionBookId
+    ) { query, visible, settings, actionBookId ->
+        UiInteractionSnapshot(
+            query = query,
+            isSearchVisible = visible,
+            layoutMode = settings.libraryLayoutMode,
+            expandedActionBookId = actionBookId
+        )
     }
 
     val uiState: StateFlow<LibraryUiState> = combine(
         configFlow,
         booksAndProgressFlow,
-        searchFlow
-    ) { config, content, (query, searchOpen) ->
-        val trimmed = query.trim()
+        uiInteractionFlow
+    ) { config, content, interaction ->
+        val trimmed = interaction.query.trim()
         val filtered = if (trimmed.isEmpty()) {
             content.books
         } else {
             content.books.filter { item ->
-                item.book.title.contains(trimmed, ignoreCase = true) ||
+                item.book.displayTitle.contains(trimmed, ignoreCase = true) ||
+                    item.book.title.contains(trimmed, ignoreCase = true) ||
                     (item.book.author?.contains(trimmed, ignoreCase = true) == true) ||
+                    (item.book.series?.contains(trimmed, ignoreCase = true) == true) ||
                     item.book.format.name.contains(trimmed, ignoreCase = true)
             }
         }
@@ -96,8 +110,10 @@ class LibraryViewModel @Inject constructor(
             filteredBooks = filtered,
             currentBook = content.currentBook,
             readingStats = content.stats,
-            searchQuery = query,
-            isSearchVisible = searchOpen
+            searchQuery = interaction.query,
+            isSearchVisible = interaction.isSearchVisible,
+            layoutMode = interaction.layoutMode,
+            expandedActionBookId = interaction.expandedActionBookId
         )
     }.stateIn(
         scope = viewModelScope,
@@ -156,6 +172,32 @@ class LibraryViewModel @Inject constructor(
     fun onSearchQueryChanged(query: String) {
         searchQuery.value = query
     }
+
+    fun toggleLayoutMode() {
+        val nextMode = if (uiState.value.layoutMode == LibraryLayoutMode.GRID) {
+            LibraryLayoutMode.LIST
+        } else {
+            LibraryLayoutMode.GRID
+        }
+        viewModelScope.launch {
+            readerPreferencesDataStore.setLibraryLayoutMode(nextMode)
+        }
+    }
+
+    fun onBookLongPress(bookId: Long) {
+        expandedActionBookId.value = if (expandedActionBookId.value == bookId) null else bookId
+    }
+
+    fun dismissBookActions() {
+        expandedActionBookId.value = null
+    }
+
+    private data class UiInteractionSnapshot(
+        val query: String,
+        val isSearchVisible: Boolean,
+        val layoutMode: LibraryLayoutMode,
+        val expandedActionBookId: Long?
+    )
 
     private data class ConfigSnapshot(
         val rootUri: String?,

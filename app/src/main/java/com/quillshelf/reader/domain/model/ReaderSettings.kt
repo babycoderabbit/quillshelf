@@ -6,6 +6,11 @@ enum class ThemeMode {
     DARK
 }
 
+enum class LibraryLayoutMode {
+    GRID,
+    LIST
+}
+
 enum class ReaderFontFamily {
     SERIF,
     SANS_SERIF,
@@ -29,7 +34,8 @@ data class ReaderSettings(
     val reflowEnabled: Boolean = true,
     val fontFamily: ReaderFontFamily = ReaderFontFamily.SERIF,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentPreset: AccentPreset = AccentPreset.OCEAN
+    val accentPreset: AccentPreset = AccentPreset.OCEAN,
+    val libraryLayoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID
 )
 
 data class ReadingStats(

@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.quillshelf.reader.domain.model.AccentPreset
+import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.ReaderSettings
 import com.quillshelf.reader.domain.model.ReadingStats
@@ -62,7 +63,10 @@ class ReaderPreferencesDataStore @Inject constructor(
             } ?: ThemeMode.SYSTEM,
             accentPreset = prefs[KEY_ACCENT_PRESET]?.let { name ->
                 runCatching { AccentPreset.valueOf(name) }.getOrNull()
-            } ?: AccentPreset.OCEAN
+            } ?: AccentPreset.OCEAN,
+            libraryLayoutMode = prefs[KEY_LIBRARY_LAYOUT_MODE]?.let { name ->
+                runCatching { LibraryLayoutMode.valueOf(name) }.getOrNull()
+            } ?: LibraryLayoutMode.GRID
         )
     }
 
@@ -115,6 +119,12 @@ class ReaderPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun setLibraryLayoutMode(mode: LibraryLayoutMode) {
+        dataStore.edit { prefs ->
+            prefs[KEY_LIBRARY_LAYOUT_MODE] = mode.name
+        }
+    }
+
     suspend fun recordReadingSession(
         durationSeconds: Long,
         todayEpochDay: Long = LocalDate.now().toEpochDay(),
@@ -144,6 +154,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEY_FONT_FAMILY = stringPreferencesKey("reader_font_family")
         val KEY_THEME_MODE = stringPreferencesKey("reader_theme_mode")
         val KEY_ACCENT_PRESET = stringPreferencesKey("reader_accent_preset")
+        val KEY_LIBRARY_LAYOUT_MODE = stringPreferencesKey("library_layout_mode")
         val KEY_STREAK_DAYS = intPreferencesKey("stats_streak_days")
         val KEY_LAST_READ_EPOCH_DAY = longPreferencesKey("stats_last_read_epoch_day")
         val KEY_WEEK_KEY = stringPreferencesKey("stats_week_key")
