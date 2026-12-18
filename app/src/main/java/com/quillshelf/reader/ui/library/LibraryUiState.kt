@@ -6,12 +6,25 @@ import com.quillshelf.reader.domain.model.ReadingProgress
 import com.quillshelf.reader.domain.model.ReadingStats
 import com.quillshelf.reader.domain.model.ScanStatus
 
+import kotlin.math.roundToInt
+
 data class BookWithProgress(
     val book: Book,
     val progress: ReadingProgress?
 ) {
+    val progressFraction: Float
+        get() = if (book.haveRead) {
+            1f
+        } else {
+            (progress?.percentageComplete ?: 0f).coerceIn(0f, 1f)
+        }
+
     val progressPercent: Int
-        get() = ((progress?.percentageComplete ?: 0f) * 100f).toInt().coerceIn(0, 100)
+        get() = if (book.haveRead) {
+            100
+        } else {
+            (progressFraction * 100f).roundToInt().coerceIn(0, 100)
+        }
 }
 
 data class LibraryUiState(

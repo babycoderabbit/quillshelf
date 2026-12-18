@@ -185,7 +185,10 @@ fun ReadingNowScreen(
             }
         )
 
-        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
+        BookActionsOverlays(
+            actionsViewModel = actionsController.actionsViewModel,
+            controller = actionsController
+        )
     }
 }
 
@@ -220,11 +223,27 @@ fun BooksAndDocumentsScreen(
         }
     }
 
-    val groupedSections = remember(formatFilteredBooks, activeSort) {
-        if (activeSort != null) {
-            emptyList()
-        } else {
+    val groupedSections = remember(formatFilteredBooks, sortedBooks, activeSort) {
+        if (activeSort == null) {
             buildGroupedSections(formatFilteredBooks)
+        } else {
+            val pinnedReadingNow = formatFilteredBooks
+                .filter { item ->
+                    !item.book.haveRead &&
+                        ((item.progress?.characterOffset ?: 0L) > 0L ||
+                            (item.progress?.percentageComplete ?: 0f) > 0f)
+                }
+                .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
+            val pinnedIds = pinnedReadingNow.mapTo(HashSet()) { it.book.id }
+            val remainingSorted = sortedBooks.filter { it.book.id !in pinnedIds }
+            buildList {
+                if (pinnedReadingNow.isNotEmpty()) {
+                    add(BookSectionGroup("Reading Now", pinnedReadingNow))
+                }
+                if (remainingSorted.isNotEmpty()) {
+                    add(BookSectionGroup("All Books (${activeSort.label})", remainingSorted))
+                }
+            }
         }
     }
 
@@ -277,7 +296,7 @@ fun BooksAndDocumentsScreen(
     }
 
     LiquidGlassBackdrop {
-        if (activeSort != null || formatFilteredBooks.isEmpty()) {
+        if (formatFilteredBooks.isEmpty()) {
             BookCollectionView(
                 books = sortedBooks,
                 layoutMode = uiState.layoutMode,
@@ -333,7 +352,10 @@ fun BooksAndDocumentsScreen(
             )
         }
 
-        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
+        BookActionsOverlays(
+            actionsViewModel = actionsController.actionsViewModel,
+            controller = actionsController
+        )
     }
 }
 
@@ -397,7 +419,10 @@ fun FavoritesScreen(
             }
         )
 
-        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
+        BookActionsOverlays(
+            actionsViewModel = actionsController.actionsViewModel,
+            controller = actionsController
+        )
     }
 }
 
@@ -461,7 +486,10 @@ fun ToReadScreen(
             }
         )
 
-        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
+        BookActionsOverlays(
+            actionsViewModel = actionsController.actionsViewModel,
+            controller = actionsController
+        )
     }
 }
 
@@ -525,7 +553,10 @@ fun HaveReadScreen(
             }
         )
 
-        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
+        BookActionsOverlays(
+            actionsViewModel = actionsController.actionsViewModel,
+            controller = actionsController
+        )
     }
 }
 
@@ -591,7 +622,10 @@ fun DownloadsScreen(
             }
         )
 
-        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
+        BookActionsOverlays(
+            actionsViewModel = actionsController.actionsViewModel,
+            controller = actionsController
+        )
     }
 }
 

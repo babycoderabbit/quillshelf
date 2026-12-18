@@ -402,8 +402,8 @@ private fun TextSettingsPanel(
             }
 
             SettingsSwitchRow(
-                title = "Reflow Text",
-                subtitle = "Adapt PDF & DOCX paragraphs to screen width",
+                title = "Reflow PDF Text",
+                subtitle = "Adapt PDF paragraphs to screen width (off = original pages; DOCX always reflows)",
                 checked = uiState.settings.reflowEnabled,
                 onCheckedChange = viewModel::setReflowEnabled
             )

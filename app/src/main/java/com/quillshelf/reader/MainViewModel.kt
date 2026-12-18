@@ -42,6 +42,9 @@ class MainViewModel @Inject constructor(
     val updateState: StateFlow<UpdateDialogUiState> = _updateState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            updateDownloader.cleanupCachedUpdateApks()
+        }
         checkForUpdatesSilently()
     }
 

@@ -370,7 +370,10 @@ fun CollectionsScreen(
                 }
             )
 
-            BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
+            BookActionsOverlays(
+                actionsViewModel = actionsController.actionsViewModel,
+                controller = actionsController
+            )
         }
 
         if (showCreateDialog) {

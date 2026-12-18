@@ -62,6 +62,9 @@ class LibraryViewModel @Inject constructor(
         }
         val mostRecentBookId = recentProgressList.firstOrNull()?.bookId
         val currentBook = booksWithProgress.firstOrNull { it.book.id == mostRecentBookId }
+            ?: booksWithProgress
+                .filter { it.progress != null || it.book.haveRead }
+                .maxByOrNull { it.progress?.lastReadTimestamp ?: 0L }
             ?: booksWithProgress.firstOrNull()
         LibraryContentSnapshot(
             books = booksWithProgress,

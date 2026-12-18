@@ -2,8 +2,11 @@ package com.quillshelf.reader.ui.reader
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -115,38 +118,32 @@ fun PdfPageViewer(
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = { onTap() },
-                            onDoubleTap = {
-                                if (zoomScale > 1.05f) {
-                                    zoomScale = 1f
-                                    panOffset = Offset.Zero
-                                } else {
-                                    zoomScale = 2.0f
-                                }
+                    .twoFingerPinchZoom(
+                        getScale = { zoomScale },
+                        onZoomChange = { newScale, pan ->
+                            zoomScale = newScale
+                            panOffset = if (newScale <= 1.02f) {
+                                Offset.Zero
+                            } else {
+                                Offset(
+                                    x = (panOffset.x + pan.x).coerceIn(-800f, 800f),
+                                    y = (panOffset.y + pan.y).coerceIn(-800f, 800f)
+                                )
                             }
-                        )
-                    }
-                    .then(
-                        if (zoomScale > 1.05f) {
-                            Modifier.pointerInput(Unit) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    val newScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
-                                    zoomScale = newScale
-                                    panOffset = if (newScale <= 1.02f) {
-                                        Offset.Zero
-                                    } else {
-                                        Offset(
-                                            x = (panOffset.x + pan.x).coerceIn(-600f, 600f),
-                                            y = (panOffset.y + pan.y).coerceIn(-600f, 600f)
-                                        )
-                                    }
-                                }
+                        },
+                        onResetZoom = {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                        },
+                        onDoubleTapZoom = {
+                            if (zoomScale > 1.05f) {
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            } else {
+                                zoomScale = 2.0f
                             }
-                        } else {
-                            Modifier
-                        }
+                        },
+                        onSingleTap = onTap
                     )
             ) {
                 LazyColumn(
@@ -216,38 +213,32 @@ fun PdfPageViewer(
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = { onTap() },
-                            onDoubleTap = {
-                                if (zoomScale > 1.05f) {
-                                    zoomScale = 1f
-                                    panOffset = Offset.Zero
-                                } else {
-                                    zoomScale = 2.0f
-                                }
+                    .twoFingerPinchZoom(
+                        getScale = { zoomScale },
+                        onZoomChange = { newScale, pan ->
+                            zoomScale = newScale
+                            panOffset = if (newScale <= 1.02f) {
+                                Offset.Zero
+                            } else {
+                                Offset(
+                                    x = (panOffset.x + pan.x).coerceIn(-800f, 800f),
+                                    y = (panOffset.y + pan.y).coerceIn(-800f, 800f)
+                                )
                             }
-                        )
-                    }
-                    .then(
-                        if (zoomScale > 1.05f) {
-                            Modifier.pointerInput(Unit) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    val newScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
-                                    zoomScale = newScale
-                                    panOffset = if (newScale <= 1.02f) {
-                                        Offset.Zero
-                                    } else {
-                                        Offset(
-                                            x = (panOffset.x + pan.x).coerceIn(-600f, 600f),
-                                            y = (panOffset.y + pan.y).coerceIn(-600f, 600f)
-                                        )
-                                    }
-                                }
+                        },
+                        onResetZoom = {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                        },
+                        onDoubleTapZoom = {
+                            if (zoomScale > 1.05f) {
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            } else {
+                                zoomScale = 2.0f
                             }
-                        } else {
-                            Modifier
-                        }
+                        },
+                        onSingleTap = onTap
                     )
             ) {
                 HorizontalPager(
@@ -278,6 +269,47 @@ fun PdfPageViewer(
         }
     }
 }
+
+/**
+ * Shared two-finger pinch-to-zoom + double-tap + single-tap modifier that leaves
+ * single-finger vertical/horizontal scrolling untouched when at 1x zoom.
+ */
+internal fun Modifier.twoFingerPinchZoom(
+    getScale: () -> Float,
+    onZoomChange: (newScale: Float, pan: Offset) -> Unit,
+    onResetZoom: () -> Unit,
+    onDoubleTapZoom: () -> Unit,
+    onSingleTap: () -> Unit
+): Modifier = this
+    .pointerInput(Unit) {
+        detectTapGestures(
+            onTap = { onSingleTap() },
+            onDoubleTap = { onDoubleTapZoom() }
+        )
+    }
+    .pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            do {
+                val event = awaitPointerEvent()
+                val pressedCount = event.changes.count { it.pressed }
+                val zoomed = getScale() > 1.04f
+                if (pressedCount >= 2 || zoomed) {
+                    val zoom = event.calculateZoom()
+                    val pan = event.calculatePan()
+                    val nextScale = (getScale() * zoom).coerceIn(1f, 3.5f)
+                    if (nextScale <= 1.02f && zoom < 1f) {
+                        onResetZoom()
+                    } else if (zoom != 1f || (zoomed && pan != Offset.Zero)) {
+                        onZoomChange(nextScale, pan)
+                    }
+                    if (pressedCount >= 2 || zoomed) {
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }
 
 @Composable
 private fun PdfRenderedPageItem(
@@ -343,3 +375,44 @@ private fun PdfRenderedPageItem(
         }
     }
 }
+
+/**
+ * Shared two-finger pinch-to-zoom + double-tap + single-tap modifier that leaves
+ * single-finger vertical/horizontal scrolling untouched when at 1x zoom.
+ */
+internal fun Modifier.twoFingerPinchZoom(
+    getScale: () -> Float,
+    onZoomChange: (newScale: Float, pan: Offset) -> Unit,
+    onResetZoom: () -> Unit,
+    onDoubleTapZoom: () -> Unit,
+    onSingleTap: () -> Unit
+): Modifier = this
+    .pointerInput(Unit) {
+        detectTapGestures(
+            onTap = { onSingleTap() },
+            onDoubleTap = { onDoubleTapZoom() }
+        )
+    }
+    .pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            do {
+                val event = awaitPointerEvent()
+                val pressedCount = event.changes.count { it.pressed }
+                val zoomed = getScale() > 1.04f
+                if (pressedCount >= 2 || zoomed) {
+                    val zoom = event.calculateZoom()
+                    val pan = event.calculatePan()
+                    val nextScale = (getScale() * zoom).coerceIn(1f, 3.5f)
+                    if (nextScale <= 1.02f && zoom < 1f) {
+                        onResetZoom()
+                    } else if (zoom != 1f || (zoomed && pan != Offset.Zero)) {
+                        onZoomChange(nextScale, pan)
+                    }
+                    if (pressedCount >= 2 || zoomed) {
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }

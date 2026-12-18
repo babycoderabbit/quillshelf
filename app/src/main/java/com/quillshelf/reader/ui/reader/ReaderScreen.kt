@@ -1,7 +1,10 @@
 package com.quillshelf.reader.ui.reader
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -9,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,6 +51,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -83,6 +88,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
@@ -100,7 +106,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -134,8 +143,7 @@ import com.quillshelf.reader.ui.components.BookActionsViewModel
 import com.quillshelf.reader.ui.components.BookFileSharer
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
-import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
-import com.quillshelf.reader.ui.components.readingBackdropBlur
+import com.quillshelf.reader.ui.components.OpenWithAppDialog
 import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
@@ -191,10 +199,29 @@ fun ReaderScreen(
     val isScannedPdf = isPdf && pdfPageCount > 0 && (uiState.document?.totalCharacterCount ?: 0L) < 100L
     val useOriginalPdfPages = isPdf && pdfPageCount > 0 && (isScannedPdf || !uiState.settings.reflowEnabled)
 
-    var brightnessLevel by remember { mutableFloatStateOf(0.5f) }
+    val activity = remember(context) { context.findActivity() }
+    var brightnessLevel by remember(activity) {
+        val windowBrightness = activity?.window?.attributes?.screenBrightness
+        val initial = if (windowBrightness != null && windowBrightness in 0.05f..1.0f) {
+            windowBrightness
+        } else {
+            val sys = runCatching {
+                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            }.getOrDefault(128)
+            (sys / 255f).coerceIn(0.05f, 1.0f)
+        }
+        mutableFloatStateOf(initial)
+    }
     var hasRestoredPosition by remember(uiState.document?.bookId) { mutableStateOf(false) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var isAnnotationsVisible by remember { mutableStateOf(false) }
+    var isOpenWithDialogVisible by remember { mutableStateOf(false) }
+    var reflowZoomScale by remember { mutableFloatStateOf(1f) }
+    var reflowPanOffset by remember { mutableStateOf(Offset.Zero) }
+
+    val isDarkPage = pageColors.background.luminance() < 0.5f
+    val opaqueChromeBg = if (isDarkPage) Color(0xFF1A1C20) else Color(0xFFF3F4F8)
+    val opaqueChromeBorder = pageColors.secondaryText.copy(alpha = 0.24f)
 
     FullScreenImmersiveEffect(enabled = uiState.settings.fullScreenReading)
     ReaderScreenOnTimerEffect(
@@ -340,6 +367,7 @@ fun ReaderScreen(
         uiState.isBookSettingsVisible ||
         uiState.isAboutDialogVisible ||
         isAnnotationsVisible ||
+        isOpenWithDialogVisible ||
         collectionsSheetIds != null ||
         uiState.selectedBlockForHighlight != null
 
@@ -348,11 +376,10 @@ fun ReaderScreen(
             .fillMaxSize()
             .background(pageColors.background)
     ) {
-        // Main reading surface (blurred on API 31+ when overlays/sheets are open)
+        // Main reading surface (plain opaque reading view — no blur/glass on reading screen)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .readingBackdropBlur(enabled = isOverlayOpen)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -461,7 +488,44 @@ fun ReaderScreen(
                                 }
                             }
 
-                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (!useOriginalPdfPages) {
+                                            Modifier.twoFingerPinchZoom(
+                                                getScale = { reflowZoomScale },
+                                                onZoomChange = { newScale, pan ->
+                                                    reflowZoomScale = newScale
+                                                    reflowPanOffset = if (newScale <= 1.02f) {
+                                                        Offset.Zero
+                                                    } else {
+                                                        Offset(
+                                                            x = (reflowPanOffset.x + pan.x).coerceIn(-800f, 800f),
+                                                            y = (reflowPanOffset.y + pan.y).coerceIn(-800f, 800f)
+                                                        )
+                                                    }
+                                                },
+                                                onResetZoom = {
+                                                    reflowZoomScale = 1f
+                                                    reflowPanOffset = Offset.Zero
+                                                },
+                                                onDoubleTapZoom = {
+                                                    if (reflowZoomScale > 1.05f) {
+                                                        reflowZoomScale = 1f
+                                                        reflowPanOffset = Offset.Zero
+                                                    } else {
+                                                        reflowZoomScale = 1.6f
+                                                    }
+                                                },
+                                                onSingleTap = viewModel::toggleChrome
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
                                 if (useOriginalPdfPages) {
                                     PdfPageViewer(
                                         filePath = uiState.book?.filePath.orEmpty(),
@@ -478,40 +542,53 @@ fun ReaderScreen(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
-                                    when (bookSettings.pageFlipStyle) {
-                                        PageFlipStyle.HORIZONTAL -> {
-                                            HorizontalPager(
-                                                state = pagerState,
-                                                modifier = Modifier.fillMaxSize()
-                                            ) { pageIndex ->
-                                                pageContent(pageIndex)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = reflowZoomScale
+                                                scaleY = reflowZoomScale
+                                                translationX = reflowPanOffset.x
+                                                translationY = reflowPanOffset.y
                                             }
-                                        }
-                                        PageFlipStyle.VERTICAL -> {
-                                            LazyColumn(
-                                                state = verticalListState,
-                                                contentPadding = PaddingValues(
-                                                    horizontal = bookSettings.pageMarginDp.dp,
-                                                    vertical = if (isLandscape) 44.dp else 64.dp
-                                                ),
-                                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                                                modifier = Modifier.fillMaxSize()
-                                            ) {
-                                                items(
-                                                    items = uiState.flattenedBlocks,
-                                                    key = { it.id }
-                                                ) { item ->
-                                                    ReaderBlockView(
-                                                        block = item.block,
-                                                        baseFontSizeSp = bookSettings.fontSizeSp,
-                                                        fontFamily = composeFontFamily,
-                                                        textColor = pageColors.text,
-                                                        secondaryColor = pageColors.secondaryText,
-                                                        accentColor = pageColors.accent,
-                                                        annotations = uiState.annotations,
-                                                        onTap = viewModel::toggleChrome,
-                                                        onLongPress = { viewModel.onRequestHighlight(item) }
-                                                    )
+                                    ) {
+                                        when (bookSettings.pageFlipStyle) {
+                                            PageFlipStyle.HORIZONTAL -> {
+                                                HorizontalPager(
+                                                    state = pagerState,
+                                                    userScrollEnabled = reflowZoomScale <= 1.05f,
+                                                    modifier = Modifier.fillMaxSize()
+                                                ) { pageIndex ->
+                                                    pageContent(pageIndex)
+                                                }
+                                            }
+                                            PageFlipStyle.VERTICAL -> {
+                                                LazyColumn(
+                                                    state = verticalListState,
+                                                    userScrollEnabled = reflowZoomScale <= 1.05f,
+                                                    contentPadding = PaddingValues(
+                                                        horizontal = bookSettings.pageMarginDp.dp,
+                                                        vertical = if (isLandscape) 44.dp else 64.dp
+                                                    ),
+                                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                                    modifier = Modifier.fillMaxSize()
+                                                ) {
+                                                    items(
+                                                        items = uiState.flattenedBlocks,
+                                                        key = { it.id }
+                                                    ) { item ->
+                                                        ReaderBlockView(
+                                                            block = item.block,
+                                                            baseFontSizeSp = bookSettings.fontSizeSp,
+                                                            fontFamily = composeFontFamily,
+                                                            textColor = pageColors.text,
+                                                            secondaryColor = pageColors.secondaryText,
+                                                            accentColor = pageColors.accent,
+                                                            annotations = uiState.annotations,
+                                                            onTap = viewModel::toggleChrome,
+                                                            onLongPress = { viewModel.onRequestHighlight(item) }
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -545,7 +622,7 @@ fun ReaderScreen(
             }
         }
 
-        // Thin glass header on tap (keeps Liquid Glass theme regardless of reader color mode)
+        // Plain opaque reader header (no blur/glass on reading screen)
         AnimatedVisibility(
             visible = uiState.isChromeVisible && !isOverlayOpen,
             enter = fadeIn() + slideInVertically { -it },
@@ -556,16 +633,19 @@ fun ReaderScreen(
                 .displayCutoutPadding()
                 .padding(horizontal = if (isTablet) 32.dp else 14.dp, vertical = 8.dp)
         ) {
-            LiquidGlassPanel(
+            Surface(
                 modifier = Modifier
                     .widthIn(max = 720.dp)
                     .fillMaxWidth(),
                 shape = CircleShape,
-                tintAlpha = 0.72f,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                color = opaqueChromeBg,
+                border = BorderStroke(1.dp, opaqueChromeBorder),
+                shadowElevation = 2.dp
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -573,7 +653,7 @@ fun ReaderScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
-                            tint = glassColors.textPrimary
+                            tint = pageColors.text
                         )
                     }
                     Text(
@@ -582,7 +662,7 @@ fun ReaderScreen(
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
-                        color = glassColors.textPrimary,
+                        color = pageColors.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -593,7 +673,7 @@ fun ReaderScreen(
                         text = "${uiState.progressPercent}%",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = glassColors.primaryAccent,
+                        color = pageColors.accent,
                         modifier = Modifier.padding(end = 2.dp)
                     )
                     if (uiState.settings.multiDocumentMode) {
@@ -604,7 +684,7 @@ fun ReaderScreen(
                             Icon(
                                 imageVector = Icons.Rounded.LibraryBooks,
                                 contentDescription = "Open documents switcher",
-                                tint = glassColors.textPrimary
+                                tint = pageColors.text
                             )
                         }
                     }
@@ -615,7 +695,7 @@ fun ReaderScreen(
                         Icon(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = "Reader book settings",
-                            tint = glassColors.textPrimary
+                            tint = pageColors.text
                         )
                     }
                     Box {
@@ -626,7 +706,7 @@ fun ReaderScreen(
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = "More reader options",
-                                tint = glassColors.textPrimary
+                                tint = pageColors.text
                             )
                         }
 
@@ -635,12 +715,23 @@ fun ReaderScreen(
                             expanded = moreMenuExpanded,
                             onDismissRequest = { moreMenuExpanded = false },
                             shape = RoundedCornerShape(16.dp),
-                            containerColor = glassColors.glassTint.copy(alpha = 0.96f)
+                            containerColor = opaqueChromeBg
                         ) {
                             DropdownMenuItem(
-                                text = { Text(LocalAppStrings.current.shareFile, color = glassColors.textPrimary) },
+                                text = { Text("Open with...", color = pageColors.text) },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Share, null, tint = glassColors.textPrimary)
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = pageColors.text)
+                                },
+                                enabled = currentBook != null,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    isOpenWithDialogVisible = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(LocalAppStrings.current.shareFile, color = pageColors.text) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Share, null, tint = pageColors.text)
                                 },
                                 enabled = currentBook != null,
                                 onClick = {
@@ -786,42 +877,54 @@ fun ReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (uiState.activePopover == ReaderPopover.BRIGHTNESS) {
-                    LiquidGlassPanel(
+                    Surface(
                         modifier = Modifier
                             .widthIn(max = if (isTablet) 440.dp else 340.dp)
                             .fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                        shape = RoundedCornerShape(18.dp),
+                        color = opaqueChromeBg,
+                        border = BorderStroke(1.dp, opaqueChromeBorder),
+                        shadowElevation = 2.dp
                     ) {
-                        Column {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                             Text(
-                                text = "Screen Brightness",
+                                text = "Screen Brightness (${(brightnessLevel * 100).roundToInt()}%)",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = glassColors.textPrimary
+                                color = pageColors.text
                             )
                             Slider(
                                 value = brightnessLevel,
+                                valueRange = 0.05f..1.0f,
                                 onValueChange = { value ->
-                                    brightnessLevel = value
-                                    val activity = context as? Activity
+                                    val clamped = value.coerceIn(0.05f, 1.0f)
+                                    brightnessLevel = clamped
                                     activity?.window?.let { window ->
                                         val lp = window.attributes
-                                        lp.screenBrightness = value.coerceIn(0.05f, 1.0f)
+                                        lp.screenBrightness = clamped
                                         window.attributes = lp
                                     }
-                                }
+                                },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = pageColors.accent,
+                                    activeTrackColor = pageColors.accent
+                                )
                             )
                         }
                     }
                 } else if (uiState.activePopover == ReaderPopover.FONT) {
-                    LiquidGlassPanel(
+                    Surface(
                         modifier = Modifier
                             .widthIn(max = if (isTablet) 460.dp else 360.dp)
                             .fillMaxWidth(),
-                        shape = RoundedCornerShape(26.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                        shape = RoundedCornerShape(20.dp),
+                        color = opaqueChromeBg,
+                        border = BorderStroke(1.dp, opaqueChromeBorder),
+                        shadowElevation = 2.dp
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -831,35 +934,74 @@ fun ReaderScreen(
                                     text = "Font Size (${bookSettings.fontSizeSp.toInt()} sp)",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Medium,
-                                    color = glassColors.textPrimary
+                                    color = pageColors.text
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    LiquidGlassCircleButton(
-                                        icon = Icons.Rounded.Remove,
-                                        contentDescription = "Decrease font size",
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
                                         onClick = { viewModel.adjustBookFontSize(-1f) },
-                                        size = 36.dp
-                                    )
-                                    LiquidGlassCircleButton(
-                                        icon = Icons.Rounded.Add,
-                                        contentDescription = "Increase font size",
+                                        shape = CircleShape,
+                                        color = pageColors.secondaryText.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Remove,
+                                                contentDescription = "Decrease font size",
+                                                tint = pageColors.text,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
                                         onClick = { viewModel.adjustBookFontSize(1f) },
-                                        size = 36.dp
-                                    )
+                                        shape = CircleShape,
+                                        color = pageColors.secondaryText.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = "Increase font size",
+                                                tint = pageColors.text,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            LiquidGlassSegmentedControl(
-                                options = ReaderFontFamily.entries,
-                                selectedOption = bookSettings.fontFamily,
-                                labelProvider = { family ->
-                                    when (family) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(pageColors.secondaryText.copy(alpha = 0.12f))
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                ReaderFontFamily.entries.forEach { family ->
+                                    val selected = bookSettings.fontFamily == family
+                                    val label = when (family) {
                                         ReaderFontFamily.SERIF -> "Serif"
                                         ReaderFontFamily.SANS_SERIF -> "Sans"
                                         ReaderFontFamily.MONOSPACE -> "Mono"
                                     }
-                                },
-                                onOptionSelected = viewModel::setBookFontFamily
-                            )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(if (selected) pageColors.accent else Color.Transparent)
+                                            .clickable { viewModel.setBookFontFamily(family) }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) Color.White else pageColors.text
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -881,16 +1023,19 @@ fun ReaderScreen(
                 }
 
                 if (scrubberTotal > 1) {
-                    LiquidGlassPanel(
+                    Surface(
                         modifier = Modifier
                             .widthIn(max = if (isTablet) 520.dp else 400.dp)
                             .fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        tintAlpha = 0.72f,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                        shape = RoundedCornerShape(18.dp),
+                        color = opaqueChromeBg,
+                        border = BorderStroke(1.dp, opaqueChromeBorder),
+                        shadowElevation = 2.dp
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -902,7 +1047,7 @@ fun ReaderScreen(
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = glassColors.textPrimary
+                                color = pageColors.text
                             )
                             Slider(
                                 value = scrubberCurrent.toFloat(),
@@ -920,8 +1065,8 @@ fun ReaderScreen(
                                 },
                                 valueRange = 0f..(scrubberTotal - 1).toFloat(),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = glassColors.primaryAccent,
-                                    activeTrackColor = glassColors.primaryAccent
+                                    thumbColor = pageColors.accent,
+                                    activeTrackColor = pageColors.accent
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
@@ -929,26 +1074,28 @@ fun ReaderScreen(
                                 text = "${uiState.progressPercent}%",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = glassColors.primaryAccent
+                                color = pageColors.accent
                             )
                         }
                     }
                 }
 
-                LiquidGlassPanel(
+                Surface(
                     modifier = Modifier
                         .widthIn(max = if (isTablet) 520.dp else 400.dp)
                         .fillMaxWidth(),
                     shape = CircleShape,
-                    tintAlpha = 0.74f,
-                    shadowElevation = 12.dp,
-                    contentPadding = PaddingValues(
-                        horizontal = if (isTablet) 24.dp else 10.dp,
-                        vertical = 6.dp
-                    )
+                    color = opaqueChromeBg,
+                    border = BorderStroke(1.dp, opaqueChromeBorder),
+                    shadowElevation = 2.dp
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = if (isTablet) 24.dp else 10.dp,
+                                vertical = 6.dp
+                            ),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -956,7 +1103,7 @@ fun ReaderScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.List,
                                 contentDescription = "Table of Contents",
-                                tint = glassColors.textPrimary
+                                tint = pageColors.text
                             )
                         }
                         IconButton(onClick = { viewModel.togglePopover(ReaderPopover.BRIGHTNESS) }) {
@@ -964,9 +1111,9 @@ fun ReaderScreen(
                                 imageVector = Icons.Rounded.Brightness6,
                                 contentDescription = "Brightness",
                                 tint = if (uiState.activePopover == ReaderPopover.BRIGHTNESS) {
-                                    glassColors.primaryAccent
+                                    pageColors.accent
                                 } else {
-                                    glassColors.textPrimary
+                                    pageColors.text
                                 }
                             )
                         }
@@ -975,9 +1122,9 @@ fun ReaderScreen(
                                 imageVector = Icons.Rounded.FormatSize,
                                 contentDescription = "Font Size",
                                 tint = if (uiState.activePopover == ReaderPopover.FONT) {
-                                    glassColors.primaryAccent
+                                    pageColors.accent
                                 } else {
-                                    glassColors.textPrimary
+                                    pageColors.text
                                 }
                             )
                         }
@@ -990,9 +1137,9 @@ fun ReaderScreen(
                                 },
                                 contentDescription = "Bookmark",
                                 tint = if (uiState.isBookmarked) {
-                                    glassColors.secondaryTint
+                                    pageColors.accent
                                 } else {
-                                    glassColors.textPrimary
+                                    pageColors.text
                                 }
                             )
                         }
@@ -1000,7 +1147,7 @@ fun ReaderScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = "App Settings",
-                                tint = glassColors.textPrimary
+                                tint = pageColors.text
                             )
                         }
                     }
@@ -1102,6 +1249,25 @@ fun ReaderScreen(
 
         BookActionsOverlays(actionsViewModel = actionsViewModel)
 
+        if (isOpenWithDialogVisible) {
+            uiState.book?.let { targetBook ->
+                OpenWithAppDialog(
+                    book = targetBook,
+                    onDismiss = { isOpenWithDialogVisible = false },
+                    onSelectApp = { app ->
+                        isOpenWithDialogVisible = false
+                        OpenDocumentsManager.suppressNextLeaveHintGlobal()
+                        BookFileSharer.openWithApp(context, targetBook, app)
+                    },
+                    onSystemChooser = {
+                        isOpenWithDialogVisible = false
+                        OpenDocumentsManager.suppressNextLeaveHintGlobal()
+                        BookFileSharer.openWithChooser(context, targetBook)
+                    }
+                )
+            }
+        }
+
         uiState.selectedBlockForHighlight?.let { targetItem ->
             HighlightAnnotationDialog(
                 blockText = targetItem.block.text,
@@ -1120,6 +1286,12 @@ fun ReaderScreen(
             )
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable

@@ -20,14 +20,37 @@ class ApkUpdateDownloader @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
 
+    suspend fun cleanupCachedUpdateApks(): Int = withContext(ioDispatcher) {
+        var deletedCount = 0
+        val candidateDirs = listOfNotNull(
+            File(context.cacheDir, "updates"),
+            File(context.filesDir, "updates"),
+            context.externalCacheDir?.let { File(it, "updates") }
+        )
+        candidateDirs.forEach { dir ->
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
+                        if (file.delete()) deletedCount++
+                    }
+                }
+            }
+        }
+        deletedCount
+    }
+
     suspend fun downloadAndInstall(
         apkUrl: String,
         onProgress: (Float) -> Unit
     ) {
         val apkFile = withContext(ioDispatcher) {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            updatesDir.listFiles()?.forEach { existing ->
+                if (existing.isFile && existing.name.endsWith(".apk", ignoreCase = true)) {
+                    existing.delete()
+                }
+            }
             val targetFile = File(updatesDir, "Quillshelf-update.apk")
-            if (targetFile.exists()) targetFile.delete()
 
             val connection = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true

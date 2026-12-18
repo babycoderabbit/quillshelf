@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -39,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -156,6 +159,19 @@ fun LibraryScreen(
                         currentBook = uiState.currentBook,
                         onResumeBook = onOpenBook
                     )
+                    val readingNowBooks = visibleBooks
+                        .filter { item ->
+                            !item.book.haveRead &&
+                                ((item.progress?.characterOffset ?: 0L) > 0L ||
+                                    (item.progress?.percentageComplete ?: 0f) > 0f)
+                        }
+                        .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
+                    if (readingNowBooks.isNotEmpty()) {
+                        PinnedReadingNowStrip(
+                            books = readingNowBooks,
+                            onBookClick = onOpenBook
+                        )
+                    }
                 }
             },
             emptyContent = {
@@ -188,7 +204,10 @@ fun LibraryScreen(
             }
         )
 
-        BookActionsOverlays(actionsViewModel = actionsController.actionsViewModel)
+        BookActionsOverlays(
+            actionsViewModel = actionsController.actionsViewModel,
+            controller = actionsController
+        )
     }
 }
 
@@ -433,19 +452,104 @@ private fun CurrentBookProgressBlock(
                 text = "${currentBook.progressPercent}%",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.primaryAccent
+                color = if (currentBook.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent
             )
         }
 
         LinearProgressIndicator(
-            progress = { (currentBook.progress?.percentageComplete ?: 0f).coerceIn(0f, 1f) },
+            progress = { currentBook.progressFraction },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(6.dp)
                 .clip(RoundedCornerShape(999.dp)),
-            color = glassColors.primaryAccent,
-            trackColor = glassColors.primaryAccent.copy(alpha = 0.16f)
+            color = if (currentBook.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent,
+            trackColor = glassColors.textSecondary.copy(alpha = 0.22f),
+            strokeCap = StrokeCap.Round
         )
+    }
+}
+
+@Composable
+private fun PinnedReadingNowStrip(
+    books: List<BookWithProgress>,
+    onBookClick: (Long) -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = appStrings.drawerReadingNow,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = glassColors.textPrimary
+            )
+            Text(
+                text = "${books.size}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = glassColors.primaryAccent
+            )
+        }
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(books, key = { it.book.id }) { item ->
+                LiquidGlassPanel(
+                    modifier = Modifier
+                        .size(width = 180.dp, height = 84.dp)
+                        .clickable { onBookClick(item.book.id) },
+                    shape = RoundedCornerShape(18.dp),
+                    tintAlpha = 0.68f,
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = item.book.displayTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = glassColors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = item.book.format.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glassColors.textSecondary
+                            )
+                            Text(
+                                text = "${item.progressPercent}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = glassColors.primaryAccent
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { item.progressFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = glassColors.primaryAccent,
+                            trackColor = glassColors.textSecondary.copy(alpha = 0.22f),
+                            strokeCap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -234,7 +235,6 @@ fun BookCoverCard(
                     Modifier
                 }
             )
-            .clip(cardShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = {
@@ -255,7 +255,7 @@ fun BookCoverCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.70f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(
                         coverGradientForFormat(
                             format = book.format,
@@ -370,13 +370,14 @@ fun BookCoverCard(
                     )
                 } else {
                     LinearProgressIndicator(
-                        progress = { (item.progress?.percentageComplete ?: 0f).coerceIn(0f, 1f) },
+                        progress = { item.progressFraction },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp)
+                            .height(5.dp)
                             .clip(RoundedCornerShape(999.dp)),
                         color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent,
-                        trackColor = glassColors.primaryAccent.copy(alpha = 0.14f)
+                        trackColor = glassColors.textSecondary.copy(alpha = 0.22f),
+                        strokeCap = StrokeCap.Round
                     )
                 }
 
@@ -442,7 +443,6 @@ fun BookListRow(
                     Modifier
                 }
             )
-            .clip(rowShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = {
@@ -559,13 +559,14 @@ fun BookListRow(
                         )
                     } else {
                         LinearProgressIndicator(
-                            progress = { (item.progress?.percentageComplete ?: 0f).coerceIn(0f, 1f) },
+                            progress = { item.progressFraction },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(4.dp)
+                                .height(5.dp)
                                 .clip(RoundedCornerShape(999.dp)),
                             color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent,
-                            trackColor = glassColors.primaryAccent.copy(alpha = 0.14f)
+                            trackColor = glassColors.textSecondary.copy(alpha = 0.22f),
+                            strokeCap = StrokeCap.Round
                         )
                     }
 

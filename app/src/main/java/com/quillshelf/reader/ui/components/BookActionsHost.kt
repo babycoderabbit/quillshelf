@@ -77,6 +77,23 @@ class BookActionsController(
             onSelectAll = { actionsViewModel.selectAll(visibleBooks.map { it.id }) }
         )
     }
+
+    @Composable
+    fun FloatingSelectionOverlay() {
+        if (!isMultiSelectMode) return
+        val selectedBooks = remember(visibleBooks, selectedBookIds) {
+            visibleBooks.filter { it.id in selectedBookIds }
+        }
+        FloatingMultiSelectBar(
+            selectedCount = selectedBookIds.size,
+            onClearSelection = actionsViewModel::clearSelection,
+            onOpenCollections = { actionsViewModel.openCollectionsSheet(selectedBookIds) },
+            onShareSelected = { BookFileSharer.shareBooks(context, selectedBooks) },
+            onMoveToTrashSelected = { actionsViewModel.moveBooksToTrash(selectedBooks) },
+            onCopySelected = launchCopyPicker,
+            onSelectAll = { actionsViewModel.selectAll(visibleBooks.map { it.id }) }
+        )
+    }
 }
 
 @Composable
@@ -121,7 +138,8 @@ fun rememberBookActionsController(
 
 @Composable
 fun BookActionsOverlays(
-    actionsViewModel: BookActionsViewModel
+    actionsViewModel: BookActionsViewModel,
+    controller: BookActionsController? = null
 ) {
     val selectedIds by actionsViewModel.selectedBookIds.collectAsStateWithLifecycle()
     val allCollections by actionsViewModel.allCollections.collectAsStateWithLifecycle()
@@ -131,6 +149,10 @@ fun BookActionsOverlays(
 
     BackHandler(enabled = selectedIds.isNotEmpty() && collectionsSheetIds == null && editingBook == null) {
         actionsViewModel.clearSelection()
+    }
+
+    if (collectionsSheetIds == null && editingBook == null) {
+        controller?.FloatingSelectionOverlay()
     }
 
     BookCollectionsBottomSheet(
