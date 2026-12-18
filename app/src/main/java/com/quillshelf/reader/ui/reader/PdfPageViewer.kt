@@ -270,47 +270,6 @@ fun PdfPageViewer(
     }
 }
 
-/**
- * Shared two-finger pinch-to-zoom + double-tap + single-tap modifier that leaves
- * single-finger vertical/horizontal scrolling untouched when at 1x zoom.
- */
-internal fun Modifier.twoFingerPinchZoom(
-    getScale: () -> Float,
-    onZoomChange: (newScale: Float, pan: Offset) -> Unit,
-    onResetZoom: () -> Unit,
-    onDoubleTapZoom: () -> Unit,
-    onSingleTap: () -> Unit
-): Modifier = this
-    .pointerInput(Unit) {
-        detectTapGestures(
-            onTap = { onSingleTap() },
-            onDoubleTap = { onDoubleTapZoom() }
-        )
-    }
-    .pointerInput(Unit) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
-            do {
-                val event = awaitPointerEvent()
-                val pressedCount = event.changes.count { it.pressed }
-                val zoomed = getScale() > 1.04f
-                if (pressedCount >= 2 || zoomed) {
-                    val zoom = event.calculateZoom()
-                    val pan = event.calculatePan()
-                    val nextScale = (getScale() * zoom).coerceIn(1f, 3.5f)
-                    if (nextScale <= 1.02f && zoom < 1f) {
-                        onResetZoom()
-                    } else if (zoom != 1f || (zoomed && pan != Offset.Zero)) {
-                        onZoomChange(nextScale, pan)
-                    }
-                    if (pressedCount >= 2 || zoomed) {
-                        event.changes.forEach { it.consume() }
-                    }
-                }
-            } while (event.changes.any { it.pressed })
-        }
-    }
-
 @Composable
 private fun PdfRenderedPageItem(
     filePath: String,
