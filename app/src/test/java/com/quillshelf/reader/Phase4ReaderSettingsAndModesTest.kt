@@ -162,6 +162,20 @@ class Phase4ReaderSettingsAndModesTest {
         override suspend fun upsertSettings(entity: BookReaderSettingsEntity) {
             store.value = store.value + (entity.bookId to entity)
         }
+
+        override suspend fun applyFlippingDefaultsToAll(
+            pageFlipStyle: String,
+            volumeButtonsFlip: Boolean,
+            progressIndicatorMode: String
+        ) {
+            store.value = store.value.mapValues { (_, entity) ->
+                entity.copy(
+                    pageFlipStyle = pageFlipStyle,
+                    volumeButtonsFlip = volumeButtonsFlip,
+                    progressIndicatorMode = progressIndicatorMode
+                )
+            }
+        }
     }
 
     private class InMemoryPreferencesDataStore : DataStore<Preferences> {
