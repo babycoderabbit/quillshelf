@@ -82,13 +82,13 @@ fun LiquidGlassPanel(
     content: @Composable BoxScope.() -> Unit
 ) {
     val glassColors = LocalGlassColors.current
-    val clampedAlpha = tintAlpha.coerceIn(0.60f, 0.94f)
+    val clampedAlpha = tintAlpha.coerceIn(0.60f, 0.96f)
     val isApi31Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val panelBackgroundColor = if (isApi31Plus) {
         glassColors.glassTint.copy(alpha = clampedAlpha)
     } else {
-        glassColors.glassTint.copy(alpha = (clampedAlpha + 0.17f).coerceAtMost(0.92f))
+        glassColors.glassTint.copy(alpha = (clampedAlpha + 0.14f).coerceAtMost(0.96f))
     }
 
     val specularRimBrush = if (glassColors.isDark) {

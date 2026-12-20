@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -41,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -85,10 +87,11 @@ fun BookReaderSettingsSheet(
 ) {
     val glassColors = LocalGlassColors.current
     val nestedGroupBg = if (glassColors.isDark) {
-        Color.White.copy(alpha = 0.06f)
+        Color.White.copy(alpha = 0.08f)
     } else {
-        Color.Black.copy(alpha = 0.04f)
+        Color.Black.copy(alpha = 0.05f)
     }
+    val reflowOnlyDim = isPdf && !reflowEnabled
 
     BackHandler(enabled = visible) {
         onDismiss()
@@ -127,7 +130,7 @@ fun BookReaderSettingsSheet(
                             onClick = {}
                         ),
                     shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
-                    tintAlpha = 0.75f,
+                    tintAlpha = 0.92f,
                     blurRadius = 26.dp,
                     shadowElevation = 20.dp,
                     contentPadding = PaddingValues(0.dp)
@@ -396,6 +399,13 @@ fun BookReaderSettingsSheet(
                                             )
                                         }
                                     }
+                                    HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+                                    Text(
+                                        text = "Typeface",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = glassColors.textPrimary
+                                    )
                                     LiquidGlassSegmentedControl(
                                         options = ReaderFontFamily.entries,
                                         selectedOption = settings.fontFamily,
@@ -418,9 +428,18 @@ fun BookReaderSettingsSheet(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(22.dp))
                                         .background(nestedGroupBg)
+                                        .alpha(if (reflowOnlyDim) 0.58f else 1f)
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    if (reflowOnlyDim) {
+                                        Text(
+                                            text = "Applies in Reflowed Text mode",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = glassColors.primaryAccent
+                                        )
+                                    }
                                     Text(
                                         text = "Text Direction",
                                         style = MaterialTheme.typography.titleSmall,

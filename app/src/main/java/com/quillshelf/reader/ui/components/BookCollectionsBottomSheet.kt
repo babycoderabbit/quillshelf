@@ -127,7 +127,7 @@ fun BookCollectionsBottomSheet(
                             onClick = {}
                         ),
                     shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
-                    tintAlpha = 0.75f,
+                    tintAlpha = 0.92f,
                     blurRadius = 26.dp,
                     shadowElevation = 20.dp,
                     contentPadding = PaddingValues(0.dp)

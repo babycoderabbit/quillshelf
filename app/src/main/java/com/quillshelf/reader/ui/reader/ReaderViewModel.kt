@@ -391,6 +391,31 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun setReflowEnabled(enabled: Boolean) {
+        val state = _uiState.value
+        val doc = state.document
+        if (doc != null && doc.pdfPageCount > 0) {
+            val fraction = if (doc.totalCharacterCount >= 100L) {
+                doc.offsetToPercentage(state.currentOffset).coerceIn(0f, 1f)
+            } else {
+                (state.progressPercent / 100f).coerceIn(0f, 1f)
+            }
+            if (!enabled) {
+                val targetPdfPage = (fraction * (doc.pdfPageCount - 1))
+                    .toInt()
+                    .coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+                _uiState.update {
+                    it.copy(
+                        currentPageIndex = targetPdfPage,
+                        totalPages = doc.pdfPageCount
+                    )
+                }
+            } else if (doc.totalCharacterCount >= 100L) {
+                val targetOffset = doc.percentageToOffset(fraction)
+                _uiState.update {
+                    it.copy(currentOffset = targetOffset)
+                }
+            }
+        }
         viewModelScope.launch {
             readerPreferencesDataStore.setReflowEnabled(enabled)
         }

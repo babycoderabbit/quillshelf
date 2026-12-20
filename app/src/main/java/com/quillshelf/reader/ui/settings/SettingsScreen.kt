@@ -1,5 +1,7 @@
 package com.quillshelf.reader.ui.settings
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,6 +57,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.data.saf.SafLibraryManager
 import com.quillshelf.reader.domain.model.AccentPreset
+import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.ScanStatus
@@ -159,7 +163,7 @@ fun SettingsScreen(
                     start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
                     end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
                     top = statusBarTop + 16.dp,
-                    bottom = navBarBottom + 112.dp
+                    bottom = navBarBottom + 96.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -284,6 +288,14 @@ fun SettingsScreen(
                     }
                 }
             }
+            // Keep status bar area legible so scrolling cards never collide with clock/battery icons
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(statusBarTop)
+                    .background(glassColors.background.copy(alpha = 0.94f))
+            )
         }
 
         if (showExclusionsDialog) {
@@ -469,14 +481,6 @@ private fun AppearanceSettingsPanel(
                     onOptionSelected = viewModel::setThemeMode
                 )
             }
-
-            SettingsSwitchRow(
-                title = "Dark Mode",
-                checked = glassColors.isDark,
-                onCheckedChange = { enabled ->
-                    viewModel.setThemeMode(if (enabled) ThemeMode.DARK else ThemeMode.LIGHT)
-                }
-            )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -827,6 +831,13 @@ private fun FlippingAndIndicatorSettingsPanel(
     viewModel: SettingsViewModel
 ) {
     val glassColors = LocalGlassColors.current
+    val context = LocalContext.current
+    val selectedFlipStyle = if (uiState.settings.defaultVerticalFlip) {
+        PageFlipStyle.VERTICAL
+    } else {
+        PageFlipStyle.HORIZONTAL
+    }
+
     LiquidGlassPanel(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -841,7 +852,7 @@ private fun FlippingAndIndicatorSettingsPanel(
                     color = glassColors.textPrimary
                 )
                 Text(
-                    text = "App-wide defaults (overridden by per-book settings)",
+                    text = "App-wide defaults for new books",
                     style = MaterialTheme.typography.labelSmall,
                     color = glassColors.textSecondary
                 )
@@ -859,11 +870,21 @@ private fun FlippingAndIndicatorSettingsPanel(
                 onCheckedChange = viewModel::setDefaultVolumeButtonsFlip
             )
 
-            SettingsSwitchRow(
-                title = LocalAppStrings.current.verticalFlipping,
-                checked = uiState.settings.defaultVerticalFlip,
-                onCheckedChange = viewModel::setDefaultVerticalFlip
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Page Flipping",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = glassColors.textPrimary
+                )
+                LiquidGlassSegmentedControl(
+                    options = PageFlipStyle.entries,
+                    selectedOption = selectedFlipStyle,
+                    labelProvider = { it.label },
+                    onOptionSelected = { style ->
+                        viewModel.setDefaultVerticalFlip(style == PageFlipStyle.VERTICAL)
+                    }
+                )
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -876,6 +897,25 @@ private fun FlippingAndIndicatorSettingsPanel(
                     selectedOption = uiState.settings.defaultProgressIndicatorMode,
                     labelProvider = { it.label },
                     onOptionSelected = viewModel::setDefaultProgressIndicatorMode
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    viewModel.applyFlippingDefaultsToAllBooks()
+                    Toast.makeText(
+                        context,
+                        "Applied flipping & indicator defaults to all books",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text(
+                    text = "Apply defaults to all existing books",
+                    color = glassColors.primaryAccent,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }
@@ -990,6 +1030,35 @@ private fun TranslatorDictionarySettingsPanel(
                 checked = uiState.settings.useExternalDictionaryApp,
                 onCheckedChange = viewModel::setUseExternalDictionaryApp
             )
+
+            if (uiState.settings.useExternalDictionaryApp) {
+                val context = LocalContext.current
+                val discoveredApps = remember(context) {
+                    runCatching {
+                        val pm = context.packageManager
+                        val processTextIntent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+                            type = "text/plain"
+                        }
+                        pm.queryIntentActivities(processTextIntent, 0)
+                            .mapNotNull { info ->
+                                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                                if (pkg == context.packageName) return@mapNotNull null
+                                info.loadLabel(pm)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                            }
+                            .distinct()
+                            .take(5)
+                    }.getOrDefault(emptyList())
+                }
+                Text(
+                    text = if (discoveredApps.isNotEmpty()) {
+                        "Available lookup apps: ${discoveredApps.joinToString(", ")}"
+                    } else {
+                        "No external text-lookup apps detected — built-in App Dictionary will be used as fallback"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glassColors.textSecondary
+                )
+            }
 
             HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
 

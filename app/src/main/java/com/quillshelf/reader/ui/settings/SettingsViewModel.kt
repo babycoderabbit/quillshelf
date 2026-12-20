@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.BuildConfig
 import com.quillshelf.reader.data.backup.QuillshelfBackupManager
+import com.quillshelf.reader.data.local.database.dao.BookReaderSettingsDao
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.data.repository.BookRepository
 import com.quillshelf.reader.data.repository.DictionaryRepository
@@ -18,6 +19,7 @@ import com.quillshelf.reader.data.update.AppUpdateInfo
 import com.quillshelf.reader.data.update.GitHubUpdateChecker
 import com.quillshelf.reader.domain.model.AccentPreset
 import com.quillshelf.reader.domain.model.DictionaryEntry
+import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
 import com.quillshelf.reader.domain.model.ReaderSettings
@@ -67,7 +69,8 @@ class SettingsViewModel @Inject constructor(
     private val updateDownloader: ApkUpdateDownloader,
     private val dictionaryRepository: DictionaryRepository,
     private val backupManager: QuillshelfBackupManager,
-    bookRepository: BookRepository
+    bookRepository: BookRepository,
+    private val bookReaderSettingsDao: BookReaderSettingsDao
 ) : ViewModel() {
 
     private val isCheckingUpdates = MutableStateFlow(false)
@@ -306,6 +309,22 @@ class SettingsViewModel @Inject constructor(
     fun setDefaultProgressIndicatorMode(mode: ProgressIndicatorMode) {
         viewModelScope.launch {
             readerPreferencesDataStore.setDefaultProgressIndicatorMode(mode)
+        }
+    }
+
+    fun applyFlippingDefaultsToAllBooks() {
+        val current = uiState.value.settings
+        val flipStyle = if (current.defaultVerticalFlip) {
+            PageFlipStyle.VERTICAL.name
+        } else {
+            PageFlipStyle.HORIZONTAL.name
+        }
+        viewModelScope.launch {
+            bookReaderSettingsDao.applyFlippingDefaultsToAll(
+                pageFlipStyle = flipStyle,
+                volumeButtonsFlip = current.defaultVolumeButtonsFlip,
+                progressIndicatorMode = current.defaultProgressIndicatorMode.name
+            )
         }
     }
 

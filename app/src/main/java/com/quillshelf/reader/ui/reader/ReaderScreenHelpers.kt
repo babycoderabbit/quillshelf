@@ -10,10 +10,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 
 /**
@@ -23,21 +26,35 @@ import kotlinx.coroutines.delay
 @Composable
 fun FullScreenImmersiveEffect(enabled: Boolean) {
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val window = remember(view) { view.context.findActivity()?.window }
 
-    DisposableEffect(enabled, view, window) {
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        if (controller != null) {
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (enabled) {
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.systemBars())
+    val applySystemBars: (Boolean) -> Unit = remember(window) {
+        { hideBars ->
+            window?.let { win ->
+                val controller = WindowCompat.getInsetsController(win, win.decorView)
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (hideBars) {
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
+    }
+
+    DisposableEffect(enabled, view, window, lifecycleOwner) {
+        view.post { applySystemBars(enabled) }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                view.post { applySystemBars(enabled) }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            applySystemBars(false)
         }
     }
 }

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -104,6 +105,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -376,10 +378,18 @@ fun ReaderScreen(
             .fillMaxSize()
             .background(pageColors.background)
     ) {
-        // Main reading surface (plain opaque reading view — no blur/glass on reading screen)
+        // Main reading surface (plain opaque reading view — no blur/glass on reading screen;
+        // blurs only when a modal overlay/sheet is open above it on API 31+)
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (isOverlayOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Modifier.blur(18.dp)
+                    } else {
+                        Modifier
+                    }
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -527,11 +537,19 @@ fun ReaderScreen(
                                     )
                             ) {
                                 if (useOriginalPdfPages) {
+                                    val doc = uiState.document
+                                    val syncedPdfInitialPage = if (doc != null && doc.totalCharacterCount >= 100L) {
+                                        (doc.offsetToPercentage(uiState.currentOffset) * (pdfPageCount - 1))
+                                            .roundToInt()
+                                            .coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
+                                    } else {
+                                        uiState.currentPageIndex
+                                    }
                                     PdfPageViewer(
                                         filePath = uiState.book?.filePath.orEmpty(),
                                         pageCount = pdfPageCount,
                                         pageFlipStyle = bookSettings.pageFlipStyle,
-                                        initialPage = uiState.currentPageIndex,
+                                        initialPage = syncedPdfInitialPage,
                                         volumeButtonsFlip = bookSettings.volumeButtonsFlip,
                                         externalTargetPage = pdfExternalTargetPage,
                                         onExternalTargetConsumed = { pdfExternalTargetPage = null },
@@ -1143,10 +1161,10 @@ fun ReaderScreen(
                                 }
                             )
                         }
-                        IconButton(onClick = onOpenSettings) {
+                        IconButton(onClick = viewModel::openBookSettings) {
                             Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "App Settings",
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Reader Settings",
                                 tint = pageColors.text
                             )
                         }
@@ -1746,7 +1764,7 @@ private fun AnnotationsOverlay(
                             onClick = {}
                         ),
                     shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
-                    tintAlpha = 0.74f,
+                    tintAlpha = 0.92f,
                     blurRadius = 26.dp,
                     shadowElevation = 20.dp,
                     contentPadding = PaddingValues(0.dp)

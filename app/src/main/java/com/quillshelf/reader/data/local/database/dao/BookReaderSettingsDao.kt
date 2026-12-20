@@ -17,4 +17,15 @@ interface BookReaderSettingsDao {
 
     @Upsert
     suspend fun upsertSettings(entity: BookReaderSettingsEntity)
+
+    @Query(
+        "UPDATE book_reader_settings SET page_flip_style = :pageFlipStyle, " +
+            "volume_buttons_flip = :volumeButtonsFlip, " +
+            "progress_indicator_mode = :progressIndicatorMode"
+    )
+    suspend fun applyFlippingDefaultsToAll(
+        pageFlipStyle: String,
+        volumeButtonsFlip: Boolean,
+        progressIndicatorMode: String
+    )
 }
