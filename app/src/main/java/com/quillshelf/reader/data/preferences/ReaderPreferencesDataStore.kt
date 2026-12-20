@@ -13,6 +13,7 @@ import com.quillshelf.reader.domain.model.AccentPreset
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
+import com.quillshelf.reader.domain.model.ReaderOrientation
 import com.quillshelf.reader.domain.model.ReaderSettings
 import com.quillshelf.reader.domain.model.ReadingStats
 import com.quillshelf.reader.domain.model.ThemeMode
@@ -84,6 +85,7 @@ class ReaderPreferencesDataStore @Inject constructor(
                 ?: "https://translate.google.com/?sl=auto&tl=en&text=",
             useExternalDictionaryApp = prefs[KEY_USE_EXTERNAL_DICTIONARY_APP] ?: false,
             fullScreenReading = prefs[KEY_FULL_SCREEN_READING] ?: false,
+            readerOrientation = parseReaderOrientation(prefs[KEY_READER_ORIENTATION]),
             multiDocumentMode = prefs[KEY_MULTI_DOCUMENT_MODE] ?: false,
             screenOnExtraMinutes = (prefs[KEY_SCREEN_ON_EXTRA_MINUTES] ?: 10).coerceAtLeast(0),
             interfaceLanguage = prefs[KEY_INTERFACE_LANGUAGE] ?: "system"
@@ -217,6 +219,12 @@ class ReaderPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun setReaderOrientation(orientation: ReaderOrientation) {
+        dataStore.edit { prefs ->
+            prefs[KEY_READER_ORIENTATION] = orientation.name
+        }
+    }
+
     suspend fun setMultiDocumentMode(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_MULTI_DOCUMENT_MODE] = enabled
@@ -258,6 +266,9 @@ class ReaderPreferencesDataStore @Inject constructor(
         }
     }
 
+    private fun parseReaderOrientation(raw: String?): ReaderOrientation =
+        ReaderOrientation.entries.firstOrNull { it.name == raw } ?: ReaderOrientation.AUTO
+
     private companion object {
         val KEY_FONT_SIZE = floatPreferencesKey("reader_font_size_sp")
         val KEY_REFLOW_ENABLED = booleanPreferencesKey("reader_reflow_enabled")
@@ -277,6 +288,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEY_TRANSLATOR_BASE_URL = stringPreferencesKey("translator_base_url")
         val KEY_USE_EXTERNAL_DICTIONARY_APP = booleanPreferencesKey("use_external_dictionary_app")
         val KEY_FULL_SCREEN_READING = booleanPreferencesKey("full_screen_reading")
+        val KEY_READER_ORIENTATION = stringPreferencesKey("reader_orientation")
         val KEY_MULTI_DOCUMENT_MODE = booleanPreferencesKey("multi_document_mode")
         val KEY_SCREEN_ON_EXTRA_MINUTES = intPreferencesKey("screen_on_extra_minutes")
         val KEY_INTERFACE_LANGUAGE = stringPreferencesKey("interface_language")

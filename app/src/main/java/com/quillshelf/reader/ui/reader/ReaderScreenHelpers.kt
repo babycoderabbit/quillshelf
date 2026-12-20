@@ -3,6 +3,7 @@ package com.quillshelf.reader.ui.reader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
@@ -17,7 +18,33 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.quillshelf.reader.domain.model.ReaderOrientation
 import kotlinx.coroutines.delay
+
+/**
+ * Forces the requested reading orientation (Portrait, Landscape Left, Landscape Right, or Auto)
+ * regardless of the device's system auto-rotate setting, and restores UNSPECIFIED when leaving
+ * the reader.
+ */
+@Composable
+fun ReaderOrientationEffect(orientation: ReaderOrientation) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+
+    DisposableEffect(activity, orientation) {
+        if (activity != null) {
+            activity.requestedOrientation = when (orientation) {
+                ReaderOrientation.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                ReaderOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                ReaderOrientation.LANDSCAPE_LEFT -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                ReaderOrientation.LANDSCAPE_RIGHT -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            }
+        }
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+}
 
 /**
  * Toggles immersive full-screen mode by hiding/showing system bars with transient

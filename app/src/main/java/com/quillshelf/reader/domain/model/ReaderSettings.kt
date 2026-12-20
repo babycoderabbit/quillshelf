@@ -17,6 +17,13 @@ enum class ReaderFontFamily {
     MONOSPACE
 }
 
+enum class ReaderOrientation(val label: String, val shortLabel: String) {
+    AUTO("Auto", "Auto"),
+    PORTRAIT("Portrait", "Portrait"),
+    LANDSCAPE_LEFT("Landscape Left", "Left"),
+    LANDSCAPE_RIGHT("Landscape Right", "Right")
+}
+
 enum class AccentPreset(
     val lightHex: Long,
     val darkHex: Long,
@@ -48,6 +55,7 @@ data class ReaderSettings(
     val translatorBaseUrl: String = "https://translate.google.com/?sl=auto&tl=en&text=",
     val useExternalDictionaryApp: Boolean = false,
     val fullScreenReading: Boolean = false,
+    val readerOrientation: ReaderOrientation = ReaderOrientation.AUTO,
     val multiDocumentMode: Boolean = false,
     val screenOnExtraMinutes: Int = 10,
     val interfaceLanguage: String = "system"

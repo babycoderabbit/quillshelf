@@ -53,6 +53,7 @@ import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderColorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
+import com.quillshelf.reader.domain.model.ReaderOrientation
 import com.quillshelf.reader.domain.model.ReaderTextDirection
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
@@ -83,7 +84,9 @@ fun BookReaderSettingsSheet(
     isPdf: Boolean = false,
     isScannedPdf: Boolean = false,
     reflowEnabled: Boolean = true,
-    onToggleReflow: (Boolean) -> Unit = {}
+    onToggleReflow: (Boolean) -> Unit = {},
+    readerOrientation: ReaderOrientation = ReaderOrientation.AUTO,
+    onSelectReaderOrientation: (ReaderOrientation) -> Unit = {}
 ) {
     val glassColors = LocalGlassColors.current
     val nestedGroupBg = if (glassColors.isDark) {
@@ -333,6 +336,19 @@ fun BookReaderSettingsSheet(
                                         selectedOption = settings.pageFlipStyle,
                                         labelProvider = { it.label },
                                         onOptionSelected = onSelectPageFlipStyle
+                                    )
+                                    HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+                                    Text(
+                                        text = "Screen Orientation",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = glassColors.textPrimary
+                                    )
+                                    LiquidGlassSegmentedControl(
+                                        options = ReaderOrientation.entries,
+                                        selectedOption = readerOrientation,
+                                        labelProvider = { it.shortLabel },
+                                        onOptionSelected = onSelectReaderOrientation
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),

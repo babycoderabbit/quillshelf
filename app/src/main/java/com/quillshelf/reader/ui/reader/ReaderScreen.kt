@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -136,6 +137,7 @@ import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
+import com.quillshelf.reader.domain.model.ReaderOrientation
 import com.quillshelf.reader.domain.model.ReaderTextDirection
 import com.quillshelf.reader.domain.model.document.BlockType
 import com.quillshelf.reader.domain.model.document.DocumentBlock
@@ -226,6 +228,7 @@ fun ReaderScreen(
     val opaqueChromeBorder = pageColors.secondaryText.copy(alpha = 0.24f)
 
     FullScreenImmersiveEffect(enabled = uiState.settings.fullScreenReading)
+    ReaderOrientationEffect(orientation = uiState.settings.readerOrientation)
     ReaderScreenOnTimerEffect(
         extraMinutes = uiState.settings.screenOnExtraMinutes,
         interactionKey = if (useOriginalPdfPages) {
@@ -705,6 +708,23 @@ fun ReaderScreen(
                                 tint = pageColors.text
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = {
+                            val nextLabel = viewModel.cycleReaderOrientation().label
+                            Toast.makeText(context, "Orientation: $nextLabel", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenRotation,
+                            contentDescription = "Rotate orientation",
+                            tint = if (uiState.settings.readerOrientation != ReaderOrientation.AUTO) {
+                                pageColors.accent
+                            } else {
+                                pageColors.text
+                            }
+                        )
                     }
                     IconButton(
                         onClick = viewModel::openBookSettings,
@@ -1242,6 +1262,8 @@ fun ReaderScreen(
             isScannedPdf = isScannedPdf,
             reflowEnabled = uiState.settings.reflowEnabled,
             onToggleReflow = viewModel::setReflowEnabled,
+            readerOrientation = uiState.settings.readerOrientation,
+            onSelectReaderOrientation = viewModel::setReaderOrientation,
             onSelectColorMode = viewModel::setColorMode,
             onSelectPageFlipStyle = viewModel::setPageFlipStyle,
             onToggleVolumeButtonsFlip = viewModel::setVolumeButtonsFlip,

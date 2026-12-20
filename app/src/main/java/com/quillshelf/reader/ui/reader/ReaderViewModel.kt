@@ -21,6 +21,7 @@ import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderColorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
+import com.quillshelf.reader.domain.model.ReaderOrientation
 import com.quillshelf.reader.domain.model.ReaderTextDirection
 import com.quillshelf.reader.domain.model.document.Document
 import com.quillshelf.reader.domain.model.document.DocumentChapter
@@ -419,6 +420,22 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch {
             readerPreferencesDataStore.setReflowEnabled(enabled)
         }
+    }
+
+    fun setReaderOrientation(orientation: ReaderOrientation) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setReaderOrientation(orientation)
+        }
+    }
+
+    fun cycleReaderOrientation(): ReaderOrientation {
+        val next = when (_uiState.value.settings.readerOrientation) {
+            ReaderOrientation.AUTO, ReaderOrientation.PORTRAIT -> ReaderOrientation.LANDSCAPE_LEFT
+            ReaderOrientation.LANDSCAPE_LEFT -> ReaderOrientation.LANDSCAPE_RIGHT
+            ReaderOrientation.LANDSCAPE_RIGHT -> ReaderOrientation.PORTRAIT
+        }
+        setReaderOrientation(next)
+        return next
     }
 
     fun openBookSettings() {
