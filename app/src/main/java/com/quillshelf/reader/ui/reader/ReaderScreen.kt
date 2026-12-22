@@ -234,15 +234,6 @@ fun ReaderScreen(
     FullScreenImmersiveEffect(enabled = uiState.settings.fullScreenReading)
     ReaderOrientationEffect(orientation = uiState.settings.readerOrientation)
 
-    LaunchedEffect(uiState.isChromeVisible, isLandscape, isOverlayOpen, uiState.activePopover) {
-        if (isLandscape && uiState.isChromeVisible && !isOverlayOpen && uiState.activePopover == ReaderPopover.NONE) {
-            kotlinx.coroutines.delay(3000L)
-            if (uiState.isChromeVisible) {
-                viewModel.toggleChrome()
-            }
-        }
-    }
-
     LaunchedEffect(uiState.jumpReturnPage) {
         if (uiState.jumpReturnPage != null) {
             kotlinx.coroutines.delay(30_000L)
@@ -395,6 +386,15 @@ fun ReaderScreen(
         isOpenWithDialogVisible ||
         collectionsSheetIds != null ||
         uiState.selectedBlockForHighlight != null
+
+    LaunchedEffect(uiState.isChromeVisible, isLandscape, isOverlayOpen, uiState.activePopover) {
+        if (isLandscape && uiState.isChromeVisible && !isOverlayOpen && uiState.activePopover == ReaderPopover.NONE) {
+            kotlinx.coroutines.delay(3000L)
+            if (uiState.isChromeVisible) {
+                viewModel.toggleChrome()
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1421,6 +1421,7 @@ fun ReaderScreen(
                 translatorBaseUrl = uiState.settings.translatorBaseUrl,
                 useExternalDictionaryApp = uiState.settings.useExternalDictionaryApp,
                 onAddToDictionary = { word -> viewModel.addWord(word) },
+                onToggleBookmark = viewModel::toggleBookmark,
                 onDismiss = viewModel::onDismissHighlightDialog,
                 onSave = { selectedText, note, color ->
                     viewModel.saveHighlight(
@@ -1646,6 +1647,7 @@ private fun HighlightAnnotationDialog(
     translatorBaseUrl: String,
     useExternalDictionaryApp: Boolean,
     onAddToDictionary: (String) -> Unit,
+    onToggleBookmark: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (highlightedText: String, note: String?, color: AnnotationColor) -> Unit
 ) {
@@ -1758,7 +1760,7 @@ private fun HighlightAnnotationDialog(
                     )
                     AssistChip(
                         onClick = {
-                            viewModel.toggleBookmark()
+                            onToggleBookmark()
                             Toast.makeText(context, "Bookmark toggled", Toast.LENGTH_SHORT).show()
                         },
                         label = { Text("Bookmark") },
