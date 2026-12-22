@@ -78,6 +78,7 @@ class ReaderPreferencesDataStore @Inject constructor(
             defaultFlipAnimation = prefs[KEY_DEFAULT_FLIP_ANIMATION] ?: true,
             defaultVolumeButtonsFlip = prefs[KEY_DEFAULT_VOLUME_BUTTONS_FLIP] ?: false,
             defaultVerticalFlip = prefs[KEY_DEFAULT_VERTICAL_FLIP] ?: false,
+            tapToTurnPages = prefs[KEY_TAP_TO_TURN_PAGES] ?: true,
             defaultProgressIndicatorMode = prefs[KEY_DEFAULT_PROGRESS_INDICATOR_MODE]?.let { name ->
                 runCatching { ProgressIndicatorMode.valueOf(name) }.getOrNull()
             } ?: ProgressIndicatorMode.LINE,
@@ -195,6 +196,12 @@ class ReaderPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun setTapToTurnPages(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TAP_TO_TURN_PAGES] = enabled
+        }
+    }
+
     suspend fun setDefaultProgressIndicatorMode(mode: ProgressIndicatorMode) {
         dataStore.edit { prefs ->
             prefs[KEY_DEFAULT_PROGRESS_INDICATOR_MODE] = mode.name
@@ -283,6 +290,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEY_READ_BOOK_ON_START = booleanPreferencesKey("read_book_on_start")
         val KEY_DEFAULT_FLIP_ANIMATION = booleanPreferencesKey("default_flip_animation")
         val KEY_DEFAULT_VOLUME_BUTTONS_FLIP = booleanPreferencesKey("default_volume_buttons_flip")
+        val KEY_TAP_TO_TURN_PAGES = booleanPreferencesKey("tap_to_turn_pages")
         val KEY_DEFAULT_VERTICAL_FLIP = booleanPreferencesKey("default_vertical_flip")
         val KEY_DEFAULT_PROGRESS_INDICATOR_MODE = stringPreferencesKey("default_progress_indicator_mode")
         val KEY_TRANSLATOR_BASE_URL = stringPreferencesKey("translator_base_url")

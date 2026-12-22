@@ -78,64 +78,85 @@ fun LiquidGlassPanel(
     tintAlpha: Float = 0.68f,
     blurRadius: Dp = 22.dp,
     shadowElevation: Dp = 10.dp,
+    useFrostedGlass: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
     val glassColors = LocalGlassColors.current
-    val clampedAlpha = tintAlpha.coerceIn(0.60f, 0.96f)
     val isApi31Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val clampedAlpha = if (useFrostedGlass) {
+        tintAlpha.coerceIn(0.76f, 0.94f)
+    } else {
+        1f
+    }
 
-    val panelBackgroundColor = if (isApi31Plus) {
+    val panelBackgroundColor = if (!useFrostedGlass) {
+        glassColors.glassTint
+    } else if (isApi31Plus) {
         glassColors.glassTint.copy(alpha = clampedAlpha)
     } else {
-        glassColors.glassTint.copy(alpha = (clampedAlpha + 0.14f).coerceAtMost(0.96f))
+        glassColors.glassTint.copy(alpha = (clampedAlpha + 0.10f).coerceAtMost(0.96f))
     }
 
-    val specularRimBrush = if (glassColors.isDark) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.28f),
-                Color.White.copy(alpha = 0.06f),
-                Color.White.copy(alpha = 0.18f)
+    val specularRimBrush = if (useFrostedGlass) {
+        if (glassColors.isDark) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.22f),
+                    Color.White.copy(alpha = 0.06f),
+                    Color.White.copy(alpha = 0.14f)
+                )
             )
-        )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.Black.copy(alpha = 0.10f),
+                    Color.Black.copy(alpha = 0.05f),
+                    Color.Black.copy(alpha = 0.08f)
+                )
+            )
+        }
     } else {
-        Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF9AA8C2).copy(alpha = 0.28f),
-                Color(0xFF9AA8C2).copy(alpha = 0.14f),
-                Color(0xFF9AA8C2).copy(alpha = 0.24f)
-            )
-        )
+        val subtleBorder = if (glassColors.isDark) {
+            Color.White.copy(alpha = 0.09f)
+        } else {
+            Color.Black.copy(alpha = 0.07f)
+        }
+        SolidColor(subtleBorder)
     }
 
-    val shadowColor = Color.Black.copy(alpha = if (glassColors.isDark) 0.45f else 0.10f)
+    val shadowColor = Color.Black.copy(alpha = if (glassColors.isDark) 0.40f else 0.08f)
 
     Box(
         modifier = modifier
             .shadow(
-                elevation = shadowElevation,
+                elevation = if (useFrostedGlass) shadowElevation else shadowElevation.coerceAtMost(4.dp),
                 shape = shape,
                 ambientColor = shadowColor,
                 spotColor = shadowColor
             )
             .clip(shape)
-            .drawWithContent {
-                drawContent()
-                // 1px white inner-edge highlight at ~20% opacity along the top edge
-                drawLine(
-                    color = Color.White.copy(alpha = 0.20f),
-                    start = Offset(12f, 0.5f),
-                    end = Offset((size.width - 12f).coerceAtLeast(12f), 0.5f),
-                    strokeWidth = 1f
-                )
-            }
-            .border(width = 0.85.dp, brush = specularRimBrush, shape = shape)
+            .then(
+                if (useFrostedGlass) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.18f),
+                            start = Offset(12f, 0.5f),
+                            end = Offset((size.width - 12f).coerceAtLeast(12f), 0.5f),
+                            strokeWidth = 1f
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .border(width = if (useFrostedGlass) 0.65.dp else 1.dp, brush = specularRimBrush, shape = shape)
     ) {
         val backdropModifier = Modifier
             .matchParentSize()
             .let { base ->
-                if (isApi31Plus) {
+                if (useFrostedGlass && isApi31Plus) {
                     base.blur(blurRadius)
                 } else {
                     base
@@ -146,12 +167,7 @@ fun LiquidGlassPanel(
                 this.clip = true
             }
             .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        panelBackgroundColor,
-                        panelBackgroundColor.copy(alpha = (panelBackgroundColor.alpha - 0.05f).coerceAtLeast(0.55f))
-                    )
-                )
+                color = panelBackgroundColor
             )
 
         Box(modifier = backdropModifier)

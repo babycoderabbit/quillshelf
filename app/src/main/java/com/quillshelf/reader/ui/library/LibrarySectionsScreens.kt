@@ -139,8 +139,10 @@ fun ReadingNowScreen(
     val readingNowBooks = remember(uiState.books) {
         uiState.books
             .filter { item ->
-                (item.progress?.characterOffset ?: 0L) > 0L ||
-                    (item.progress?.percentageComplete ?: 0f) > 0f
+                val pct = item.progress?.percentageComplete ?: 0f
+                !item.book.haveRead &&
+                    pct < 0.995f &&
+                    ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
             }
             .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
     }
@@ -229,9 +231,10 @@ fun BooksAndDocumentsScreen(
         } else {
             val pinnedReadingNow = formatFilteredBooks
                 .filter { item ->
+                    val pct = item.progress?.percentageComplete ?: 0f
                     !item.book.haveRead &&
-                        ((item.progress?.characterOffset ?: 0L) > 0L ||
-                            (item.progress?.percentageComplete ?: 0f) > 0f)
+                        pct < 0.995f &&
+                        ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
                 }
                 .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
             val pinnedIds = pinnedReadingNow.mapTo(HashSet()) { it.book.id }
@@ -641,10 +644,10 @@ private fun buildGroupedSections(books: List<BookWithProgress>): List<BookSectio
     val haveRead = mutableListOf<BookWithProgress>()
 
     for (item in books) {
-        val hasProgress = (item.progress?.characterOffset ?: 0L) > 0L ||
-            (item.progress?.percentageComplete ?: 0f) > 0f
+        val pct = item.progress?.percentageComplete ?: 0f
+        val hasProgress = (item.progress?.characterOffset ?: 0L) > 0L || pct > 0f
         when {
-            item.book.haveRead -> haveRead.add(item)
+            item.book.haveRead || pct >= 0.995f -> haveRead.add(item)
             hasProgress -> readingNow.add(item)
             item.book.toRead -> toRead.add(item)
             else -> unread.add(item)

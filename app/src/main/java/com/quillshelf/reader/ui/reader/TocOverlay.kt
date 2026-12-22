@@ -8,6 +8,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,14 +39,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.quillshelf.reader.domain.model.document.DocumentChapter
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
@@ -85,8 +94,10 @@ fun TocOverlay(
                 enter = slideInVertically(initialOffsetY = { it }),
                 exit = slideOutVertically(targetOffsetY = { it })
             ) {
+                var sheetDragY by remember(visible) { mutableFloatStateOf(0f) }
                 LiquidGlassPanel(
                     modifier = Modifier
+                        .offset { IntOffset(0, sheetDragY.roundToInt().coerceAtLeast(0)) }
                         .widthIn(max = 580.dp)
                         .fillMaxWidth()
                         .fillMaxHeight(0.70f)
@@ -95,10 +106,10 @@ fun TocOverlay(
                             indication = null,
                             onClick = {}
                         ),
-                    shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
-                    tintAlpha = 0.92f,
-                    blurRadius = 26.dp,
-                    shadowElevation = 20.dp,
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    tintAlpha = 1f,
+                    blurRadius = 0.dp,
+                    shadowElevation = 16.dp,
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     Column(
@@ -107,11 +118,23 @@ fun TocOverlay(
                             .navigationBarsPadding()
                             .padding(horizontal = 18.dp)
                     ) {
-                        // Glass drag handle
+                        // Drag handle
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 10.dp),
+                                .draggable(
+                                    orientation = Orientation.Vertical,
+                                    state = rememberDraggableState { delta ->
+                                        sheetDragY = (sheetDragY + delta).coerceAtLeast(0f)
+                                    },
+                                    onDragStopped = {
+                                        if (sheetDragY > 140f) {
+                                            onDismiss()
+                                        }
+                                        sheetDragY = 0f
+                                    }
+                                )
+                                .padding(top = 12.dp, bottom = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(

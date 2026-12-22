@@ -4,12 +4,14 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,6 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,6 +154,13 @@ fun SettingsScreen(
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var expandedSectionKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun toggleSection(key: String) {
+        expandedSectionKey = if (expandedSectionKey == key) null else key
+    }
+
+    val strings = LocalAppStrings.current
 
     LiquidGlassBackdrop {
         Box(
@@ -236,55 +248,153 @@ fun SettingsScreen(
                         }
                     }
                 } else {
-                    item { TextSettingsPanel(uiState, viewModel) }
-                    item { AppearanceSettingsPanel(uiState, viewModel) }
                     item {
-                        FileScanSettingsPanel(
-                            uiState = uiState,
-                            viewModel = viewModel,
-                            onScanEntirePhone = ::onScanEntirePhoneClick,
-                            onAllowAllFilesAccess = {
-                                allFilesAccessLauncher.launch(createAllFilesAccessIntent(context))
-                            },
-                            onChangeFolder = { folderPickerLauncher.launch(null) },
-                            onRescan = viewModel::onRescanRequested,
-                            onOpenExclusions = { showExclusionsDialog = true }
-                        )
+                        CollapsibleSettingsSection(
+                            title = strings.sectionText,
+                            summary = "${uiState.settings.fontSizeSp.toInt()} sp • ${uiState.settings.fontFamily.name.lowercase().replaceFirstChar { it.uppercase() }}",
+                            expanded = expandedSectionKey == "text",
+                            onToggle = { toggleSection("text") }
+                        ) {
+                            TextSettingsPanel(uiState, viewModel)
+                        }
                     }
                     item {
-                        BackupRestoreSettingsPanel(
-                            uiState = uiState,
-                            onToggleAutoBackup = viewModel::setAutoBackupEnabled,
-                            onCreateBackup = { createBackupLauncher.launch("quillshelf_backup.json") },
-                            onImportBackup = {
-                                importBackupLauncher.launch(arrayOf("application/json", "*/*"))
-                            }
-                        )
-                    }
-                    item { ReadingFeaturesPanel(uiState, viewModel) }
-                    item { FlippingAndIndicatorSettingsPanel(uiState, viewModel) }
-                    item {
-                        TranslatorDictionarySettingsPanel(
-                            uiState = uiState,
-                            viewModel = viewModel,
-                            onOpenDictionary = { showDictionaryDialog = true }
-                        )
-                    }
-                    item { FullScreenSettingsPanel(uiState, viewModel) }
-                    item { MultiDocumentSettingsPanel(uiState, viewModel) }
-                    item { ScreenOnTimerSettingsPanel(uiState, viewModel) }
-                    item {
-                        OtherSettingsPanel(
-                            uiState = uiState,
-                            viewModel = viewModel,
-                            onOpenAbout = { showAboutDialog = true }
-                        )
+                        CollapsibleSettingsSection(
+                            title = strings.sectionAppearance,
+                            summary = "${uiState.settings.themeMode.name.lowercase().replaceFirstChar { it.uppercase() }} • ${uiState.settings.accentPreset.label}",
+                            expanded = expandedSectionKey == "appearance",
+                            onToggle = { toggleSection("appearance") }
+                        ) {
+                            AppearanceSettingsPanel(uiState, viewModel)
+                        }
                     }
                     item {
-                        AppUpdatesPanel(
-                            uiState = uiState,
-                            onCheckForUpdates = viewModel::checkForUpdates
-                        )
+                        CollapsibleSettingsSection(
+                            title = "File Scan",
+                            summary = "${uiState.indexedBookCount} books indexed",
+                            expanded = expandedSectionKey == "scan",
+                            onToggle = { toggleSection("scan") }
+                        ) {
+                            FileScanSettingsPanel(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onScanEntirePhone = ::onScanEntirePhoneClick,
+                                onAllowAllFilesAccess = {
+                                    allFilesAccessLauncher.launch(createAllFilesAccessIntent(context))
+                                },
+                                onChangeFolder = { folderPickerLauncher.launch(null) },
+                                onRescan = viewModel::onRescanRequested,
+                                onOpenExclusions = { showExclusionsDialog = true }
+                            )
+                        }
+                    }
+                    item {
+                        CollapsibleSettingsSection(
+                            title = "Backup & Restore",
+                            summary = if (uiState.settings.autoBackupEnabled) "Auto-backup on" else "Manual backup",
+                            expanded = expandedSectionKey == "backup",
+                            onToggle = { toggleSection("backup") }
+                        ) {
+                            BackupRestoreSettingsPanel(
+                                uiState = uiState,
+                                onToggleAutoBackup = viewModel::setAutoBackupEnabled,
+                                onCreateBackup = { createBackupLauncher.launch("quillshelf_backup.json") },
+                                onImportBackup = {
+                                    importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                                }
+                            )
+                        }
+                    }
+                    item {
+                        CollapsibleSettingsSection(
+                            title = strings.sectionReading,
+                            summary = if (uiState.settings.readBookOnStart) "Reopen last book on start" else "Open library on start",
+                            expanded = expandedSectionKey == "reading",
+                            onToggle = { toggleSection("reading") }
+                        ) {
+                            ReadingFeaturesPanel(uiState, viewModel)
+                        }
+                    }
+                    item {
+                        CollapsibleSettingsSection(
+                            title = strings.sectionFlipping,
+                            summary = "${if (uiState.settings.defaultVerticalFlip) "Vertical" else "Horizontal"} • ${uiState.settings.defaultProgressIndicatorMode.label}",
+                            expanded = expandedSectionKey == "flipping",
+                            onToggle = { toggleSection("flipping") }
+                        ) {
+                            FlippingAndIndicatorSettingsPanel(uiState, viewModel)
+                        }
+                    }
+                    item {
+                        CollapsibleSettingsSection(
+                            title = "Translator, Dictionary & Web",
+                            summary = "${uiState.dictionaryWordCount} saved words",
+                            expanded = expandedSectionKey == "lookup",
+                            onToggle = { toggleSection("lookup") }
+                        ) {
+                            TranslatorDictionarySettingsPanel(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onOpenDictionary = { showDictionaryDialog = true }
+                            )
+                        }
+                    }
+                    item {
+                        CollapsibleSettingsSection(
+                            title = "Full-Screen Mode",
+                            summary = if (uiState.settings.fullScreenReading) "System bars hidden while reading" else "Standard system bars",
+                            expanded = expandedSectionKey == "fullscreen",
+                            onToggle = { toggleSection("fullscreen") }
+                        ) {
+                            FullScreenSettingsPanel(uiState, viewModel)
+                        }
+                    }
+                    item {
+                        CollapsibleSettingsSection(
+                            title = "Multi-Document Mode",
+                            summary = if (uiState.settings.multiDocumentMode) "In-app switcher enabled" else "Off",
+                            expanded = expandedSectionKey == "multidoc",
+                            onToggle = { toggleSection("multidoc") }
+                        ) {
+                            MultiDocumentSettingsPanel(uiState, viewModel)
+                        }
+                    }
+                    item {
+                        CollapsibleSettingsSection(
+                            title = "Screen-On Timer",
+                            summary = "+${uiState.settings.screenOnExtraMinutes} min while reading",
+                            expanded = expandedSectionKey == "screenon",
+                            onToggle = { toggleSection("screenon") }
+                        ) {
+                            ScreenOnTimerSettingsPanel(uiState, viewModel)
+                        }
+                    }
+                    item {
+                        CollapsibleSettingsSection(
+                            title = "Other & Statistics",
+                            summary = "Language, stats, about",
+                            expanded = expandedSectionKey == "other",
+                            onToggle = { toggleSection("other") }
+                        ) {
+                            OtherSettingsPanel(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onOpenAbout = { showAboutDialog = true }
+                            )
+                        }
+                    }
+                    item {
+                        CollapsibleSettingsSection(
+                            title = "App Updates",
+                            summary = "v${uiState.appVersion}",
+                            expanded = expandedSectionKey == "updates",
+                            onToggle = { toggleSection("updates") }
+                        ) {
+                            AppUpdatesPanel(
+                                uiState = uiState,
+                                onCheckForUpdates = viewModel::checkForUpdates
+                            )
+                        }
                     }
                 }
             }
@@ -332,6 +442,61 @@ fun SettingsScreen(
                 onDownloadAndInstall = viewModel::downloadAndInstallUpdate,
                 onDismiss = viewModel::dismissUpdateDialog
             )
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleSettingsSection(
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LiquidGlassPanel(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onToggle),
+            shape = RoundedCornerShape(20.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = glassColors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!expanded) {
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glassColors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    tint = glassColors.primaryAccent
+                )
+            }
+        }
+        AnimatedVisibility(visible = expanded) {
+            content()
         }
     }
 }
@@ -868,6 +1033,13 @@ private fun FlippingAndIndicatorSettingsPanel(
                 title = "Volume buttons flip pages",
                 checked = uiState.settings.defaultVolumeButtonsFlip,
                 onCheckedChange = viewModel::setDefaultVolumeButtonsFlip
+            )
+
+            SettingsSwitchRow(
+                title = "Tap edges to turn pages",
+                subtitle = "Tap extreme left/right in horizontal mode",
+                checked = uiState.settings.tapToTurnPages,
+                onCheckedChange = viewModel::setTapToTurnPages
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -113,16 +113,65 @@ object DocxXmlParser {
         val body = doc.getElementsByTagNameNS("*", "body").item(0) as? Element ?: return emptyList()
 
         val runs = mutableListOf<StyledTextRun>()
-        val children = body.childNodes
+        extractBodyContainer(body, styleMap, runs)
+        return runs
+    }
+
+    private fun extractBodyContainer(
+        container: Element,
+        styleMap: Map<String, StyleInfo>,
+        outRuns: MutableList<StyledTextRun>
+    ) {
+        val children = container.childNodes
         for (i in 0 until children.length) {
             val node = children.item(i)
             if (node.nodeType != Node.ELEMENT_NODE) continue
             val el = node as Element
-            if (el.localNameOrTag() == "p") {
-                extractParagraph(el, styleMap, runs)
+            when (el.localNameOrTag()) {
+                "p" -> extractParagraph(el, styleMap, outRuns)
+                "tbl" -> extractTable(el, styleMap, outRuns)
+                "sdt", "sdtContent", "ins", "customXml" -> extractBodyContainer(el, styleMap, outRuns)
             }
         }
-        return runs
+    }
+
+    private fun extractTable(
+        tblEl: Element,
+        styleMap: Map<String, StyleInfo>,
+        outRuns: MutableList<StyledTextRun>
+    ) {
+        val rows = tblEl.childNodes
+        for (r in 0 until rows.length) {
+            val rowEl = rows.item(r) as? Element ?: continue
+            if (rowEl.localNameOrTag() != "tr") continue
+            val cells = rowEl.childNodes
+            val rowCellsRuns = mutableListOf<List<StyledTextRun>>()
+            for (c in 0 until cells.length) {
+                val cellEl = cells.item(c) as? Element ?: continue
+                if (cellEl.localNameOrTag() != "tc") continue
+                val cellRuns = mutableListOf<StyledTextRun>()
+                extractBodyContainer(cellEl, styleMap, cellRuns)
+                val trimmed = cellRuns.dropLastWhile { it.isParagraphBreak }
+                if (trimmed.isNotEmpty()) {
+                    rowCellsRuns.add(trimmed)
+                }
+            }
+            if (rowCellsRuns.isNotEmpty()) {
+                rowCellsRuns.forEachIndexed { idx, cellRuns ->
+                    if (idx > 0) {
+                        outRuns.add(StyledTextRun(text = "  |  "))
+                    }
+                    cellRuns.forEach { run ->
+                        if (run.isParagraphBreak) {
+                            outRuns.add(StyledTextRun(text = " "))
+                        } else {
+                            outRuns.add(run)
+                        }
+                    }
+                }
+                outRuns.add(StyledTextRun(text = "", isParagraphBreak = true))
+            }
+        }
     }
 
     private fun extractParagraph(
@@ -137,33 +186,41 @@ object DocxXmlParser {
         val isHeading = headingLevel != null
 
         var paragraphHadText = false
-        val childNodes = pEl.childNodes
-        for (i in 0 until childNodes.length) {
-            val child = childNodes.item(i) as? Element ?: continue
-            if (child.localNameOrTag() != "r") continue
+        fun walkParagraphChildren(parent: Element) {
+            val childNodes = parent.childNodes
+            for (i in 0 until childNodes.length) {
+                val child = childNodes.item(i) as? Element ?: continue
+                when (child.localNameOrTag()) {
+                    "r" -> {
+                        val rPr = child.firstChildElement("rPr")
+                        val isBold = rPr?.firstChildElement("b")?.let { isToggleEnabled(it) }
+                            ?: (styleInfo?.isBold == true)
+                        val isItalic = rPr?.firstChildElement("i")?.let { isToggleEnabled(it) } ?: false
+                        val szHalfPts = rPr?.firstChildElement("sz")?.getWordAttr("val")?.toFloatOrNull()
+                        val fontSize = szHalfPts?.div(2f) ?: styleInfo?.fontSizePt ?: 12f
 
-            val rPr = child.firstChildElement("rPr")
-            val isBold = rPr?.firstChildElement("b")?.let { isToggleEnabled(it) }
-                ?: (styleInfo?.isBold == true)
-            val isItalic = rPr?.firstChildElement("i")?.let { isToggleEnabled(it) } ?: false
-            val szHalfPts = rPr?.firstChildElement("sz")?.getWordAttr("val")?.toFloatOrNull()
-            val fontSize = szHalfPts?.div(2f) ?: styleInfo?.fontSizePt ?: 12f
-
-            val text = extractRunText(child)
-            if (text.isNotEmpty()) {
-                paragraphHadText = true
-                outRuns.add(
-                    StyledTextRun(
-                        text = text,
-                        fontSize = fontSize,
-                        isBold = isBold,
-                        isItalic = isItalic,
-                        isHeadingStyle = isHeading,
-                        headingLevel = headingLevel
-                    )
-                )
+                        val text = extractRunText(child)
+                        if (text.isNotEmpty()) {
+                            paragraphHadText = true
+                            outRuns.add(
+                                StyledTextRun(
+                                    text = text,
+                                    fontSize = fontSize,
+                                    isBold = isBold,
+                                    isItalic = isItalic,
+                                    isHeadingStyle = isHeading,
+                                    headingLevel = headingLevel
+                                )
+                            )
+                        }
+                    }
+                    "hyperlink", "sdt", "sdtContent", "ins", "smartTag", "fldSimple" -> {
+                        walkParagraphChildren(child)
+                    }
+                }
             }
         }
+        walkParagraphChildren(pEl)
 
         if (paragraphHadText) {
             outRuns.add(StyledTextRun(text = "", isParagraphBreak = true))

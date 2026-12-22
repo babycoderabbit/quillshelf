@@ -2,6 +2,7 @@ package com.quillshelf.reader.ui.navigation
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +29,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -59,6 +62,7 @@ import com.quillshelf.reader.ui.components.FormatFilterSheet
 import com.quillshelf.reader.ui.components.LibraryDrawerDestination
 import com.quillshelf.reader.ui.components.LibraryNavigationDrawer
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
+import com.quillshelf.reader.ui.components.MultiSelectDockState
 import com.quillshelf.reader.ui.components.TopLevelTab
 import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.components.readingBackdropBlur
@@ -271,8 +275,10 @@ fun QuillshelfNavHost() {
         val books = sectionsUiState.books
         mapOf(
             LibraryDrawerDestination.READING_NOW to books.count { item ->
-                (item.progress?.characterOffset ?: 0L) > 0L ||
-                    (item.progress?.percentageComplete ?: 0f) > 0f
+                val pct = item.progress?.percentageComplete ?: 0f
+                !item.book.haveRead &&
+                    pct < 0.995f &&
+                    ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
             },
             LibraryDrawerDestination.BOOKS_AND_DOCUMENTS to books.size,
             LibraryDrawerDestination.FAVORITES to books.count { it.book.isFavorite },
@@ -336,7 +342,40 @@ fun QuillshelfNavHost() {
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val edgeSwipeThresholdPx = with(LocalDensity.current) { 40.dp.toPx() }
+    val dragTriggerPx = with(LocalDensity.current) { 44.dp.toPx() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (showBottomTabBar && !isDrawerOpen) {
+                    Modifier.pointerInput(Unit) {
+                        var startedFromEdge = false
+                        var totalDragX = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                startedFromEdge = offset.x <= edgeSwipeThresholdPx
+                                totalDragX = 0f
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (startedFromEdge) {
+                                    totalDragX += dragAmount
+                                    if (totalDragX >= dragTriggerPx) {
+                                        isDrawerOpen = true
+                                        startedFromEdge = false
+                                    }
+                                }
+                            },
+                            onDragEnd = { startedFromEdge = false; totalDragX = 0f },
+                            onDragCancel = { startedFromEdge = false; totalDragX = 0f }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -478,7 +517,7 @@ fun QuillshelfNavHost() {
                 }
             }
 
-            if (showBottomTabBar) {
+            if (showBottomTabBar && !MultiSelectDockState.isActive) {
                 FloatingGlassTabBar(
                     currentRoute = currentRoute,
                     onTabSelected = { tab ->

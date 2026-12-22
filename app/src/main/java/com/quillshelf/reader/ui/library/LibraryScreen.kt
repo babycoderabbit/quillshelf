@@ -161,9 +161,10 @@ fun LibraryScreen(
                     )
                     val readingNowBooks = visibleBooks
                         .filter { item ->
+                            val pct = item.progress?.percentageComplete ?: 0f
                             !item.book.haveRead &&
-                                ((item.progress?.characterOffset ?: 0L) > 0L ||
-                                    (item.progress?.percentageComplete ?: 0f) > 0f)
+                                pct < 0.995f &&
+                                ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
                         }
                         .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
                     if (readingNowBooks.isNotEmpty()) {

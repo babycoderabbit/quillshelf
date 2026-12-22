@@ -1,6 +1,7 @@
 package com.quillshelf.reader.ui.reader
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -10,7 +11,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +27,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -63,6 +66,7 @@ import com.quillshelf.reader.data.engine.pdf.PdfPageLink
 import com.quillshelf.reader.domain.model.PageFlipStyle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -77,8 +81,10 @@ fun PdfPageViewer(
     pageFlipStyle: PageFlipStyle,
     initialPage: Int,
     volumeButtonsFlip: Boolean,
+    tapToTurnPages: Boolean = true,
     externalTargetPage: Int?,
     onExternalTargetConsumed: () -> Unit,
+    onJumpBackTrack: (fromPage: Int, toPage: Int) -> Unit = { _, _ -> },
     onPageChanged: (Int) -> Unit,
     onTap: () -> Unit,
     modifier: Modifier = Modifier
@@ -87,6 +93,9 @@ fun PdfPageViewer(
     val clampedInitial = initialPage.coerceIn(0, safePageCount - 1)
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val edgeTapPx = with(density) { 48.dp.toPx() }
 
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -108,7 +117,6 @@ fun PdfPageViewer(
     when (pageFlipStyle) {
         PageFlipStyle.VERTICAL -> {
             val listState = rememberLazyListState(initialFirstVisibleItemIndex = clampedInitial)
-            val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
 
             LaunchedEffect(externalTargetPage) {
                 if (externalTargetPage != null) {
@@ -151,9 +159,13 @@ fun PdfPageViewer(
                     .onSizeChanged { viewportSize = it }
                     .twoFingerPinchZoom(
                         getScale = { zoomScale },
+                        allowVerticalPassThrough = true,
                         onZoomChange = { newScale, pan ->
                             zoomScale = newScale
-                            panOffset = clampPan(panOffset + pan, newScale)
+                            panOffset = clampPan(
+                                Offset(panOffset.x + pan.x, 0f),
+                                newScale
+                            )
                         },
                         onResetZoom = {
                             zoomScale = 1f
@@ -167,22 +179,21 @@ fun PdfPageViewer(
                                 zoomScale = 2.0f
                             }
                         },
-                        onSingleTap = onTap
+                        onSingleTap = { onTap() }
                     )
             ) {
                 LazyColumn(
                     state = listState,
-                    flingBehavior = snapFlingBehavior,
-                    userScrollEnabled = zoomScale <= 1.04f,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 56.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    userScrollEnabled = true,
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 48.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             scaleX = zoomScale
                             scaleY = zoomScale
                             translationX = panOffset.x
-                            translationY = panOffset.y
+                            translationY = 0f
                         }
                 ) {
                     items(count = safePageCount, key = { it }) { pageIndex ->
@@ -192,6 +203,7 @@ fun PdfPageViewer(
                             onLinkClick = { link ->
                                 val target = link.targetPage
                                 if (target != null && target in 0 until safePageCount) {
+                                    onJumpBackTrack(listState.firstVisibleItemIndex, target)
                                     coroutineScope.launch {
                                         listState.animateScrollToItem(target)
                                     }
@@ -275,7 +287,28 @@ fun PdfPageViewer(
                                 zoomScale = 2.0f
                             }
                         },
-                        onSingleTap = onTap
+                        onSingleTap = { tapOffset ->
+                            val w = viewportSize.width.toFloat()
+                            if (tapToTurnPages && zoomScale <= 1.04f && w > edgeTapPx * 2.5f) {
+                                when {
+                                    tapOffset.x <= edgeTapPx -> {
+                                        val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
+                                        if (prev != pagerState.currentPage) {
+                                            coroutineScope.launch { pagerState.animateScrollToPage(prev) }
+                                        }
+                                    }
+                                    tapOffset.x >= w - edgeTapPx -> {
+                                        val next = (pagerState.currentPage + 1).coerceAtMost(safePageCount - 1)
+                                        if (next != pagerState.currentPage) {
+                                            coroutineScope.launch { pagerState.animateScrollToPage(next) }
+                                        }
+                                    }
+                                    else -> onTap()
+                                }
+                            } else {
+                                onTap()
+                            }
+                        }
                     )
             ) {
                 HorizontalPager(
@@ -293,8 +326,15 @@ fun PdfPageViewer(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 8.dp, vertical = 48.dp),
-                        contentAlignment = Alignment.Center
+                            .then(
+                                if (isLandscape) {
+                                    Modifier.verticalScroll(rememberScrollState())
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = 0.dp, vertical = if (isLandscape) 8.dp else 24.dp),
+                        contentAlignment = if (isLandscape) Alignment.TopCenter else Alignment.Center
                     ) {
                         PdfRenderedPageItem(
                             filePath = filePath,
@@ -302,6 +342,7 @@ fun PdfPageViewer(
                             onLinkClick = { link ->
                                 val target = link.targetPage
                                 if (target != null && target in 0 until safePageCount) {
+                                    onJumpBackTrack(pagerState.currentPage, target)
                                     coroutineScope.launch {
                                         pagerState.animateScrollToPage(target)
                                     }
@@ -432,18 +473,19 @@ private fun PdfRenderedPageItem(
  */
 internal fun Modifier.twoFingerPinchZoom(
     getScale: () -> Float,
+    allowVerticalPassThrough: Boolean = false,
     onZoomChange: (newScale: Float, pan: Offset) -> Unit,
     onResetZoom: () -> Unit,
     onDoubleTapZoom: () -> Unit,
-    onSingleTap: () -> Unit
+    onSingleTap: (Offset) -> Unit
 ): Modifier = this
     .pointerInput(Unit) {
         detectTapGestures(
-            onTap = { onSingleTap() },
+            onTap = { offset -> onSingleTap(offset) },
             onDoubleTap = { onDoubleTapZoom() }
         )
     }
-    .pointerInput(Unit) {
+    .pointerInput(allowVerticalPassThrough) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false)
             do {
@@ -454,12 +496,18 @@ internal fun Modifier.twoFingerPinchZoom(
                     val zoom = event.calculateZoom()
                     val pan = event.calculatePan()
                     val nextScale = (getScale() * zoom).coerceIn(1f, 3.5f)
+                    val isDragging = pan.getDistance() > 3f
+                    val shouldConsumePan = if (allowVerticalPassThrough && pressedCount == 1) {
+                        abs(pan.x) > abs(pan.y) * 1.15f
+                    } else {
+                        true
+                    }
                     if (nextScale <= 1.02f && zoom < 1f) {
                         onResetZoom()
-                    } else if (zoom != 1f || (zoomed && pan != Offset.Zero)) {
+                    } else if (zoom != 1f || (zoomed && isDragging && shouldConsumePan)) {
                         onZoomChange(nextScale, pan)
                     }
-                    if (pressedCount >= 2 || zoomed) {
+                    if (pressedCount >= 2 || (zoomed && isDragging && shouldConsumePan)) {
                         event.changes.forEach { it.consume() }
                     }
                 }

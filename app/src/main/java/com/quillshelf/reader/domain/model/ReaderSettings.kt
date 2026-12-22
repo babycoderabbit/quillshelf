@@ -29,7 +29,7 @@ enum class AccentPreset(
     val darkHex: Long,
     val label: String
 ) {
-    OCEAN(0xFF30568B, 0xFFA7C8FF, "Quill Blue"),
+    OCEAN(0xFF1E3A5F, 0xFF8AB4F8, "Deep Navy"),
     SAGE(0xFF5B8A72, 0xFF8FBFA3, "Sage"),
     AMBER(0xFF8B5E30, 0xFFFFCA8A, "Amber"),
     PLUM(0xFF6B4C8A, 0xFFD4B5FF, "Plum"),
@@ -51,6 +51,7 @@ data class ReaderSettings(
     val defaultFlipAnimation: Boolean = true,
     val defaultVolumeButtonsFlip: Boolean = false,
     val defaultVerticalFlip: Boolean = false,
+    val tapToTurnPages: Boolean = true,
     val defaultProgressIndicatorMode: ProgressIndicatorMode = ProgressIndicatorMode.LINE,
     val translatorBaseUrl: String = "https://translate.google.com/?sl=auto&tl=en&text=",
     val useExternalDictionaryApp: Boolean = false,

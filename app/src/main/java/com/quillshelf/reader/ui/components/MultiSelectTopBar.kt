@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -179,6 +180,10 @@ fun MultiSelectTopBar(
  * Floating, draggable multi-select action bar reachable from anywhere on screen
  * without scrolling back to the top of the list.
  */
+object MultiSelectDockState {
+    var isActive by mutableStateOf(false)
+}
+
 @Composable
 fun FloatingMultiSelectBar(
     selectedCount: Int,
@@ -195,11 +200,16 @@ fun FloatingMultiSelectBar(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var menuExpanded by remember { mutableStateOf(false) }
 
+    DisposableEffect(Unit) {
+        MultiSelectDockState.isActive = true
+        onDispose { MultiSelectDockState.isActive = false }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 104.dp),
+            .padding(horizontal = 16.dp, vertical = 18.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
         LiquidGlassPanel(

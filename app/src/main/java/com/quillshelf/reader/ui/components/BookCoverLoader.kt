@@ -31,7 +31,7 @@ import java.util.zip.ZipInputStream
 object BookCoverLoader {
 
     private const val MAX_CACHE_KB = 16 * 1024 // 16 MB
-    private val IMAGE_EXTENSIONS = listOf(".jpg", ".jpeg", ".png", ".webp")
+    private val IMAGE_EXTENSIONS = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif")
 
     private val memoryCache = object : LruCache<Long, Bitmap>(MAX_CACHE_KB) {
         override fun sizeOf(key: Long, value: Bitmap): Int {
@@ -108,35 +108,133 @@ object BookCoverLoader {
     private fun extractEpubCoverFromFile(file: File): ByteArray? {
         if (!file.exists() || !file.canRead()) return null
         ZipFile(file).use { zip ->
-            val entries = zip.entries().asSequence()
-                .filter { !it.isDirectory && isImageEntry(it.name) }
-                .toList()
-            val best = entries.firstOrNull { it.name.lowercase().contains("cover") }
-                ?: entries.maxByOrNull { it.size }
-                ?: return null
+            val allEntries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
+            val opfCoverHref = resolveOpfCoverHref(
+                containerBytes = allEntries.firstOrNull {
+                    it.name.equals("META-INF/container.xml", ignoreCase = true)
+                }?.let { zip.getInputStream(it).use { s -> s.readBytes() } },
+                readEntry = { path ->
+                    allEntries.firstOrNull { it.name.equals(path, ignoreCase = true) }
+                        ?.let { zip.getInputStream(it).use { s -> s.readBytes() } }
+                }
+            )
+            if (opfCoverHref != null) {
+                val match = allEntries.firstOrNull {
+                    it.name.equals(opfCoverHref, ignoreCase = true) ||
+                        it.name.endsWith("/$opfCoverHref", ignoreCase = true)
+                }
+                if (match != null) {
+                    return zip.getInputStream(match).use { it.readBytes() }
+                }
+            }
+
+            val imageEntries = allEntries.filter { isImageEntry(it.name) }
+            val best = imageEntries.firstOrNull {
+                val lower = it.name.lowercase()
+                lower.contains("cover") || lower.contains("titlepage")
+            } ?: imageEntries.maxByOrNull { it.size } ?: return null
             return zip.getInputStream(best).use { it.readBytes() }
         }
     }
 
     private fun extractEpubCoverFromStream(context: Context, uri: Uri): ByteArray? {
         val stream = context.contentResolver.openInputStream(uri) ?: return null
-        var fallbackBytes: ByteArray? = null
+        val imageMap = linkedMapOf<String, ByteArray>()
+        var containerBytes: ByteArray? = null
+        val opfCandidates = mutableMapOf<String, ByteArray>()
+
         ZipInputStream(stream).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
-                if (!entry.isDirectory && isImageEntry(entry.name)) {
-                    val data = zis.readBytes()
-                    if (entry.name.lowercase().contains("cover")) {
-                        return data
-                    }
-                    if (fallbackBytes == null || data.size > fallbackBytes.size) {
-                        fallbackBytes = data
+                if (!entry.isDirectory) {
+                    val name = entry.name
+                    when {
+                        name.equals("META-INF/container.xml", ignoreCase = true) -> {
+                            containerBytes = zis.readBytes()
+                        }
+                        name.endsWith(".opf", ignoreCase = true) -> {
+                            opfCandidates[name] = zis.readBytes()
+                        }
+                        isImageEntry(name) -> {
+                            imageMap[name] = zis.readBytes()
+                        }
                     }
                 }
                 entry = zis.nextEntry
             }
         }
-        return fallbackBytes
+
+        val opfCoverHref = resolveOpfCoverHref(
+            containerBytes = containerBytes,
+            readEntry = { path ->
+                opfCandidates.entries.firstOrNull { it.key.equals(path, ignoreCase = true) }?.value
+                    ?: opfCandidates.values.firstOrNull()
+            }
+        )
+        if (opfCoverHref != null) {
+            val match = imageMap.entries.firstOrNull {
+                it.key.equals(opfCoverHref, ignoreCase = true) ||
+                    it.key.endsWith("/$opfCoverHref", ignoreCase = true)
+            }
+            if (match != null) return match.value
+        }
+
+        return imageMap.entries.firstOrNull {
+            val lower = it.key.lowercase()
+            lower.contains("cover") || lower.contains("titlepage")
+        }?.value ?: imageMap.values.maxByOrNull { it.size }
+    }
+
+    private fun resolveOpfCoverHref(
+        containerBytes: ByteArray?,
+        readEntry: (String) -> ByteArray?
+    ): String? {
+        val containerXml = containerBytes?.decodeToString() ?: return null
+        val opfPath = Regex("""full-path\s*=\s*["']([^"']+\.opf)["']""", RegexOption.IGNORE_CASE)
+            .find(containerXml)?.groupValues?.getOrNull(1) ?: return null
+        val opfXml = readEntry(opfPath)?.decodeToString() ?: return null
+        val opfDir = opfPath.substringBeforeLast('/', "")
+
+        // EPUB 3: <item ... properties="cover-image" href="..."/>
+        val epub3Href = Regex(
+            """<item\b[^>]*properties\s*=\s*["'][^"']*\bcover-image\b[^"']*["'][^>]*href\s*=\s*["']([^"']+)["']""",
+            RegexOption.IGNORE_CASE
+        ).find(opfXml)?.groupValues?.getOrNull(1)
+            ?: Regex(
+                """<item\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*properties\s*=\s*["'][^"']*\bcover-image\b[^"']*["']""",
+                RegexOption.IGNORE_CASE
+            ).find(opfXml)?.groupValues?.getOrNull(1)
+
+        // EPUB 2: <meta name="cover" content="cover-id"/> -> <item id="cover-id" href="..."/>
+        val epub2Href = if (epub3Href == null) {
+            val coverId = Regex(
+                """<meta\b[^>]*name\s*=\s*["']cover["'][^>]*content\s*=\s*["']([^"']+)["']""",
+                RegexOption.IGNORE_CASE
+            ).find(opfXml)?.groupValues?.getOrNull(1)
+                ?: Regex(
+                    """<meta\b[^>]*content\s*=\s*["']([^"']+)["'][^>]*name\s*=\s*["']cover["']""",
+                    RegexOption.IGNORE_CASE
+                ).find(opfXml)?.groupValues?.getOrNull(1)
+            if (coverId != null) {
+                val escapedId = Regex.escape(coverId)
+                Regex(
+                    """<item\b[^>]*id\s*=\s*["']$escapedId["'][^>]*href\s*=\s*["']([^"']+)["']""",
+                    RegexOption.IGNORE_CASE
+                ).find(opfXml)?.groupValues?.getOrNull(1)
+                    ?: Regex(
+                        """<item\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*id\s*=\s*["']$escapedId["']""",
+                        RegexOption.IGNORE_CASE
+                    ).find(opfXml)?.groupValues?.getOrNull(1)
+            } else null
+        } else null
+
+        val rawHref = (epub3Href ?: epub2Href)?.trim() ?: return null
+        val cleanHref = rawHref.substringBefore('#').removePrefix("./")
+        return if (opfDir.isNotEmpty() && !cleanHref.startsWith("$opfDir/")) {
+            "$opfDir/$cleanHref"
+        } else {
+            cleanHref
+        }
     }
 
     private fun isImageEntry(name: String): Boolean {

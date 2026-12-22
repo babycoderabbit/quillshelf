@@ -306,6 +306,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setTapToTurnPages(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTapToTurnPages(enabled)
+        }
+    }
+
     fun setDefaultProgressIndicatorMode(mode: ProgressIndicatorMode) {
         viewModelScope.launch {
             readerPreferencesDataStore.setDefaultProgressIndicatorMode(mode)

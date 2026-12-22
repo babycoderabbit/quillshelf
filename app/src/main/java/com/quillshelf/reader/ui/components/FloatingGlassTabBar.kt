@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +71,15 @@ fun FloatingGlassTabBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        glassColors.background.copy(alpha = 0.86f),
+                        glassColors.background
+                    )
+                )
+            )
             .navigationBarsPadding()
             .padding(horizontal = if (isTablet) 32.dp else 18.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
@@ -86,9 +96,10 @@ fun FloatingGlassTabBar(
             LiquidGlassPanel(
                 modifier = Modifier.weight(1f),
                 shape = CircleShape,
-                tintAlpha = if (glassColors.isDark) 0.84f else 0.90f,
+                tintAlpha = if (glassColors.isDark) 0.84f else 0.86f,
                 blurRadius = 24.dp,
-                shadowElevation = 12.dp,
+                shadowElevation = 10.dp,
+                useFrostedGlass = true,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
             ) {
                 Row(

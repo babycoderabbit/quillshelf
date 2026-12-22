@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.FormatSize
@@ -113,8 +114,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -229,6 +233,22 @@ fun ReaderScreen(
 
     FullScreenImmersiveEffect(enabled = uiState.settings.fullScreenReading)
     ReaderOrientationEffect(orientation = uiState.settings.readerOrientation)
+
+    LaunchedEffect(uiState.isChromeVisible, isLandscape, isOverlayOpen, uiState.activePopover) {
+        if (isLandscape && uiState.isChromeVisible && !isOverlayOpen && uiState.activePopover == ReaderPopover.NONE) {
+            kotlinx.coroutines.delay(3000L)
+            if (uiState.isChromeVisible) {
+                viewModel.toggleChrome()
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.jumpReturnPage) {
+        if (uiState.jumpReturnPage != null) {
+            kotlinx.coroutines.delay(30_000L)
+            viewModel.dismissJumpReturn()
+        }
+    }
     ReaderScreenOnTimerEffect(
         extraMinutes = uiState.settings.screenOnExtraMinutes,
         interactionKey = if (useOriginalPdfPages) {
@@ -501,14 +521,20 @@ fun ReaderScreen(
                                 }
                             }
 
+                            val density = LocalDensity.current
+                            val edgeTapPx = with(density) { 48.dp.toPx() }
+                            val viewportWidthPx = remember { mutableFloatStateOf(0f) }
+
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
+                                    .onSizeChanged { viewportWidthPx.floatValue = it.width.toFloat() }
                                     .then(
                                         if (!useOriginalPdfPages) {
                                             Modifier.twoFingerPinchZoom(
                                                 getScale = { reflowZoomScale },
+                                                allowVerticalPassThrough = bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL,
                                                 onZoomChange = { newScale, pan ->
                                                     reflowZoomScale = newScale
                                                     reflowPanOffset = if (newScale <= 1.02f) {
@@ -532,7 +558,33 @@ fun ReaderScreen(
                                                         reflowZoomScale = 1.6f
                                                     }
                                                 },
-                                                onSingleTap = viewModel::toggleChrome
+                                                onSingleTap = { tapOffset ->
+                                                    val w = viewportWidthPx.floatValue
+                                                    if (
+                                                        uiState.settings.tapToTurnPages &&
+                                                        bookSettings.pageFlipStyle == PageFlipStyle.HORIZONTAL &&
+                                                        reflowZoomScale <= 1.04f &&
+                                                        w > edgeTapPx * 2.5f
+                                                    ) {
+                                                        when {
+                                                            tapOffset.x <= edgeTapPx -> {
+                                                                val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
+                                                                if (prev != pagerState.currentPage) {
+                                                                    coroutineScope.launch { pagerState.animateScrollToPage(prev) }
+                                                                }
+                                                            }
+                                                            tapOffset.x >= w - edgeTapPx -> {
+                                                                val next = (pagerState.currentPage + 1).coerceAtMost((pages.size - 1).coerceAtLeast(0))
+                                                                if (next != pagerState.currentPage) {
+                                                                    coroutineScope.launch { pagerState.animateScrollToPage(next) }
+                                                                }
+                                                            }
+                                                            else -> viewModel.toggleChrome()
+                                                        }
+                                                    } else {
+                                                        viewModel.toggleChrome()
+                                                    }
+                                                }
                                             )
                                         } else {
                                             Modifier
@@ -554,8 +606,12 @@ fun ReaderScreen(
                                         pageFlipStyle = bookSettings.pageFlipStyle,
                                         initialPage = syncedPdfInitialPage,
                                         volumeButtonsFlip = bookSettings.volumeButtonsFlip,
+                                        tapToTurnPages = uiState.settings.tapToTurnPages,
                                         externalTargetPage = pdfExternalTargetPage,
                                         onExternalTargetConsumed = { pdfExternalTargetPage = null },
+                                        onJumpBackTrack = { fromPage, toPage ->
+                                            viewModel.recordJumpFrom(fromPage, toPage)
+                                        },
                                         onPageChanged = { pageIdx ->
                                             viewModel.onPdfPageChanged(pageIdx, pdfPageCount)
                                         },
@@ -630,13 +686,17 @@ fun ReaderScreen(
                                 pages.size.coerceAtLeast(1)
                             }
 
-                            ReaderProgressIndicatorBar(
-                                mode = bookSettings.progressIndicatorMode,
-                                currentPage = indicatorCurrentPage,
-                                totalPages = indicatorTotalPages,
-                                progressPercent = uiState.progressPercent,
-                                pageColors = pageColors
-                            )
+                            if (!uiState.isChromeVisible) {
+                                ReaderProgressIndicatorBar(
+                                    mode = bookSettings.progressIndicatorMode,
+                                    currentPage = indicatorCurrentPage,
+                                    totalPages = indicatorTotalPages,
+                                    progressPercent = uiState.progressPercent,
+                                    pageColors = pageColors
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
                         }
                     }
                 }
@@ -724,16 +784,6 @@ fun ReaderScreen(
                             } else {
                                 pageColors.text
                             }
-                        )
-                    }
-                    IconButton(
-                        onClick = viewModel::openBookSettings,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Reader book settings",
-                            tint = pageColors.text
                         )
                     }
                     Box {
@@ -1253,7 +1303,62 @@ fun ReaderScreen(
             onDismiss = { isAnnotationsVisible = false }
         )
 
-        // Dedicated per-book Reader Settings Liquid Glass sheet
+        // Return to Page X pill (10.mp4) when user jumped away
+        val returnPage = uiState.jumpReturnPage
+        AnimatedVisibility(
+            visible = returnPage != null && !isOverlayOpen,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (uiState.isChromeVisible) 136.dp else 44.dp)
+        ) {
+            if (returnPage != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = glassColors.glassTint,
+                    border = BorderStroke(1.dp, glassColors.primaryAccent.copy(alpha = 0.28f)),
+                    shadowElevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Return to Page ${returnPage + 1}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = glassColors.primaryAccent,
+                            modifier = Modifier.clickable {
+                                val target = viewModel.consumeJumpReturnPage() ?: return@clickable
+                                if (useOriginalPdfPages) {
+                                    pdfExternalTargetPage = target
+                                } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                                    coroutineScope.launch { verticalListState.scrollToItem(target) }
+                                } else {
+                                    coroutineScope.launch { pagerState.scrollToPage(target) }
+                                }
+                            }
+                        )
+                        IconButton(
+                            onClick = viewModel::dismissJumpReturn,
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss",
+                                tint = glassColors.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dedicated per-book Reader Settings sheet
         BookReaderSettingsSheet(
             visible = uiState.isBookSettingsVisible,
             bookTitle = uiState.book?.displayTitle ?: uiState.document?.title.orEmpty(),
@@ -1262,6 +1367,8 @@ fun ReaderScreen(
             isScannedPdf = isScannedPdf,
             reflowEnabled = uiState.settings.reflowEnabled,
             onToggleReflow = viewModel::setReflowEnabled,
+            tapToTurnPages = uiState.settings.tapToTurnPages,
+            onToggleTapToTurnPages = viewModel::setTapToTurnPages,
             readerOrientation = uiState.settings.readerOrientation,
             onSelectReaderOrientation = viewModel::setReaderOrientation,
             onSelectColorMode = viewModel::setColorMode,
@@ -1626,6 +1733,38 @@ private fun HighlightAnnotationDialog(
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Translate,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    val clipboard = LocalClipboardManager.current
+                    AssistChip(
+                        onClick = {
+                            val trimmed = selectedText.trim()
+                            if (trimmed.isNotEmpty()) {
+                                clipboard.setText(AnnotatedString(trimmed))
+                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        label = { Text("Copy") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    AssistChip(
+                        onClick = {
+                            viewModel.toggleBookmark()
+                            Toast.makeText(context, "Bookmark toggled", Toast.LENGTH_SHORT).show()
+                        },
+                        label = { Text("Bookmark") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.BookmarkBorder,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )

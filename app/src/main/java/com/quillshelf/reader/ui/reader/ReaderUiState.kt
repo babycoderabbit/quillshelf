@@ -42,5 +42,7 @@ data class ReaderUiState(
     val activePopover: ReaderPopover = ReaderPopover.NONE,
     val isBookmarked: Boolean = false,
     val annotations: List<Annotation> = emptyList(),
-    val selectedBlockForHighlight: ReaderBlockItem? = null
+    val selectedBlockForHighlight: ReaderBlockItem? = null,
+    val jumpReturnPage: Int? = null,
+    val jumpReturnOffset: Long? = null
 )

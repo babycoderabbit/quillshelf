@@ -239,10 +239,18 @@ class ReaderViewModel @Inject constructor(
         val state = _uiState.value
         val doc = state.document ?: return null
         val targetBlockIndex = state.chapterStartBlockIndices[chapter.orderIndex] ?: return null
+        if (state.currentPageIndex >= 0 && state.currentOffset != chapter.startOffset) {
+            _uiState.update {
+                it.copy(
+                    jumpReturnPage = state.currentPageIndex,
+                    jumpReturnOffset = state.currentOffset
+                )
+            }
+        }
         updateOffsetState(doc, chapter.startOffset)
         _uiState.update { it.copy(isTocVisible = false) }
 
-        viewModelScope.launch {
+        applicationScope.launch {
             documentRepository.updateReadingPosition(
                 bookId = bookId,
                 characterOffset = chapter.startOffset,
@@ -250,6 +258,27 @@ class ReaderViewModel @Inject constructor(
             )
         }
         return targetBlockIndex
+    }
+
+    fun recordJumpFrom(fromPage: Int, toPage: Int) {
+        if (kotlin.math.abs(toPage - fromPage) < 2) return
+        val state = _uiState.value
+        _uiState.update {
+            it.copy(
+                jumpReturnPage = fromPage,
+                jumpReturnOffset = state.currentOffset
+            )
+        }
+    }
+
+    fun dismissJumpReturn() {
+        _uiState.update { it.copy(jumpReturnPage = null, jumpReturnOffset = null) }
+    }
+
+    fun consumeJumpReturnPage(): Int? {
+        val page = _uiState.value.jumpReturnPage ?: return null
+        _uiState.update { it.copy(jumpReturnPage = null, jumpReturnOffset = null) }
+        return page
     }
 
     private fun updateOffsetState(doc: Document, offset: Long) {
@@ -328,6 +357,14 @@ class ReaderViewModel @Inject constructor(
         } else {
             pageStartOffset
         }
+        if (kotlin.math.abs(pageIndex - state.currentPageIndex) >= 3 && state.jumpReturnPage == null) {
+            _uiState.update {
+                it.copy(
+                    jumpReturnPage = state.currentPageIndex,
+                    jumpReturnOffset = state.currentOffset
+                )
+            }
+        }
         updateOffsetState(doc, effectiveOffset)
         _uiState.update {
             it.copy(
@@ -337,13 +374,16 @@ class ReaderViewModel @Inject constructor(
         }
 
         savePositionJob?.cancel()
-        savePositionJob = viewModelScope.launch {
-            delay(350L)
+        savePositionJob = applicationScope.launch {
+            delay(80L)
             documentRepository.updateReadingPosition(
                 bookId = bookId,
                 characterOffset = effectiveOffset,
                 totalCharacterCount = doc.totalCharacterCount
             )
+            if (isLastPage || _uiState.value.progressPercent >= 100) {
+                bookRepository.setHaveRead(bookId, true)
+            }
         }
     }
 
@@ -351,6 +391,15 @@ class ReaderViewModel @Inject constructor(
         val doc = _uiState.value.document ?: return
         val safeTotal = totalPages.coerceAtLeast(1)
         val clampedPage = pageIndex.coerceIn(0, safeTotal - 1)
+        val prevPage = _uiState.value.currentPageIndex
+        if (kotlin.math.abs(clampedPage - prevPage) >= 3 && _uiState.value.jumpReturnPage == null) {
+            _uiState.update {
+                it.copy(
+                    jumpReturnPage = prevPage,
+                    jumpReturnOffset = _uiState.value.currentOffset
+                )
+            }
+        }
         val pct = if (safeTotal <= 1) {
             100
         } else {
@@ -375,19 +424,23 @@ class ReaderViewModel @Inject constructor(
                 totalPages = safeTotal,
                 progressPercent = pct,
                 currentOffset = persistOffset,
-                currentChapterTitle = chapterTitle
+                currentChapterTitle = chapterTitle,
+                isBookmarked = isPositionBookmarked(persistOffset)
             )
         }
         registerOpenDocument(doc = doc, progressPercent = pct)
 
         savePositionJob?.cancel()
-        savePositionJob = viewModelScope.launch {
-            delay(350L)
+        savePositionJob = applicationScope.launch {
+            delay(80L)
             documentRepository.updateReadingPosition(
                 bookId = bookId,
                 characterOffset = persistOffset,
                 totalCharacterCount = persistTotal
             )
+            if (pct >= 100) {
+                bookRepository.setHaveRead(bookId, true)
+            }
         }
     }
 
@@ -419,6 +472,12 @@ class ReaderViewModel @Inject constructor(
         }
         viewModelScope.launch {
             readerPreferencesDataStore.setReflowEnabled(enabled)
+        }
+    }
+
+    fun setTapToTurnPages(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTapToTurnPages(enabled)
         }
     }
 
@@ -621,10 +680,16 @@ class ReaderViewModel @Inject constructor(
                 readerPreferencesDataStore.recordReadingSession(elapsedSeconds)
             }
             if (doc != null) {
+                val isScannedPdf = doc.totalCharacterCount < 100L
+                val persistTotal = if (isScannedPdf) {
+                    (state.totalPages - 1).coerceAtLeast(1).toLong()
+                } else {
+                    doc.totalCharacterCount
+                }
                 documentRepository.updateReadingPosition(
                     bookId = bookId,
                     characterOffset = state.currentOffset,
-                    totalCharacterCount = doc.totalCharacterCount
+                    totalCharacterCount = persistTotal
                 )
             }
         }
