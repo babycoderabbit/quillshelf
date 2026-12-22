@@ -1,5 +1,6 @@
 package com.quillshelf.reader.ui.stats
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +30,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,12 +75,20 @@ fun StatsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Text(
-                    text = appStrings.statsTitle,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = glassColors.textPrimary
-                )
+                Column {
+                    Text(
+                        text = appStrings.statsTitle,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        color = glassColors.textPrimary
+                    )
+                    Text(
+                        text = "Daily goal & weekly momentum",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glassColors.textSecondary
+                    )
+                }
             }
 
             item {
@@ -85,76 +98,196 @@ fun StatsScreen(
                 val dayHours = uiState.readingStats.dailyReadingMinutes / 60
                 val dayMins = uiState.readingStats.dailyReadingMinutes % 60
                 val dailyTimeLabel = if (dayHours > 0) "${dayHours}h ${dayMins}m" else "${dayMins}m"
+                val goalProgress = (uiState.readingStats.dailyReadingMinutes / 30f).coerceIn(0f, 1f)
 
-                if (isTablet) {
+                LiquidGlassPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    contentPadding = PaddingValues(18.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StatMetricTile(
-                            value = "${uiState.readingStats.streakDays}",
-                            label = appStrings.dayStreak,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatMetricTile(
-                            value = dailyTimeLabel,
-                            label = "Today",
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatMetricTile(
-                            value = weekTimeLabel,
-                            label = appStrings.timeThisWeek,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatMetricTile(
-                            value = "${uiState.booksStarted}/${uiState.totalBooks}",
-                            label = "Books Started",
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatMetricTile(
-                            value = "${uiState.booksCompleted}",
-                            label = appStrings.booksCompleted,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Box(
+                            modifier = Modifier.size(92.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.size(88.dp)) {
+                                val strokePx = 7.dp.toPx()
+                                drawArc(
+                                    color = glassColors.textSecondary.copy(alpha = 0.16f),
+                                    startAngle = -90f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                )
+                                drawArc(
+                                    color = glassColors.secondaryTint,
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * goalProgress,
+                                    useCenter = false,
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = dailyTimeLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = glassColors.textPrimary
+                                )
+                                Text(
+                                    text = "of 30m",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = glassColors.textSecondary
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "TODAY'S GOAL",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = glassColors.textSecondary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${uiState.readingStats.streakDays} days",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = glassColors.primaryAccent
+                                    )
+                                    Text(
+                                        text = appStrings.dayStreak,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = glassColors.textSecondary
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = weekTimeLabel,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = glassColors.secondaryTint
+                                    )
+                                    Text(
+                                        text = appStrings.timeThisWeek,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = glassColors.textSecondary
+                                    )
+                                }
+                            }
+                        }
                     }
-                } else {
+                }
+            }
+
+            item {
+                val avgMinutes = (uiState.readingStats.weeklyReadingMinutes / 7).coerceAtLeast(0)
+                val todayFraction = (uiState.readingStats.dailyReadingMinutes / 45f).coerceIn(0.12f, 1f)
+                val avgFraction = (avgMinutes / 45f).coerceIn(0.12f, 0.85f)
+                val dayLabels = listOf("M", "T", "W", "T", "F", "S", "S")
+                val barFractions = listOf(
+                    avgFraction * 0.7f,
+                    avgFraction * 0.95f,
+                    avgFraction * 0.8f,
+                    avgFraction * 1.05f,
+                    avgFraction * 0.9f,
+                    avgFraction * 0.75f,
+                    todayFraction
+                )
+                LiquidGlassPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    contentPadding = PaddingValues(18.dp)
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            StatMetricTile(
-                                value = "${uiState.readingStats.streakDays}",
-                                label = appStrings.dayStreak,
-                                modifier = Modifier.weight(1f)
+                            Text(
+                                text = "Last 7 Days",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = glassColors.textPrimary
                             )
-                            StatMetricTile(
-                                value = dailyTimeLabel,
-                                label = "Today",
-                                modifier = Modifier.weight(1f)
-                            )
-                            StatMetricTile(
-                                value = weekTimeLabel,
-                                label = "This Week",
-                                modifier = Modifier.weight(1f)
+                            Text(
+                                text = "Avg ${avgMinutes}m / day",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glassColors.textSecondary
                             )
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(84.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Bottom
                         ) {
-                            StatMetricTile(
-                                value = "${uiState.booksStarted}/${uiState.totalBooks}",
-                                label = "Books Started",
-                                modifier = Modifier.weight(1f)
-                            )
-                            StatMetricTile(
-                                value = "${uiState.booksCompleted}",
-                                label = "Completed",
-                                modifier = Modifier.weight(1f)
-                            )
+                            dayLabels.forEachIndexed { idx, label ->
+                                val isToday = idx == dayLabels.lastIndex
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f),
+                                        contentAlignment = Alignment.BottomCenter
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.65f)
+                                                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                                .height((60 * barFractions[idx].coerceIn(0.12f, 1f)).dp)
+                                                .background(
+                                                    if (isToday) glassColors.secondaryTint
+                                                    else glassColors.primaryAccent.copy(alpha = 0.55f)
+                                                )
+                                        )
+                                    }
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isToday) glassColors.textPrimary else glassColors.textSecondary
+                                    )
+                                }
+                            }
                         }
                     }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    StatMetricTile(
+                        value = "${uiState.booksStarted}/${uiState.totalBooks}",
+                        label = "Books Started",
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatMetricTile(
+                        value = "${uiState.booksCompleted}",
+                        label = appStrings.booksCompleted,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 

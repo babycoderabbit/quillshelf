@@ -183,6 +183,7 @@ fun SettingsScreen(
                     Text(
                         text = LocalAppStrings.current.settingsTitle,
                         style = MaterialTheme.typography.headlineMedium,
+                        fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold,
                         color = glassColors.textPrimary
                     )

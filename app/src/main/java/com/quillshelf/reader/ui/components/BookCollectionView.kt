@@ -123,15 +123,15 @@ fun BookCollectionView(
     when (layoutMode) {
         LibraryLayoutMode.GRID -> {
             val columnCount = when (widthSizeClass) {
-                WindowWidthSizeClass.Compact -> 2
-                WindowWidthSizeClass.Medium -> 3
-                else -> 4
+                WindowWidthSizeClass.Compact -> 3
+                WindowWidthSizeClass.Medium -> 4
+                else -> 5
             }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columnCount),
                 contentPadding = resolvedPadding,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = modifier.fillMaxSize()
             ) {
                 if (headerContent != null) {
@@ -223,7 +223,7 @@ fun BookCoverCard(
     val haptics = LocalHapticFeedback.current
     val book = item.book
     val formattedSize = Formatter.formatShortFileSize(context, book.fileSizeBytes)
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = RoundedCornerShape(14.dp)
 
     LiquidGlassPanel(
         modifier = modifier
@@ -243,19 +243,38 @@ fun BookCoverCard(
                 }
             ),
         shape = cardShape,
-        tintAlpha = 0.66f,
-        contentPadding = PaddingValues(10.dp)
+        contentPadding = PaddingValues(8.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            val statusText = when {
+                book.lastError != null -> "• ERROR"
+                book.haveRead || item.progressPercent >= 100 -> "• READ"
+                item.progressPercent > 0 -> "• ${item.progressPercent}%"
+                else -> "• ${book.format.name}"
+            }
+            val statusColor = when {
+                book.lastError != null -> MaterialTheme.colorScheme.error
+                book.haveRead || item.progressPercent >= 100 -> glassColors.primaryAccent
+                item.progressPercent > 0 -> glassColors.secondaryTint
+                else -> glassColors.textSecondary
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = statusColor,
+                maxLines = 1
+            )
+
             val coverBitmap = rememberBookCoverBitmap(book)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.70f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .aspectRatio(0.68f)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
                         coverGradientForFormat(
                             format = book.format,
@@ -350,13 +369,13 @@ fun BookCoverCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = book.displayTitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = glassColors.textPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
 
@@ -365,37 +384,30 @@ fun BookCoverCard(
                         text = book.lastError,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 } else {
-                    LinearProgressIndicator(
-                        progress = { item.progressFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent,
-                        trackColor = glassColors.textSecondary.copy(alpha = 0.22f),
-                        strokeCap = StrokeCap.Round
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
                     Text(
-                        text = "${book.format.name} · $formattedSize",
+                        text = book.author?.takeIf { it.isNotBlank() } ?: formattedSize,
                         style = MaterialTheme.typography.labelSmall,
-                        color = glassColors.textSecondary
+                        color = glassColors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "${item.progressPercent}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent
-                    )
+                    if (item.progressPercent in 1..99 && !book.haveRead) {
+                        LinearProgressIndicator(
+                            progress = { item.progressFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = glassColors.secondaryTint,
+                            trackColor = glassColors.textSecondary.copy(alpha = 0.16f),
+                            strokeCap = StrokeCap.Round
+                        )
+                    }
                 }
             }
 

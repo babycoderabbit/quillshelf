@@ -7,8 +7,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,33 +21,41 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -52,11 +64,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
-import com.quillshelf.reader.domain.model.ReadingStats
 import com.quillshelf.reader.domain.model.ScanStatus
 import com.quillshelf.reader.ui.components.BookActionsOverlays
 import com.quillshelf.reader.ui.components.BookCollectionView
-import com.quillshelf.reader.ui.components.LayoutModeToggleButton
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
@@ -65,12 +75,21 @@ import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
-import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
+
+private enum class LibrarySubTab(val label: String) {
+    ALL("All"),
+    READING("Reading"),
+    TO_READ("To Read"),
+    FINISHED("Finished"),
+    COLLECTIONS("Collections")
+}
 
 @Composable
 fun LibraryScreen(
     onOpenBook: (Long) -> Unit,
     onOpenDrawer: () -> Unit = {},
+    onOpenStats: () -> Unit = {},
+    onOpenCollections: () -> Unit = {},
     searchTriggerCount: Int = 0,
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
@@ -107,13 +126,31 @@ fun LibraryScreen(
     }
 
     LiquidGlassBackdrop {
-        val visibleBooks = if (!uiState.hasValidPermission) emptyList() else uiState.filteredBooks
+        val allVisibleBooks = if (!uiState.hasValidPermission) emptyList() else uiState.filteredBooks
+        var selectedSubTab by rememberSaveable { mutableStateOf(LibrarySubTab.ALL) }
+
+        val displayedBooks = remember(allVisibleBooks, selectedSubTab) {
+            when (selectedSubTab) {
+                LibrarySubTab.ALL, LibrarySubTab.COLLECTIONS -> allVisibleBooks
+                LibrarySubTab.READING -> allVisibleBooks.filter { item ->
+                    val pct = item.progress?.percentageComplete ?: 0f
+                    !item.book.haveRead &&
+                        pct < 0.995f &&
+                        ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
+                }
+                LibrarySubTab.TO_READ -> allVisibleBooks.filter { it.book.toRead }
+                LibrarySubTab.FINISHED -> allVisibleBooks.filter { item ->
+                    item.book.haveRead || (item.progress?.percentageComplete ?: 0f) >= 0.995f
+                }
+            }
+        }
+
         val actionsController = rememberBookActionsController(
-            visibleBooks = visibleBooks.map { it.book }
+            visibleBooks = displayedBooks.map { it.book }
         )
 
         BookCollectionView(
-            books = visibleBooks,
+            books = displayedBooks,
             layoutMode = uiState.layoutMode,
             onBookClick = { item ->
                 actionsController.handleBookClick(item, onOpenBook)
@@ -132,11 +169,12 @@ fun LibraryScreen(
                         actionsController.SelectionTopBar()
                     } else {
                         LibraryHeader(
+                            totalBooks = allVisibleBooks.size,
+                            dailyMinutes = uiState.readingStats.dailyReadingMinutes,
                             scanStatus = uiState.scanStatus,
                             hasPermission = uiState.hasValidPermission,
-                            layoutMode = uiState.layoutMode,
                             onOpenDrawer = onOpenDrawer,
-                            onToggleLayoutMode = viewModel::toggleLayoutMode,
+                            onOpenStats = onOpenStats,
                             onGrantFullAccess = { launchAllFilesAccessSettings() },
                             onRescan = viewModel::onRescanRequested
                         )
@@ -154,12 +192,19 @@ fun LibraryScreen(
                             placeholder = appStrings.searchPlaceholder
                         )
                     }
-                    LibraryStatsGlassCard(
-                        stats = uiState.readingStats,
-                        currentBook = uiState.currentBook,
-                        onResumeBook = onOpenBook
+
+                    LibrarySubTabsRow(
+                        selectedTab = selectedSubTab,
+                        onSelectTab = { tab ->
+                            if (tab == LibrarySubTab.COLLECTIONS) {
+                                onOpenCollections()
+                            } else {
+                                selectedSubTab = tab
+                            }
+                        }
                     )
-                    val readingNowBooks = visibleBooks
+
+                    val readingNowBooks = allVisibleBooks
                         .filter { item ->
                             val pct = item.progress?.percentageComplete ?: 0f
                             !item.book.haveRead &&
@@ -167,12 +212,18 @@ fun LibraryScreen(
                                 ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
                         }
                         .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
-                    if (readingNowBooks.isNotEmpty()) {
+                    if (selectedSubTab == LibrarySubTab.ALL && readingNowBooks.isNotEmpty()) {
                         PinnedReadingNowStrip(
                             books = readingNowBooks,
                             onBookClick = onOpenBook
                         )
                     }
+
+                    LibraryUtilityRow(
+                        count = displayedBooks.size,
+                        layoutMode = uiState.layoutMode,
+                        onToggleLayoutMode = viewModel::toggleLayoutMode
+                    )
                 }
             },
             emptyContent = {
@@ -214,11 +265,12 @@ fun LibraryScreen(
 
 @Composable
 private fun LibraryHeader(
+    totalBooks: Int,
+    dailyMinutes: Int,
     scanStatus: ScanStatus,
     hasPermission: Boolean,
-    layoutMode: LibraryLayoutMode,
     onOpenDrawer: () -> Unit,
-    onToggleLayoutMode: () -> Unit,
+    onOpenStats: () -> Unit,
     onGrantFullAccess: () -> Unit,
     onRescan: () -> Unit
 ) {
@@ -241,18 +293,17 @@ private fun LibraryHeader(
                 tint = glassColors.textPrimary
             )
             Column {
-                val appStrings = LocalAppStrings.current
                 Text(
                     text = appStrings.libraryTitle,
                     style = MaterialTheme.typography.headlineMedium,
+                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
                     color = glassColors.textPrimary
                 )
                 val statusText = when (scanStatus) {
                     ScanStatus.Scanning -> "Indexing library..."
                     is ScanStatus.Error -> "Scan error: ${scanStatus.message}"
-                    is ScanStatus.Success -> "${scanStatus.totalCount} books indexed"
-                    ScanStatus.Idle -> if (hasPermission) "Offline Library" else "Folder not connected"
+                    else -> if (hasPermission) "$totalBooks books" else "Folder not connected"
                 }
                 Text(
                     text = statusText,
@@ -262,10 +313,13 @@ private fun LibraryHeader(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LayoutModeToggleButton(
-                layoutMode = layoutMode,
-                onToggle = onToggleLayoutMode
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DailyGoalRingButton(
+                dailyMinutes = dailyMinutes,
+                onClick = onOpenStats
             )
             if (!hasPermission) {
                 LiquidGlassCircleButton(
@@ -289,184 +343,126 @@ private fun LibraryHeader(
 }
 
 @Composable
-private fun LibraryStatsGlassCard(
-    stats: ReadingStats,
-    currentBook: BookWithProgress?,
-    onResumeBook: (Long) -> Unit
+private fun DailyGoalRingButton(
+    dailyMinutes: Int,
+    onClick: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
-    val widthSizeClass = LocalWindowWidthSizeClass.current
-    val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
-
-    LiquidGlassPanel(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        tintAlpha = 0.70f,
-        contentPadding = PaddingValues(18.dp)
+    val progress = (dailyMinutes / 30f).coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        if (isTablet) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatsMetricsRow(
-                    stats = stats,
-                    modifier = Modifier.weight(1f)
-                )
-                CurrentBookProgressBlock(
-                    currentBook = currentBook,
-                    onResumeBook = onResumeBook,
-                    modifier = Modifier.weight(1.2f)
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                StatsMetricsRow(stats = stats)
-                CurrentBookProgressBlock(
-                    currentBook = currentBook,
-                    onResumeBook = onResumeBook
-                )
-            }
+        Canvas(modifier = Modifier.size(38.dp)) {
+            val strokePx = 3.5.dp.toPx()
+            drawArc(
+                color = glassColors.textSecondary.copy(alpha = 0.18f),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = glassColors.secondaryTint,
+                startAngle = -90f,
+                sweepAngle = 360f * progress,
+                useCenter = false,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
         }
+        Text(
+            text = "${dailyMinutes}m",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = glassColors.textPrimary
+        )
     }
 }
 
 @Composable
-private fun StatsMetricsRow(
-    stats: ReadingStats,
-    modifier: Modifier = Modifier
+private fun LibrarySubTabsRow(
+    selectedTab: LibrarySubTab,
+    onSelectTab: (LibrarySubTab) -> Unit
 ) {
     val glassColors = LocalGlassColors.current
-    val appStrings = LocalAppStrings.current
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.LocalFireDepartment,
-                contentDescription = null,
-                tint = glassColors.secondaryTint,
-                modifier = Modifier.size(26.dp)
-            )
-            Column {
-                Text(
-                    text = "${stats.streakDays} ${if (stats.streakDays == 1) "day" else "days"}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = glassColors.textPrimary
-                )
-                Text(
-                    text = appStrings.readingStreak,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = glassColors.textSecondary
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Schedule,
-                contentDescription = null,
-                tint = glassColors.primaryAccent,
-                modifier = Modifier.size(26.dp)
-            )
-            Column {
-                val hours = stats.weeklyReadingMinutes / 60
-                val mins = stats.weeklyReadingMinutes % 60
-                val timeLabel = if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
-                Text(
-                    text = timeLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = glassColors.textPrimary
-                )
-                Text(
-                    text = appStrings.timeThisWeek,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = glassColors.textSecondary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CurrentBookProgressBlock(
-    currentBook: BookWithProgress?,
-    onResumeBook: (Long) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val glassColors = LocalGlassColors.current
-    if (currentBook == null) {
-        Column(modifier = modifier.fillMaxWidth()) {
-            Text(
-                text = "No active book",
-                style = MaterialTheme.typography.labelMedium,
-                color = glassColors.textSecondary
-            )
-            Text(
-                text = "Tap any book below to start reading",
-                style = MaterialTheme.typography.bodySmall,
-                color = glassColors.textSecondary
-            )
-        }
-        return
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable { onResumeBook(currentBook.book.id) }
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = currentBook.book.displayTitle,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(modifier = Modifier.size(8.dp))
-            Text(
-                text = "${currentBook.progressPercent}%",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (currentBook.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent
-            )
-        }
-
-        LinearProgressIndicator(
-            progress = { currentBook.progressFraction },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(999.dp)),
-            color = if (currentBook.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent,
-            trackColor = glassColors.textSecondary.copy(alpha = 0.22f),
-            strokeCap = StrokeCap.Round
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            LibrarySubTab.entries.forEach { tab ->
+                val isSelected = tab == selectedTab
+                Column(
+                    modifier = Modifier
+                        .clickable { onSelectTab(tab) }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) glassColors.primaryAccent else glassColors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(2.dp)
+                            .background(
+                                if (isSelected) glassColors.primaryAccent else Color.Transparent
+                            )
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.14f))
+    }
+}
+
+@Composable
+private fun LibraryUtilityRow(
+    count: Int,
+    layoutMode: LibraryLayoutMode,
+    onToggleLayoutMode: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$count · recently read",
+            style = MaterialTheme.typography.labelMedium,
+            color = glassColors.textSecondary
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val isList = layoutMode == LibraryLayoutMode.LIST
+            Text(
+                text = "list",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isList) FontWeight.Bold else FontWeight.Normal,
+                textDecoration = if (isList) TextDecoration.Underline else TextDecoration.None,
+                color = if (isList) glassColors.primaryAccent else glassColors.textSecondary,
+                modifier = Modifier.clickable { if (!isList) onToggleLayoutMode() }
+            )
+            Text(
+                text = "gallery",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (!isList) FontWeight.Bold else FontWeight.Normal,
+                textDecoration = if (!isList) TextDecoration.Underline else TextDecoration.None,
+                color = if (!isList) glassColors.primaryAccent else glassColors.textSecondary,
+                modifier = Modifier.clickable { if (isList) onToggleLayoutMode() }
+            )
+        }
     }
 }
 

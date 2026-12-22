@@ -396,6 +396,11 @@ fun QuillshelfNavHost() {
                             navController.navigate("reader/$bookId")
                         },
                         onOpenDrawer = { isDrawerOpen = true },
+                        onOpenStats = { navigateTopLevelOrDrawer(TopLevelTab.STATS.route) },
+                        onOpenCollections = {
+                            selectedDrawerDestination = LibraryDrawerDestination.COLLECTIONS
+                            navigateTopLevelOrDrawer(LibraryDrawerDestination.COLLECTIONS.route)
+                        },
                         searchTriggerCount = searchTriggerCount
                     )
                 }
