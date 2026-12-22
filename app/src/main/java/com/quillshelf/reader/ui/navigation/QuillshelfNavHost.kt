@@ -342,8 +342,8 @@ fun QuillshelfNavHost() {
         }
     }
 
-    val edgeSwipeThresholdPx = with(LocalDensity.current) { 40.dp.toPx() }
-    val dragTriggerPx = with(LocalDensity.current) { 44.dp.toPx() }
+    val drawerZoneMinX = with(LocalDensity.current) { 32.dp.toPx() }
+    val dragTriggerPx = with(LocalDensity.current) { 56.dp.toPx() }
 
     Box(
         modifier = Modifier
@@ -351,24 +351,26 @@ fun QuillshelfNavHost() {
             .then(
                 if (showBottomTabBar && !isDrawerOpen) {
                     Modifier.pointerInput(Unit) {
-                        var startedFromEdge = false
+                        var eligibleStart = false
                         var totalDragX = 0f
+                        var totalDragY = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { offset ->
-                                startedFromEdge = offset.x <= edgeSwipeThresholdPx
+                                eligibleStart = offset.x >= drawerZoneMinX && offset.x <= size.width * 0.65f
                                 totalDragX = 0f
+                                totalDragY = 0f
                             },
                             onHorizontalDrag = { _, dragAmount ->
-                                if (startedFromEdge) {
+                                if (eligibleStart) {
                                     totalDragX += dragAmount
-                                    if (totalDragX >= dragTriggerPx) {
+                                    if (totalDragX >= dragTriggerPx && kotlin.math.abs(totalDragX) > kotlin.math.abs(totalDragY) * 1.4f) {
                                         isDrawerOpen = true
-                                        startedFromEdge = false
+                                        eligibleStart = false
                                     }
                                 }
                             },
-                            onDragEnd = { startedFromEdge = false; totalDragX = 0f },
-                            onDragCancel = { startedFromEdge = false; totalDragX = 0f }
+                            onDragEnd = { eligibleStart = false; totalDragX = 0f; totalDragY = 0f },
+                            onDragCancel = { eligibleStart = false; totalDragX = 0f; totalDragY = 0f }
                         )
                     }
                 } else {

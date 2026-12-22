@@ -64,5 +64,6 @@ data class ReaderSettings(
 
 data class ReadingStats(
     val streakDays: Int = 0,
-    val weeklyReadingMinutes: Int = 0
+    val weeklyReadingMinutes: Int = 0,
+    val dailyReadingMinutes: Int = 0
 )

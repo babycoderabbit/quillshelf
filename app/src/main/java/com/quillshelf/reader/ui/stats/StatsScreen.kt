@@ -82,6 +82,9 @@ fun StatsScreen(
                 val hours = uiState.readingStats.weeklyReadingMinutes / 60
                 val mins = uiState.readingStats.weeklyReadingMinutes % 60
                 val weekTimeLabel = if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
+                val dayHours = uiState.readingStats.dailyReadingMinutes / 60
+                val dayMins = uiState.readingStats.dailyReadingMinutes % 60
+                val dailyTimeLabel = if (dayHours > 0) "${dayHours}h ${dayMins}m" else "${dayMins}m"
 
                 if (isTablet) {
                     Row(
@@ -91,6 +94,11 @@ fun StatsScreen(
                         StatMetricTile(
                             value = "${uiState.readingStats.streakDays}",
                             label = appStrings.dayStreak,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatMetricTile(
+                            value = dailyTimeLabel,
+                            label = "Today",
                             modifier = Modifier.weight(1f)
                         )
                         StatMetricTile(
@@ -118,6 +126,11 @@ fun StatsScreen(
                             StatMetricTile(
                                 value = "${uiState.readingStats.streakDays}",
                                 label = appStrings.dayStreak,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatMetricTile(
+                                value = dailyTimeLabel,
+                                label = "Today",
                                 modifier = Modifier.weight(1f)
                             )
                             StatMetricTile(

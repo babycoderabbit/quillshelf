@@ -105,10 +105,16 @@ class ReaderPreferencesDataStore @Inject constructor(
         val lastReadDay = prefs[KEY_LAST_READ_EPOCH_DAY]
         val rawStreak = prefs[KEY_STREAK_DAYS] ?: 0
         val activeStreak = if (lastReadDay != null && (today - lastReadDay) > 1L) 0 else rawStreak
+        val dailySeconds = if (prefs[KEY_DAILY_EPOCH_DAY] == today) {
+            prefs[KEY_DAILY_SECONDS] ?: 0L
+        } else {
+            0L
+        }
 
         ReadingStats(
             streakDays = activeStreak,
-            weeklyReadingMinutes = (weeklySeconds / 60L).toInt()
+            weeklyReadingMinutes = (weeklySeconds / 60L).toInt(),
+            dailyReadingMinutes = (dailySeconds / 60L).toInt()
         )
     }
 
@@ -270,6 +276,11 @@ class ReaderPreferencesDataStore @Inject constructor(
             val prevSeconds = if (prevWeekKey == weekKey) prefs[KEY_WEEKLY_SECONDS] ?: 0L else 0L
             prefs[KEY_WEEK_KEY] = weekKey
             prefs[KEY_WEEKLY_SECONDS] = prevSeconds + durationSeconds
+
+            val prevDailyDay = prefs[KEY_DAILY_EPOCH_DAY]
+            val prevDailySeconds = if (prevDailyDay == todayEpochDay) prefs[KEY_DAILY_SECONDS] ?: 0L else 0L
+            prefs[KEY_DAILY_EPOCH_DAY] = todayEpochDay
+            prefs[KEY_DAILY_SECONDS] = prevDailySeconds + durationSeconds
         }
     }
 
@@ -304,5 +315,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEY_LAST_READ_EPOCH_DAY = longPreferencesKey("stats_last_read_epoch_day")
         val KEY_WEEK_KEY = stringPreferencesKey("stats_week_key")
         val KEY_WEEKLY_SECONDS = longPreferencesKey("stats_weekly_seconds")
+        val KEY_DAILY_EPOCH_DAY = longPreferencesKey("stats_daily_epoch_day")
+        val KEY_DAILY_SECONDS = longPreferencesKey("stats_daily_seconds")
     }
 }

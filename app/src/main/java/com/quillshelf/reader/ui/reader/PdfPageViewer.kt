@@ -96,10 +96,13 @@ fun PdfPageViewer(
     val density = LocalDensity.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val edgeTapPx = with(density) { 48.dp.toPx() }
+    val topSafeTapPx = with(density) { 96.dp.toPx() }
+    val bottomSafeTapPx = with(density) { 120.dp.toPx() }
 
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var edgeOverscrollX by remember { mutableFloatStateOf(0f) }
 
     val clampPan: (Offset, Float) -> Offset = { offset, scale ->
         if (scale <= 1.02f || viewportSize.width == 0 || viewportSize.height == 0) {
@@ -272,12 +275,49 @@ fun PdfPageViewer(
                     .twoFingerPinchZoom(
                         getScale = { zoomScale },
                         onZoomChange = { newScale, pan ->
+                            val wasZoomed = zoomScale > 1.04f
                             zoomScale = newScale
-                            panOffset = clampPan(panOffset + pan, newScale)
+                            if (newScale <= 1.02f || viewportSize.width == 0) {
+                                panOffset = Offset.Zero
+                                edgeOverscrollX = 0f
+                            } else {
+                                val maxX = (viewportSize.width * (newScale - 1f)) / 2f
+                                val rawX = panOffset.x + pan.x
+                                val clamped = clampPan(panOffset + pan, newScale)
+                                panOffset = clamped
+
+                                // Allow horizontal page turn when zoomed & swiping past left/right edge
+                                if (wasZoomed && abs(pan.x) > abs(pan.y) * 1.2f) {
+                                    if (rawX > maxX + 1f && pagerState.currentPage > 0) {
+                                        edgeOverscrollX += (rawX - maxX)
+                                        if (edgeOverscrollX > 72f) {
+                                            edgeOverscrollX = 0f
+                                            panOffset = Offset.Zero
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
+                                            }
+                                        }
+                                    } else if (rawX < -maxX - 1f && pagerState.currentPage < safePageCount - 1) {
+                                        edgeOverscrollX += (rawX + maxX)
+                                        if (edgeOverscrollX < -72f) {
+                                            edgeOverscrollX = 0f
+                                            panOffset = Offset.Zero
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(safePageCount - 1))
+                                            }
+                                        }
+                                    } else {
+                                        edgeOverscrollX = 0f
+                                    }
+                                } else {
+                                    edgeOverscrollX = 0f
+                                }
+                            }
                         },
                         onResetZoom = {
                             zoomScale = 1f
                             panOffset = Offset.Zero
+                            edgeOverscrollX = 0f
                         },
                         onDoubleTapZoom = {
                             if (zoomScale > 1.05f) {
@@ -286,10 +326,13 @@ fun PdfPageViewer(
                             } else {
                                 zoomScale = 2.0f
                             }
+                            edgeOverscrollX = 0f
                         },
                         onSingleTap = { tapOffset ->
                             val w = viewportSize.width.toFloat()
-                            if (tapToTurnPages && zoomScale <= 1.04f && w > edgeTapPx * 2.5f) {
+                            val h = viewportSize.height.toFloat()
+                            val inSafeVerticalBand = tapOffset.y in topSafeTapPx..(h - bottomSafeTapPx)
+                            if (tapToTurnPages && zoomScale <= 1.04f && w > edgeTapPx * 2.5f && inSafeVerticalBand) {
                                 when {
                                     tapOffset.x <= edgeTapPx -> {
                                         val prev = (pagerState.currentPage - 1).coerceAtLeast(0)

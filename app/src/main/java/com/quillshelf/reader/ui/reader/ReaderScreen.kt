@@ -523,13 +523,19 @@ fun ReaderScreen(
 
                             val density = LocalDensity.current
                             val edgeTapPx = with(density) { 48.dp.toPx() }
+                            val topSafeTapPx = with(density) { 96.dp.toPx() }
+                            val bottomSafeTapPx = with(density) { 120.dp.toPx() }
                             val viewportWidthPx = remember { mutableFloatStateOf(0f) }
+                            val viewportHeightPx = remember { mutableFloatStateOf(0f) }
 
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
-                                    .onSizeChanged { viewportWidthPx.floatValue = it.width.toFloat() }
+                                    .onSizeChanged {
+                                        viewportWidthPx.floatValue = it.width.toFloat()
+                                        viewportHeightPx.floatValue = it.height.toFloat()
+                                    }
                                     .then(
                                         if (!useOriginalPdfPages) {
                                             Modifier.twoFingerPinchZoom(
@@ -560,11 +566,14 @@ fun ReaderScreen(
                                                 },
                                                 onSingleTap = { tapOffset ->
                                                     val w = viewportWidthPx.floatValue
+                                                    val h = viewportHeightPx.floatValue
+                                                    val inSafeBand = tapOffset.y in topSafeTapPx..(h - bottomSafeTapPx)
                                                     if (
                                                         uiState.settings.tapToTurnPages &&
                                                         bookSettings.pageFlipStyle == PageFlipStyle.HORIZONTAL &&
                                                         reflowZoomScale <= 1.04f &&
-                                                        w > edgeTapPx * 2.5f
+                                                        w > edgeTapPx * 2.5f &&
+                                                        inSafeBand
                                                     ) {
                                                         when {
                                                             tapOffset.x <= edgeTapPx -> {

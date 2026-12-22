@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import javax.inject.Inject
 
 @HiltViewModel
@@ -129,7 +130,7 @@ class ReaderViewModel @Inject constructor(
                 val initialPdfPage = if (isScannedPdf) {
                     savedOffset.toInt().coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
                 } else if (doc.pdfPageCount > 0 && doc.totalCharacterCount > 0L) {
-                    (doc.offsetToPercentage(savedOffset) * (doc.pdfPageCount - 1)).toInt()
+                    (doc.offsetToPercentage(savedOffset) * (doc.pdfPageCount - 1)).roundToInt()
                         .coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
                 } else {
                     0
@@ -400,16 +401,17 @@ class ReaderViewModel @Inject constructor(
                 )
             }
         }
-        val pct = if (safeTotal <= 1) {
-            100
+        val exactFraction = if (safeTotal <= 1) {
+            1f
         } else {
-            ((clampedPage.toFloat() / (safeTotal - 1).toFloat()) * 100f).toInt().coerceIn(0, 100)
+            (clampedPage.toFloat() / (safeTotal - 1).toFloat()).coerceIn(0f, 1f)
         }
+        val pct = (exactFraction * 100f).roundToInt().coerceIn(0, 100)
         val isScannedPdf = doc.totalCharacterCount < 100L
         val persistOffset = if (isScannedPdf) {
             clampedPage.toLong()
         } else {
-            doc.percentageToOffset(pct / 100f)
+            doc.percentageToOffset(exactFraction)
         }
         val persistTotal = if (isScannedPdf) {
             (safeTotal - 1).coerceAtLeast(1).toLong()
@@ -455,7 +457,7 @@ class ReaderViewModel @Inject constructor(
             }
             if (!enabled) {
                 val targetPdfPage = (fraction * (doc.pdfPageCount - 1))
-                    .toInt()
+                    .roundToInt()
                     .coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
                 _uiState.update {
                     it.copy(
