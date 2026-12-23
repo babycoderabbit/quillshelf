@@ -9,6 +9,13 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import com.artifex.mupdf.fitz.Document as FitzDocument
+import com.artifex.mupdf.fitz.Image as FitzImage
+import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.Point
+import com.artifex.mupdf.fitz.Quad
+import com.artifex.mupdf.fitz.Rect
+import com.artifex.mupdf.fitz.StructuredText
+import com.artifex.mupdf.fitz.StructuredTextWalker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -20,6 +27,14 @@ data class PdfPageLink(
     val bottomFrac: Float,
     val targetPage: Int? = null,
     val externalUri: String? = null
+)
+
+data class PdfPageWord(
+    val text: String,
+    val leftFrac: Float,
+    val topFrac: Float,
+    val rightFrac: Float,
+    val bottomFrac: Float
 )
 
 /**
@@ -37,6 +52,7 @@ object PdfBitmapRenderer {
     }
 
     private val linksCache = LruCache<String, List<PdfPageLink>>(128)
+    private val wordsCache = LruCache<String, List<PdfPageWord>>(64)
 
     suspend fun renderPage(
         context: Context,
@@ -154,6 +170,136 @@ object PdfBitmapRenderer {
         }.getOrDefault(emptyList())
 
         linksCache.put(cacheKey, extracted)
+        extracted
+    }
+
+    suspend fun renderCroppedImage(
+        context: Context,
+        filePath: String,
+        pageIndex: Int,
+        cropRect: List<Float>,
+        targetWidthPx: Int
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        if (cropRect.size < 4 || targetWidthPx <= 0 || pageIndex < 0) return@withContext null
+        val safeWidth = targetWidthPx.coerceIn(480, 1800)
+        val rectKey = cropRect.joinToString(",") { "%.3f".format(it) }
+        val cacheKey = "$filePath#crop#$pageIndex#$safeWidth#$rectKey"
+        bitmapCache.get(cacheKey)?.let { cached ->
+            if (!cached.isRecycled) return@withContext cached
+        }
+        val pageBitmap = renderPage(context, filePath, pageIndex, safeWidth) ?: return@withContext null
+        val left = (cropRect[0] * pageBitmap.width).toInt().coerceIn(0, (pageBitmap.width - 1).coerceAtLeast(0))
+        val top = (cropRect[1] * pageBitmap.height).toInt().coerceIn(0, (pageBitmap.height - 1).coerceAtLeast(0))
+        val right = (cropRect[2] * pageBitmap.width).toInt().coerceIn(left + 1, pageBitmap.width)
+        val bottom = (cropRect[3] * pageBitmap.height).toInt().coerceIn(top + 1, pageBitmap.height)
+        val cropW = (right - left).coerceAtLeast(1)
+        val cropH = (bottom - top).coerceAtLeast(1)
+        runCatching {
+            val cropped = Bitmap.createBitmap(pageBitmap, left, top, cropW, cropH)
+            bitmapCache.put(cacheKey, cropped)
+            cropped
+        }.getOrNull()
+    }
+
+    suspend fun getPageWords(
+        context: Context,
+        filePath: String,
+        pageIndex: Int
+    ): List<PdfPageWord> = withContext(Dispatchers.IO) {
+        if (pageIndex < 0) return@withContext emptyList()
+        val cacheKey = "$filePath#words#$pageIndex"
+        wordsCache.get(cacheKey)?.let { return@withContext it }
+
+        val extracted = runCatching {
+            val pdfDoc = if (filePath.startsWith("content://")) {
+                val bytes = context.contentResolver.openInputStream(Uri.parse(filePath))?.use { it.readBytes() }
+                    ?: return@runCatching emptyList()
+                FitzDocument.openDocument(bytes, "application/pdf")
+            } else {
+                FitzDocument.openDocument(filePath)
+            }
+            try {
+                if (pageIndex >= pdfDoc.countPages()) return@runCatching emptyList()
+                val page = pdfDoc.loadPage(pageIndex)
+                val stext = page.toStructuredText()
+                try {
+                    val pageBounds = page.bounds
+                    val pageWidth = (pageBounds.x1 - pageBounds.x0).coerceAtLeast(1f)
+                    val pageHeight = (pageBounds.y1 - pageBounds.y0).coerceAtLeast(1f)
+                    val words = mutableListOf<PdfPageWord>()
+                    stext.walk(object : StructuredTextWalker {
+                        private val wordBuilder = StringBuilder()
+                        private var minX = Float.MAX_VALUE
+                        private var minY = Float.MAX_VALUE
+                        private var maxX = -Float.MAX_VALUE
+                        private var maxY = -Float.MAX_VALUE
+
+                        private fun flushWord() {
+                            if (wordBuilder.isNotEmpty() && minX < maxX && minY < maxY) {
+                                words.add(
+                                    PdfPageWord(
+                                        text = wordBuilder.toString(),
+                                        leftFrac = ((minX - pageBounds.x0) / pageWidth).coerceIn(0f, 1f),
+                                        topFrac = ((minY - pageBounds.y0) / pageHeight).coerceIn(0f, 1f),
+                                        rightFrac = ((maxX - pageBounds.x0) / pageWidth).coerceIn(0f, 1f),
+                                        bottomFrac = ((maxY - pageBounds.y0) / pageHeight).coerceIn(0f, 1f)
+                                    )
+                                )
+                            }
+                            wordBuilder.clear()
+                            minX = Float.MAX_VALUE
+                            minY = Float.MAX_VALUE
+                            maxX = -Float.MAX_VALUE
+                            maxY = -Float.MAX_VALUE
+                        }
+
+                        override fun onImageBlock(bbox: Rect?, transform: Matrix?, image: FitzImage?) = Unit
+                        override fun beginTextBlock(bbox: Rect?, flags: Int) = Unit
+                        override fun endTextBlock() = flushWord()
+                        override fun beginLine(bbox: Rect?, wmode: Int, dir: Point?) = Unit
+                        override fun endLine() = flushWord()
+                        override fun beginStruct(standard: String?, raw: String?, index: Int) = Unit
+                        override fun endStruct() = Unit
+                        override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) = Unit
+
+                        override fun onChar(
+                            c: Int,
+                            origin: Point?,
+                            font: com.artifex.mupdf.fitz.Font?,
+                            size: Float,
+                            quad: Quad?,
+                            argb: Int,
+                            flags: Int,
+                            bidi: Int
+                        ) {
+                            if (Character.isWhitespace(c)) {
+                                flushWord()
+                                return
+                            }
+                            if (quad != null) {
+                                val qMinX = minOf(quad.ul_x, quad.ur_x, quad.ll_x, quad.lr_x)
+                                val qMaxX = maxOf(quad.ul_x, quad.ur_x, quad.ll_x, quad.lr_x)
+                                val qMinY = minOf(quad.ul_y, quad.ur_y, quad.ll_y, quad.lr_y)
+                                val qMaxY = maxOf(quad.ul_y, quad.ur_y, quad.ll_y, quad.lr_y)
+                                if (qMinX < minX) minX = qMinX
+                                if (qMinY < minY) minY = qMinY
+                                if (qMaxX > maxX) maxX = qMaxX
+                                if (qMaxY > maxY) maxY = qMaxY
+                            }
+                            wordBuilder.appendCodePoint(c)
+                        }
+                    })
+                    words
+                } finally {
+                    stext.destroy()
+                    page.destroy()
+                }
+            } finally {
+                pdfDoc.destroy()
+            }
+        }.getOrDefault(emptyList())
+
+        wordsCache.put(cacheKey, extracted)
         extracted
     }
 

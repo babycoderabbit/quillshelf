@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,7 +101,8 @@ fun SectionTopBar(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
                     color = glassColors.textPrimary,
                     maxLines = 1,
@@ -688,15 +690,15 @@ private fun GroupedBookCollectionView(
     when (layoutMode) {
         LibraryLayoutMode.GRID -> {
             val columnCount = when (widthSizeClass) {
-                WindowWidthSizeClass.Compact -> 2
-                WindowWidthSizeClass.Medium -> 3
-                else -> 4
+                WindowWidthSizeClass.Compact -> 3
+                WindowWidthSizeClass.Medium -> 4
+                else -> 5
             }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columnCount),
                 contentPadding = resolvedPadding,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {

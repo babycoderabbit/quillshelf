@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.data.repository.BookRepository
 import com.quillshelf.reader.data.repository.CollectionRepository
+import com.quillshelf.reader.data.repository.ReadingProgressRepository
 import com.quillshelf.reader.data.repository.TrashRepository
 import com.quillshelf.reader.domain.model.Book
 import com.quillshelf.reader.domain.model.BookCollection
@@ -30,7 +31,8 @@ import javax.inject.Inject
 class BookActionsViewModel @Inject constructor(
     private val bookRepository: BookRepository,
     private val collectionRepository: CollectionRepository,
-    private val trashRepository: TrashRepository
+    private val trashRepository: TrashRepository,
+    private val readingProgressRepository: ReadingProgressRepository
 ) : ViewModel() {
 
     val allCollections: StateFlow<List<BookCollection>> =
@@ -187,6 +189,13 @@ class BookActionsViewModel @Inject constructor(
                 trashRepository.moveToTrash(book.id, book.filePath)
             }
             _selectedBookIds.value = _selectedBookIds.value - books.map { it.id }.toSet()
+        }
+    }
+
+    fun removeFromReading(book: Book) {
+        viewModelScope.launch {
+            readingProgressRepository.deleteProgress(book.id)
+            _selectedBookIds.value = _selectedBookIds.value - book.id
         }
     }
 }

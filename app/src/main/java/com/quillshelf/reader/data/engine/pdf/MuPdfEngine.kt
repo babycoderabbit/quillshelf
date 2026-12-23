@@ -56,9 +56,10 @@ class MuPdfEngine @Inject constructor(
                     currentCoroutineContext().ensureActive()
                 }
                 val page = pdfDoc.loadPage(pageIndex)
+                val pageBounds = page.bounds
                 val stext = page.toStructuredText()
                 try {
-                    extractRunsFromStructuredText(stext, pageIndex, runs)
+                    extractRunsFromStructuredText(stext, pageIndex, pageBounds, runs)
                 } finally {
                     stext.destroy()
                     page.destroy()
@@ -144,8 +145,11 @@ class MuPdfEngine @Inject constructor(
     private fun extractRunsFromStructuredText(
         stext: StructuredText,
         pageIndex: Int,
+        pageBounds: Rect,
         outRuns: MutableList<StyledTextRun>
     ) {
+        val pageWidth = (pageBounds.x1 - pageBounds.x0).coerceAtLeast(1f)
+        val pageHeight = (pageBounds.y1 - pageBounds.y0).coerceAtLeast(1f)
         stext.walk(object : StructuredTextWalker {
             private val runBuilder = StringBuilder()
             private var currentFontSize = 0f
@@ -168,7 +172,44 @@ class MuPdfEngine @Inject constructor(
                 }
             }
 
-            override fun onImageBlock(bbox: Rect?, transform: Matrix?, image: Image?) = Unit
+            override fun onImageBlock(bbox: Rect?, transform: Matrix?, image: Image?) {
+                if (bbox == null) return
+                val w = bbox.x1 - bbox.x0
+                val h = bbox.y1 - bbox.y0
+                if (w < 36f || h < 36f) return
+                val leftFrac = ((bbox.x0 - pageBounds.x0) / pageWidth).coerceIn(0f, 1f)
+                val topFrac = ((bbox.y0 - pageBounds.y0) / pageHeight).coerceIn(0f, 1f)
+                val rightFrac = ((bbox.x1 - pageBounds.x0) / pageWidth).coerceIn(0f, 1f)
+                val bottomFrac = ((bbox.y1 - pageBounds.y0) / pageHeight).coerceIn(0f, 1f)
+                if (rightFrac - leftFrac < 0.04f || bottomFrac - topFrac < 0.03f) return
+
+                flushRun()
+                if (lineHadContent) {
+                    outRuns.add(
+                        StyledTextRun(
+                            text = "",
+                            pageIndex = pageIndex,
+                            isParagraphBreak = true
+                        )
+                    )
+                    lineHadContent = false
+                }
+                outRuns.add(
+                    StyledTextRun(
+                        text = "[Image]",
+                        pageIndex = pageIndex,
+                        imagePageIndex = pageIndex,
+                        imageCropRect = listOf(leftFrac, topFrac, rightFrac, bottomFrac)
+                    )
+                )
+                outRuns.add(
+                    StyledTextRun(
+                        text = "",
+                        pageIndex = pageIndex,
+                        isParagraphBreak = true
+                    )
+                )
+            }
 
             override fun beginTextBlock(bbox: Rect?, flags: Int) {
                 lineHadContent = false

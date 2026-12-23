@@ -15,10 +15,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -48,6 +51,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -101,6 +105,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -112,29 +117,41 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quillshelf.reader.data.engine.pdf.PdfBitmapRenderer
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.AnnotationColor
 import com.quillshelf.reader.domain.model.BookFormat
@@ -260,14 +277,16 @@ fun ReaderScreen(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                viewModel.flushReadingSession()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.resumeReadingSession()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.pauseReadingSession()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.flushReadingSession()
+            viewModel.pauseReadingSession()
         }
     }
 
@@ -483,6 +502,14 @@ fun ReaderScreen(
                         ReaderTextDirection.RTL -> LayoutDirection.Rtl
                     }
 
+                    val isBookProseMode = uiState.book?.format == BookFormat.EPUB ||
+                        uiState.book?.format == BookFormat.MOBI ||
+                        uiState.book?.format == BookFormat.PDF
+                    val runningTitle = uiState.currentChapterTitle.ifBlank {
+                        uiState.book?.displayTitle ?: uiState.document?.title.orEmpty()
+                    }
+                    val currentFilePath = uiState.book?.filePath.orEmpty()
+
                     CompositionLocalProvider(LocalLayoutDirection provides resolvedDirection) {
                         Column(
                             modifier = Modifier
@@ -501,21 +528,47 @@ fun ReaderScreen(
                                         .verticalScroll(rememberScrollState())
                                         .padding(
                                             horizontal = bookSettings.pageMarginDp.dp,
-                                            vertical = if (isLandscape) 44.dp else 64.dp
+                                            vertical = if (isLandscape) 44.dp else 56.dp
                                         ),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    verticalArrangement = Arrangement.spacedBy(
+                                        if (isBookProseMode) 6.dp else 14.dp
+                                    )
                                 ) {
-                                    page?.blocks?.forEach { item ->
+                                    if (isBookProseMode && runningTitle.isNotBlank() && !uiState.isChromeVisible) {
+                                        Text(
+                                            text = runningTitle.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = composeFontFamily,
+                                                letterSpacing = 1.4.sp,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = pageColors.secondaryText.copy(alpha = 0.72f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 12.dp)
+                                        )
+                                    }
+                                    val pageBlocks = page?.blocks.orEmpty()
+                                    pageBlocks.forEachIndexed { idx, item ->
+                                        val prevType = pageBlocks.getOrNull(idx - 1)?.block?.type
+                                        val isChapterOpening = idx == 0 && prevType == null &&
+                                            item.block.type == BlockType.PARAGRAPH &&
+                                            pageIndex == 0 ||
+                                            (prevType == BlockType.HEADING_1 || prevType == BlockType.HEADING_2)
                                         ReaderBlockView(
                                             block = item.block,
+                                            filePath = currentFilePath,
                                             baseFontSizeSp = bookSettings.fontSizeSp,
                                             fontFamily = composeFontFamily,
                                             textColor = pageColors.text,
                                             secondaryColor = pageColors.secondaryText,
                                             accentColor = pageColors.accent,
-                                            annotations = uiState.annotations,
-                                            onTap = viewModel::toggleChrome,
-                                            onLongPress = { viewModel.onRequestHighlight(item) }
+                                            isBookProseMode = isBookProseMode,
+                                            isChapterOpening = isChapterOpening,
+                                            annotations = uiState.annotations
                                         )
                                     }
                                 }
@@ -532,6 +585,7 @@ fun ReaderScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
+                                    .clipToBounds()
                                     .onSizeChanged {
                                         viewportWidthPx.floatValue = it.width.toFloat()
                                         viewportHeightPx.floatValue = it.height.toFloat()
@@ -561,7 +615,7 @@ fun ReaderScreen(
                                                         reflowZoomScale = 1f
                                                         reflowPanOffset = Offset.Zero
                                                     } else {
-                                                        reflowZoomScale = 1.6f
+                                                        reflowZoomScale = 2f
                                                     }
                                                 },
                                                 onSingleTap = { tapOffset ->
@@ -625,58 +679,178 @@ fun ReaderScreen(
                                             viewModel.onPdfPageChanged(pageIdx, pdfPageCount)
                                         },
                                         onTap = viewModel::toggleChrome,
+                                        onHighlightText = { selected ->
+                                            viewModel.saveTextHighlight(selected)
+                                            Toast.makeText(context, "Highlighted", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onCopyText = { selected ->
+                                            clipboardManager.setText(AnnotatedString(selected))
+                                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onAddToDictionary = { selected ->
+                                            if (uiState.settings.useExternalDictionaryApp) {
+                                                ExternalLookupHelper.openDictionary(context, selected)
+                                            } else {
+                                                viewModel.addWordToDictionary(selected)
+                                                Toast.makeText(context, "Added to dictionary", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onWebSearch = { selected ->
+                                            ExternalLookupHelper.openWebSearch(context, selected)
+                                        },
+                                        onTranslateText = { selected ->
+                                            ExternalLookupHelper.openTranslator(
+                                                context = context,
+                                                baseUrl = uiState.settings.translatorBaseUrl,
+                                                text = selected
+                                            )
+                                        },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                scaleX = reflowZoomScale
-                                                scaleY = reflowZoomScale
-                                                translationX = reflowPanOffset.x
-                                                translationY = reflowPanOffset.y
-                                            }
-                                    ) {
-                                        when (bookSettings.pageFlipStyle) {
-                                            PageFlipStyle.HORIZONTAL -> {
-                                                HorizontalPager(
-                                                    state = pagerState,
-                                                    userScrollEnabled = reflowZoomScale <= 1.05f,
-                                                    modifier = Modifier.fillMaxSize()
-                                                ) { pageIndex ->
-                                                    pageContent(pageIndex)
+                                    var reflowSelectionCopy by remember { mutableStateOf<(() -> Unit)?>(null) }
+                                    val customTextToolbar = remember {
+                                        object : TextToolbar {
+                                            override var status: TextToolbarStatus = TextToolbarStatus.Hidden
+                                            override fun showMenu(
+                                                rect: androidx.compose.ui.geometry.Rect,
+                                                onCopyRequested: (() -> Unit)?,
+                                                onPasteRequested: (() -> Unit)?,
+                                                onCutRequested: (() -> Unit)?,
+                                                onSelectAllRequested: (() -> Unit)?
+                                            ) {
+                                                reflowSelectionCopy = onCopyRequested
+                                                status = if (onCopyRequested != null) {
+                                                    TextToolbarStatus.Shown
+                                                } else {
+                                                    TextToolbarStatus.Hidden
                                                 }
                                             }
-                                            PageFlipStyle.VERTICAL -> {
-                                                LazyColumn(
-                                                    state = verticalListState,
-                                                    userScrollEnabled = reflowZoomScale <= 1.05f,
-                                                    contentPadding = PaddingValues(
-                                                        horizontal = bookSettings.pageMarginDp.dp,
-                                                        vertical = if (isLandscape) 44.dp else 64.dp
-                                                    ),
-                                                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                                                    modifier = Modifier.fillMaxSize()
+                                            override fun hide() {
+                                                reflowSelectionCopy = null
+                                                status = TextToolbarStatus.Hidden
+                                            }
+                                        }
+                                    }
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        CompositionLocalProvider(LocalTextToolbar provides customTextToolbar) {
+                                            SelectionContainer {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .graphicsLayer {
+                                                            scaleX = reflowZoomScale
+                                                            scaleY = reflowZoomScale
+                                                            translationX = reflowPanOffset.x
+                                                            translationY = reflowPanOffset.y
+                                                        }
                                                 ) {
-                                                    items(
-                                                        items = uiState.flattenedBlocks,
-                                                        key = { it.id }
-                                                    ) { item ->
-                                                        ReaderBlockView(
-                                                            block = item.block,
-                                                            baseFontSizeSp = bookSettings.fontSizeSp,
-                                                            fontFamily = composeFontFamily,
-                                                            textColor = pageColors.text,
-                                                            secondaryColor = pageColors.secondaryText,
-                                                            accentColor = pageColors.accent,
-                                                            annotations = uiState.annotations,
-                                                            onTap = viewModel::toggleChrome,
-                                                            onLongPress = { viewModel.onRequestHighlight(item) }
-                                                        )
+                                                    when (bookSettings.pageFlipStyle) {
+                                                        PageFlipStyle.HORIZONTAL -> {
+                                                            HorizontalPager(
+                                                                state = pagerState,
+                                                                userScrollEnabled = reflowZoomScale <= 1.05f,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            ) { pageIndex ->
+                                                                pageContent(pageIndex)
+                                                            }
+                                                        }
+                                                        PageFlipStyle.VERTICAL -> {
+                                                            LazyColumn(
+                                                                state = verticalListState,
+                                                                userScrollEnabled = reflowZoomScale <= 1.05f,
+                                                                contentPadding = PaddingValues(
+                                                                    horizontal = bookSettings.pageMarginDp.dp,
+                                                                    vertical = if (isLandscape) 44.dp else 56.dp
+                                                                ),
+                                                                verticalArrangement = Arrangement.spacedBy(
+                                                                    if (isBookProseMode) 6.dp else 14.dp
+                                                                ),
+                                                                modifier = Modifier.fillMaxSize()
+                                                            ) {
+                                                                items(
+                                                                    count = uiState.flattenedBlocks.size,
+                                                                    key = { idx -> uiState.flattenedBlocks[idx].id }
+                                                                ) { idx ->
+                                                                    val item = uiState.flattenedBlocks[idx]
+                                                                    val prevType = uiState.flattenedBlocks.getOrNull(idx - 1)?.block?.type
+                                                                    val isChapterOpening = (idx == 0 && item.block.type == BlockType.PARAGRAPH) ||
+                                                                        (prevType == BlockType.HEADING_1 || prevType == BlockType.HEADING_2)
+                                                                    ReaderBlockView(
+                                                                        block = item.block,
+                                                                        filePath = currentFilePath,
+                                                                        baseFontSizeSp = bookSettings.fontSizeSp,
+                                                                        fontFamily = composeFontFamily,
+                                                                        textColor = pageColors.text,
+                                                                        secondaryColor = pageColors.secondaryText,
+                                                                        accentColor = pageColors.accent,
+                                                                        isBookProseMode = isBookProseMode,
+                                                                        isChapterOpening = isChapterOpening,
+                                                                        annotations = uiState.annotations
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
+                                        }
+                                        val copyAction = reflowSelectionCopy
+                                        if (copyAction != null) {
+                                            val extractSelected: () -> String = {
+                                                copyAction()
+                                                clipboardManager.getText()?.text.orEmpty().trim()
+                                            }
+                                            TextSelectionActionBar(
+                                                onHighlight = {
+                                                    val text = extractSelected()
+                                                    customTextToolbar.hide()
+                                                    if (text.isNotEmpty()) {
+                                                        viewModel.saveTextHighlight(text)
+                                                        Toast.makeText(context, "Highlighted", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                onCopy = {
+                                                    extractSelected()
+                                                    customTextToolbar.hide()
+                                                    Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                                },
+                                                onDictionary = {
+                                                    val text = extractSelected()
+                                                    customTextToolbar.hide()
+                                                    if (text.isNotEmpty()) {
+                                                        if (uiState.settings.useExternalDictionaryApp) {
+                                                            ExternalLookupHelper.openDictionary(context, text)
+                                                        } else {
+                                                            viewModel.addWordToDictionary(text)
+                                                            Toast.makeText(context, "Added to dictionary", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                },
+                                                onWebSearch = {
+                                                    val text = extractSelected()
+                                                    customTextToolbar.hide()
+                                                    if (text.isNotEmpty()) {
+                                                        ExternalLookupHelper.openWebSearch(context, text)
+                                                    }
+                                                },
+                                                onTranslate = {
+                                                    val text = extractSelected()
+                                                    customTextToolbar.hide()
+                                                    if (text.isNotEmpty()) {
+                                                        ExternalLookupHelper.openTranslator(
+                                                            context = context,
+                                                            baseUrl = uiState.settings.translatorBaseUrl,
+                                                            text = text
+                                                        )
+                                                    }
+                                                },
+                                                onDismiss = { customTextToolbar.hide() },
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                                                    .zIndex(4f)
+                                            )
                                         }
                                     }
                                 }
@@ -695,7 +869,11 @@ fun ReaderScreen(
                                 pages.size.coerceAtLeast(1)
                             }
 
-                            if (!uiState.isChromeVisible) {
+                            AnimatedVisibility(
+                                visible = !uiState.isChromeVisible,
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
                                 ReaderProgressIndicatorBar(
                                     mode = bookSettings.progressIndicatorMode,
                                     currentPage = indicatorCurrentPage,
@@ -703,8 +881,6 @@ fun ReaderScreen(
                                     progressPercent = uiState.progressPercent,
                                     pageColors = pageColors
                                 )
-                            } else {
-                                Spacer(modifier = Modifier.height(8.dp))
                             }
                         }
                     }
@@ -719,6 +895,7 @@ fun ReaderScreen(
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .zIndex(2f)
                 .statusBarsPadding()
                 .displayCutoutPadding()
                 .padding(horizontal = if (isTablet) 32.dp else 14.dp, vertical = 8.dp)
@@ -1484,8 +1661,10 @@ private fun ReaderProgressIndicatorBar(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Page ${currentPage + 1} / $totalPages",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "${currentPage + 1} / $totalPages",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Serif
+                    ),
                     color = pageColors.secondaryText
                 )
             }
@@ -1507,20 +1686,28 @@ private fun ReaderProgressIndicatorBar(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReaderBlockView(
     block: DocumentBlock,
+    filePath: String,
     baseFontSizeSp: Float,
     fontFamily: FontFamily,
     textColor: Color,
     secondaryColor: Color,
     accentColor: Color,
-    annotations: List<Annotation>,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit
+    isBookProseMode: Boolean,
+    isChapterOpening: Boolean,
+    annotations: List<Annotation>
 ) {
-    val styledText: AnnotatedString = remember(block, textColor, accentColor, annotations) {
+    val styledText: AnnotatedString = remember(
+        block,
+        textColor,
+        accentColor,
+        annotations,
+        isBookProseMode,
+        isChapterOpening,
+        baseFontSizeSp
+    ) {
         buildAnnotatedString {
             append(block.text)
             for (span in block.spans) {
@@ -1546,6 +1733,23 @@ private fun ReaderBlockView(
                 }
                 addStyle(spanStyle, s, e)
             }
+            if (
+                isBookProseMode &&
+                isChapterOpening &&
+                block.type == BlockType.PARAGRAPH &&
+                block.text.isNotEmpty() &&
+                block.text.first().isLetter()
+            ) {
+                addStyle(
+                    SpanStyle(
+                        fontSize = (baseFontSizeSp * 1.55f).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    ),
+                    0,
+                    1
+                )
+            }
             // Apply saved highlight annotations overlapping this block
             for (annotation in annotations) {
                 if (annotation.position.startsWith("bookmark:")) continue
@@ -1562,16 +1766,9 @@ private fun ReaderBlockView(
         }
     }
 
-    val interactionModifier = Modifier.combinedClickable(
-        interactionSource = remember { MutableInteractionSource() },
-        indication = null,
-        onClick = onTap,
-        onLongClick = onLongPress
-    )
-
     when (block.type) {
         BlockType.HEADING_1 -> {
-            Spacer(modifier = Modifier.size(6.dp))
+            Spacer(modifier = Modifier.size(if (isBookProseMode) 14.dp else 6.dp))
             Text(
                 text = styledText,
                 fontSize = (baseFontSizeSp * 1.45f).sp,
@@ -1579,11 +1776,14 @@ private fun ReaderBlockView(
                 fontWeight = FontWeight.Bold,
                 fontFamily = fontFamily,
                 color = textColor,
-                modifier = interactionModifier
+                textAlign = if (isBookProseMode) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = if (isBookProseMode) 10.dp else 0.dp)
             )
         }
         BlockType.HEADING_2 -> {
-            Spacer(modifier = Modifier.size(4.dp))
+            Spacer(modifier = Modifier.size(if (isBookProseMode) 10.dp else 4.dp))
             Text(
                 text = styledText,
                 fontSize = (baseFontSizeSp * 1.25f).sp,
@@ -1591,7 +1791,10 @@ private fun ReaderBlockView(
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = fontFamily,
                 color = textColor,
-                modifier = interactionModifier
+                textAlign = if (isBookProseMode) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = if (isBookProseMode) 6.dp else 0.dp)
             )
         }
         BlockType.HEADING_3 -> {
@@ -1601,8 +1804,7 @@ private fun ReaderBlockView(
                 lineHeight = (baseFontSizeSp * 1.50f).sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = fontFamily,
-                color = textColor,
-                modifier = interactionModifier
+                color = textColor
             )
         }
         BlockType.BLOCKQUOTE -> {
@@ -1613,7 +1815,7 @@ private fun ReaderBlockView(
                 fontStyle = FontStyle.Italic,
                 fontFamily = fontFamily,
                 color = secondaryColor,
-                modifier = interactionModifier.padding(start = 14.dp)
+                modifier = Modifier.padding(start = 14.dp)
             )
         }
         BlockType.CODE_BLOCK -> {
@@ -1623,7 +1825,7 @@ private fun ReaderBlockView(
                 lineHeight = (baseFontSizeSp * 1.35f).sp,
                 fontFamily = FontFamily.Monospace,
                 color = accentColor,
-                modifier = interactionModifier.padding(start = 8.dp)
+                modifier = Modifier.padding(start = 8.dp)
             )
         }
         BlockType.LIST_ITEM -> {
@@ -1633,18 +1835,170 @@ private fun ReaderBlockView(
                 lineHeight = (baseFontSizeSp * 1.55f).sp,
                 fontFamily = fontFamily,
                 color = textColor,
-                modifier = interactionModifier.padding(start = 10.dp)
+                modifier = Modifier.padding(start = 10.dp)
             )
         }
+        BlockType.TABLE -> {
+            ReaderTableBlockView(
+                rows = block.tableRows,
+                baseFontSizeSp = baseFontSizeSp,
+                fontFamily = fontFamily,
+                textColor = textColor
+            )
+        }
+        BlockType.IMAGE -> {
+            val pageIndex = block.imagePageIndex
+            val cropRect = block.imageCropRect
+            if (pageIndex != null && cropRect != null && filePath.isNotBlank()) {
+                val context = LocalContext.current
+                val imageBitmap by produceState<android.graphics.Bitmap?>(
+                    initialValue = null,
+                    key1 = filePath,
+                    key2 = pageIndex,
+                    key3 = cropRect
+                ) {
+                    value = PdfBitmapRenderer.renderCroppedImage(
+                        context = context,
+                        filePath = filePath,
+                        pageIndex = pageIndex,
+                        cropRect = cropRect,
+                        targetWidthPx = 1080
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, textColor.copy(alpha = 0.14f)),
+                    shadowElevation = 1.dp
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val bmp = imageBitmap
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Embedded document image",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 340.dp)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp,
+                                    color = accentColor
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         BlockType.PARAGRAPH -> {
+            val useBookStyle = isBookProseMode && block.text.length > 24
             Text(
                 text = styledText,
-                fontSize = baseFontSizeSp.sp,
-                lineHeight = (baseFontSizeSp * 1.60f).sp,
-                fontFamily = fontFamily,
-                color = textColor,
-                modifier = interactionModifier
+                style = TextStyle(
+                    fontSize = baseFontSizeSp.sp,
+                    lineHeight = (baseFontSizeSp * 1.60f).sp,
+                    fontFamily = fontFamily,
+                    color = textColor,
+                    textAlign = if (useBookStyle) TextAlign.Justify else TextAlign.Start,
+                    hyphens = if (useBookStyle) Hyphens.Auto else Hyphens.None,
+                    lineBreak = if (useBookStyle) LineBreak.Paragraph else LineBreak.Simple,
+                    textIndent = if (useBookStyle && !isChapterOpening) {
+                        TextIndent(firstLine = (baseFontSizeSp * 1.35f).sp)
+                    } else {
+                        TextIndent.None
+                    }
+                )
             )
+        }
+    }
+}
+
+@Composable
+private fun ReaderTableBlockView(
+    rows: List<List<String>>,
+    baseFontSizeSp: Float,
+    fontFamily: FontFamily,
+    textColor: Color
+) {
+    if (rows.isEmpty()) return
+    val maxCols = rows.maxOf { it.size }.coerceAtLeast(1)
+    val needsHorizontalScroll = maxCols > 4
+    val borderColor = textColor.copy(alpha = 0.22f)
+    val headerBg = textColor.copy(alpha = 0.06f)
+    val cellFontSize = (baseFontSizeSp * 0.85f).coerceAtLeast(11f).sp
+    val cellLineHeight = (baseFontSizeSp * 1.25f).coerceAtLeast(15f).sp
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        val tableContent: @Composable () -> Unit = {
+            Column(modifier = if (needsHorizontalScroll) Modifier else Modifier.fillMaxWidth()) {
+                rows.forEachIndexed { rowIdx, row ->
+                    if (rowIdx > 0) {
+                        HorizontalDivider(thickness = 1.dp, color = borderColor)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .then(if (needsHorizontalScroll) Modifier else Modifier.fillMaxWidth())
+                            .background(if (rowIdx == 0) headerBg else Color.Transparent)
+                    ) {
+                        for (colIdx in 0 until maxCols) {
+                            val cellText = row.getOrElse(colIdx) { "" }
+                            Box(
+                                modifier = Modifier
+                                    .then(
+                                        if (needsHorizontalScroll) {
+                                            Modifier.width(116.dp)
+                                        } else {
+                                            Modifier.weight(1f)
+                                        }
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = cellText,
+                                    fontSize = cellFontSize,
+                                    lineHeight = cellLineHeight,
+                                    fontWeight = if (rowIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontFamily = fontFamily,
+                                    color = textColor
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (needsHorizontalScroll) {
+            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                tableContent()
+            }
+        } else {
+            tableContent()
         }
     }
 }

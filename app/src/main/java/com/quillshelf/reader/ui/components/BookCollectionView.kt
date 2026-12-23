@@ -62,8 +62,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.ui.library.BookWithProgress
@@ -253,7 +255,7 @@ fun BookCoverCard(
                 book.lastError != null -> "• ERROR"
                 book.haveRead || item.progressPercent >= 100 -> "• READ"
                 item.progressPercent > 0 -> "• ${item.progressPercent}%"
-                else -> "• ${book.format.name}"
+                else -> "• NEW"
             }
             val statusColor = when {
                 book.lastError != null -> MaterialTheme.colorScheme.error
@@ -344,15 +346,20 @@ fun BookCoverCard(
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             text = book.displayTitle,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                lineBreak = LineBreak.Heading
+                            ),
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
+                            softWrap = true,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )

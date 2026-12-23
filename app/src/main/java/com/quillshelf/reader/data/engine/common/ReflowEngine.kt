@@ -97,6 +97,45 @@ object ReflowEngine {
         }
 
         for (run in runs) {
+            if (run.tableRows != null) {
+                flushParagraph()
+                results.add(
+                    ReflowBlockResult(
+                        block = DocumentBlock(
+                            type = BlockType.TABLE,
+                            text = run.text,
+                            startOffset = currentOffset,
+                            tableRows = run.tableRows
+                        ),
+                        maxFontSize = run.fontSize,
+                        isHeadingStyle = false,
+                        headingLevel = null,
+                        pageIndex = run.pageIndex
+                    )
+                )
+                currentOffset += run.text.length + 2L
+                continue
+            }
+            if (run.imagePageIndex != null && run.imageCropRect != null) {
+                flushParagraph()
+                results.add(
+                    ReflowBlockResult(
+                        block = DocumentBlock(
+                            type = BlockType.IMAGE,
+                            text = "[Image]",
+                            startOffset = currentOffset,
+                            imagePageIndex = run.imagePageIndex,
+                            imageCropRect = run.imageCropRect
+                        ),
+                        maxFontSize = 12f,
+                        isHeadingStyle = false,
+                        headingLevel = null,
+                        pageIndex = run.pageIndex
+                    )
+                )
+                currentOffset += "[Image]".length + 2L
+                continue
+            }
             if (run.isParagraphBreak) {
                 flushParagraph()
                 continue

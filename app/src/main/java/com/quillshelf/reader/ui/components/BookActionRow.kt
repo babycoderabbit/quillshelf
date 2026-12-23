@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.HistoryToggleOff
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Schedule
@@ -53,6 +54,7 @@ fun BookActionRow(
     onShare: () -> Unit,
     onMoveToTrash: () -> Unit,
     onEdit: () -> Unit,
+    onRemoveFromReading: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
@@ -126,6 +128,22 @@ fun BookActionRow(
                         onShare()
                     }
                 )
+                if (onRemoveFromReading != null) {
+                    DropdownMenuItem(
+                        text = { Text("Remove from Reading", color = glassColors.textPrimary) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.HistoryToggleOff,
+                                contentDescription = null,
+                                tint = glassColors.textPrimary
+                            )
+                        },
+                        onClick = {
+                            moreExpanded = false
+                            onRemoveFromReading()
+                        }
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
                     leadingIcon = {

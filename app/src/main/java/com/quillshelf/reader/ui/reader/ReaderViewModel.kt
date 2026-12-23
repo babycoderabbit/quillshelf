@@ -70,6 +70,7 @@ class ReaderViewModel @Inject constructor(
 
     private var savePositionJob: Job? = null
     private var sessionStartMillis: Long = System.currentTimeMillis()
+    private var isSessionActive: Boolean = true
     private var bookAnnotations: List<Annotation> = emptyList()
 
     init {
@@ -638,6 +639,31 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun saveTextHighlight(
+        highlightedText: String,
+        color: AnnotationColor = AnnotationColor.YELLOW
+    ) {
+        val trimmedText = highlightedText.trim()
+        if (trimmedText.isEmpty()) return
+        val state = _uiState.value
+        val offset = state.currentOffset
+        viewModelScope.launch {
+            val chapterIndex = state.document?.chapterAtOffset(offset)?.orderIndex ?: 0
+            val chapter = chapterRepository.getChapterByBookAndOrder(bookId, chapterIndex)
+            annotationRepository.saveAnnotation(
+                Annotation(
+                    bookId = bookId,
+                    chapterId = chapter?.id,
+                    highlightedText = trimmedText,
+                    note = null,
+                    position = "$offset:${offset + trimmedText.length}",
+                    color = color,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
     fun toggleBookmark() {
         val state = _uiState.value
         val offset = state.currentOffset
@@ -670,7 +696,19 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun pauseReadingSession() {
+        if (!isSessionActive) return
+        flushReadingSession()
+        isSessionActive = false
+    }
+
+    fun resumeReadingSession() {
+        sessionStartMillis = System.currentTimeMillis()
+        isSessionActive = true
+    }
+
     fun flushReadingSession() {
+        if (!isSessionActive) return
         val now = System.currentTimeMillis()
         val elapsedSeconds = ((now - sessionStartMillis) / 1000L).coerceAtLeast(0L)
         sessionStartMillis = now

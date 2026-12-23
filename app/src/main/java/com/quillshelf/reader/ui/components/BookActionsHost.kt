@@ -58,7 +58,12 @@ class BookActionsController(
             onOpenCollections = { actionsViewModel.openCollectionsSheet(setOf(book.id)) },
             onShare = { BookFileSharer.shareBooks(context, listOf(book)) },
             onMoveToTrash = { actionsViewModel.moveBooksToTrash(listOf(book)) },
-            onEdit = { actionsViewModel.openEditDialog(book) }
+            onEdit = { actionsViewModel.openEditDialog(book) },
+            onRemoveFromReading = if (item.lastReadTimestamp != null || item.progressPercentage > 0f) {
+                { actionsViewModel.removeFromReading(book) }
+            } else {
+                null
+            }
         )
     }
 
@@ -80,7 +85,7 @@ class BookActionsController(
 
     @Composable
     fun FloatingSelectionOverlay() {
-        if (!isMultiSelectMode) return
+        if (selectedBookIds.size <= 1) return
         val selectedBooks = remember(visibleBooks, selectedBookIds) {
             visibleBooks.filter { it.id in selectedBookIds }
         }

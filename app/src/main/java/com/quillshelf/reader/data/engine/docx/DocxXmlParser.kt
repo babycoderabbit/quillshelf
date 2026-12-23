@@ -141,36 +141,44 @@ object DocxXmlParser {
         outRuns: MutableList<StyledTextRun>
     ) {
         val rows = tblEl.childNodes
+        val tableRows = mutableListOf<List<String>>()
         for (r in 0 until rows.length) {
             val rowEl = rows.item(r) as? Element ?: continue
             if (rowEl.localNameOrTag() != "tr") continue
             val cells = rowEl.childNodes
-            val rowCellsRuns = mutableListOf<List<StyledTextRun>>()
+            val rowCellsText = mutableListOf<String>()
             for (c in 0 until cells.length) {
                 val cellEl = cells.item(c) as? Element ?: continue
                 if (cellEl.localNameOrTag() != "tc") continue
                 val cellRuns = mutableListOf<StyledTextRun>()
                 extractBodyContainer(cellEl, styleMap, cellRuns)
                 val trimmed = cellRuns.dropLastWhile { it.isParagraphBreak }
-                if (trimmed.isNotEmpty()) {
-                    rowCellsRuns.add(trimmed)
-                }
-            }
-            if (rowCellsRuns.isNotEmpty()) {
-                rowCellsRuns.forEachIndexed { idx, cellRuns ->
-                    if (idx > 0) {
-                        outRuns.add(StyledTextRun(text = "  |  "))
-                    }
-                    cellRuns.forEach { run ->
+                val cellText = buildString {
+                    trimmed.forEach { run ->
                         if (run.isParagraphBreak) {
-                            outRuns.add(StyledTextRun(text = " "))
+                            if (isNotEmpty() && last() != '\n') append('\n')
                         } else {
-                            outRuns.add(run)
+                            append(run.text)
                         }
                     }
-                }
-                outRuns.add(StyledTextRun(text = "", isParagraphBreak = true))
+                }.trim()
+                rowCellsText.add(cellText)
             }
+            if (rowCellsText.any { it.isNotEmpty() }) {
+                tableRows.add(rowCellsText)
+            }
+        }
+        if (tableRows.isNotEmpty()) {
+            val summaryText = tableRows.joinToString("\n") { row ->
+                row.filter { it.isNotEmpty() }.joinToString(" | ")
+            }
+            outRuns.add(
+                StyledTextRun(
+                    text = summaryText,
+                    tableRows = tableRows
+                )
+            )
+            outRuns.add(StyledTextRun(text = "", isParagraphBreak = true))
         }
     }
 
@@ -238,7 +246,9 @@ object DocxXmlParser {
                 "br", "cr" -> sb.append('\n')
             }
         }
-        return sb.toString()
+        return sb.toString().filter { ch ->
+            ch == '\n' || ch == '\t' || !ch.isISOControl()
+        }
     }
 
     private fun resolveHeadingLevel(styleId: String, styleName: String): Int? {

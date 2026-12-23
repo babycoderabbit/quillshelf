@@ -45,7 +45,12 @@ object ReaderPaginator {
         var currentChars = 0
 
         for (item in blocks) {
-            val blockChars = item.block.text.length.coerceAtLeast(80)
+            val blockChars = when (item.block.type) {
+                com.quillshelf.reader.domain.model.document.BlockType.IMAGE -> 480
+                com.quillshelf.reader.domain.model.document.BlockType.TABLE ->
+                    (item.block.tableRows.size * 100).coerceIn(200, 950)
+                else -> item.block.text.length.coerceAtLeast(80)
+            }
             if (currentBlocks.isNotEmpty() && currentChars + blockChars > charBudget) {
                 val lastBlock = currentBlocks.last().block
                 pages.add(

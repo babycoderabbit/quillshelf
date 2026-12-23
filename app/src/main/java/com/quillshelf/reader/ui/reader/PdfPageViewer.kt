@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,9 +21,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -61,11 +64,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.quillshelf.reader.data.engine.pdf.PdfBitmapRenderer
 import com.quillshelf.reader.data.engine.pdf.PdfPageLink
+import com.quillshelf.reader.data.engine.pdf.PdfPageWord
 import com.quillshelf.reader.domain.model.PageFlipStyle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -87,6 +93,11 @@ fun PdfPageViewer(
     onJumpBackTrack: (fromPage: Int, toPage: Int) -> Unit = { _, _ -> },
     onPageChanged: (Int) -> Unit,
     onTap: () -> Unit,
+    onHighlightText: (String) -> Unit = {},
+    onCopyText: (String) -> Unit = {},
+    onAddToDictionary: (String) -> Unit = {},
+    onWebSearch: (String) -> Unit = {},
+    onTranslateText: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val safePageCount = pageCount.coerceAtLeast(1)
@@ -104,6 +115,16 @@ fun PdfPageViewer(
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var edgeOverscrollX by remember { mutableFloatStateOf(0f) }
 
+    var selectedPageIndex by remember { mutableStateOf<Int?>(null) }
+    var selectedWordRange by remember { mutableStateOf<IntRange?>(null) }
+    var selectedWordsText by remember { mutableStateOf("") }
+
+    val clearSelection: () -> Unit = {
+        selectedPageIndex = null
+        selectedWordRange = null
+        selectedWordsText = ""
+    }
+
     val clampPan: (Offset, Float) -> Offset = { offset, scale ->
         if (scale <= 1.02f || viewportSize.width == 0 || viewportSize.height == 0) {
             Offset.Zero
@@ -117,6 +138,7 @@ fun PdfPageViewer(
         }
     }
 
+    Box(modifier = modifier.fillMaxSize()) {
     when (pageFlipStyle) {
         PageFlipStyle.VERTICAL -> {
             val listState = rememberLazyListState(initialFirstVisibleItemIndex = clampedInitial)
@@ -182,7 +204,13 @@ fun PdfPageViewer(
                                 zoomScale = 2.0f
                             }
                         },
-                        onSingleTap = { onTap() }
+                        onSingleTap = {
+                            if (selectedWordRange != null) {
+                                clearSelection()
+                            } else {
+                                onTap()
+                            }
+                        }
                     )
             ) {
                 LazyColumn(
@@ -203,6 +231,12 @@ fun PdfPageViewer(
                         PdfRenderedPageItem(
                             filePath = filePath,
                             pageIndex = pageIndex,
+                            selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
+                            onSelectWords = { range, text ->
+                                selectedPageIndex = pageIndex
+                                selectedWordRange = range
+                                selectedWordsText = text
+                            },
                             onLinkClick = { link ->
                                 val target = link.targetPage
                                 if (target != null && target in 0 until safePageCount) {
@@ -329,27 +363,31 @@ fun PdfPageViewer(
                             edgeOverscrollX = 0f
                         },
                         onSingleTap = { tapOffset ->
-                            val w = viewportSize.width.toFloat()
-                            val h = viewportSize.height.toFloat()
-                            val inSafeVerticalBand = tapOffset.y in topSafeTapPx..(h - bottomSafeTapPx)
-                            if (tapToTurnPages && zoomScale <= 1.04f && w > edgeTapPx * 2.5f && inSafeVerticalBand) {
-                                when {
-                                    tapOffset.x <= edgeTapPx -> {
-                                        val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
-                                        if (prev != pagerState.currentPage) {
-                                            coroutineScope.launch { pagerState.animateScrollToPage(prev) }
-                                        }
-                                    }
-                                    tapOffset.x >= w - edgeTapPx -> {
-                                        val next = (pagerState.currentPage + 1).coerceAtMost(safePageCount - 1)
-                                        if (next != pagerState.currentPage) {
-                                            coroutineScope.launch { pagerState.animateScrollToPage(next) }
-                                        }
-                                    }
-                                    else -> onTap()
-                                }
+                            if (selectedWordRange != null) {
+                                clearSelection()
                             } else {
-                                onTap()
+                                val w = viewportSize.width.toFloat()
+                                val h = viewportSize.height.toFloat()
+                                val inSafeVerticalBand = tapOffset.y in topSafeTapPx..(h - bottomSafeTapPx)
+                                if (tapToTurnPages && zoomScale <= 1.04f && w > edgeTapPx * 2.5f && inSafeVerticalBand) {
+                                    when {
+                                        tapOffset.x <= edgeTapPx -> {
+                                            val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
+                                            if (prev != pagerState.currentPage) {
+                                                coroutineScope.launch { pagerState.animateScrollToPage(prev) }
+                                            }
+                                        }
+                                        tapOffset.x >= w - edgeTapPx -> {
+                                            val next = (pagerState.currentPage + 1).coerceAtMost(safePageCount - 1)
+                                            if (next != pagerState.currentPage) {
+                                                coroutineScope.launch { pagerState.animateScrollToPage(next) }
+                                            }
+                                        }
+                                        else -> onTap()
+                                    }
+                                } else {
+                                    onTap()
+                                }
                             }
                         }
                     )
@@ -382,6 +420,12 @@ fun PdfPageViewer(
                         PdfRenderedPageItem(
                             filePath = filePath,
                             pageIndex = pageIndex,
+                            selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
+                            onSelectWords = { range, text ->
+                                selectedPageIndex = pageIndex
+                                selectedWordRange = range
+                                selectedWordsText = text
+                            },
                             onLinkClick = { link ->
                                 val target = link.targetPage
                                 if (target != null && target in 0 until safePageCount) {
@@ -406,12 +450,79 @@ fun PdfPageViewer(
             }
         }
     }
+
+    if (selectedWordsText.isNotBlank()) {
+        TextSelectionActionBar(
+            onHighlight = {
+                val text = selectedWordsText
+                clearSelection()
+                onHighlightText(text)
+            },
+            onCopy = {
+                val text = selectedWordsText
+                clearSelection()
+                onCopyText(text)
+            },
+            onDictionary = {
+                val text = selectedWordsText
+                clearSelection()
+                onAddToDictionary(text)
+            },
+            onWebSearch = {
+                val text = selectedWordsText
+                clearSelection()
+                onWebSearch(text)
+            },
+            onTranslate = {
+                val text = selectedWordsText
+                clearSelection()
+                onTranslateText(text)
+            },
+            onDismiss = clearSelection,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 62.dp, start = 16.dp, end = 16.dp)
+                .zIndex(4f)
+        )
+    }
+    }
+}
+
+private fun findWordAt(words: List<PdfPageWord>, xFrac: Float, yFrac: Float): Int? {
+    val exact = words.indexOfFirst { w ->
+        xFrac in (w.leftFrac - 0.012f)..(w.rightFrac + 0.012f) &&
+            yFrac in (w.topFrac - 0.012f)..(w.bottomFrac + 0.012f)
+    }
+    if (exact >= 0) return exact
+    return findNearestWord(words, xFrac, yFrac).takeIf { words.isNotEmpty() }
+}
+
+private fun findNearestWord(words: List<PdfPageWord>, xFrac: Float, yFrac: Float): Int {
+    if (words.isEmpty()) return 0
+    var bestIdx = 0
+    var bestDist = Float.MAX_VALUE
+    for (i in words.indices) {
+        val w = words[i]
+        val cx = (w.leftFrac + w.rightFrac) * 0.5f
+        val cy = (w.topFrac + w.bottomFrac) * 0.5f
+        val dx = cx - xFrac
+        val dy = (cy - yFrac) * 1.4f
+        val dist = dx * dx + dy * dy
+        if (dist < bestDist) {
+            bestDist = dist
+            bestIdx = i
+        }
+    }
+    return bestIdx
 }
 
 @Composable
 private fun PdfRenderedPageItem(
     filePath: String,
     pageIndex: Int,
+    selectedWordRange: IntRange?,
+    onSelectWords: (IntRange, String) -> Unit,
     onLinkClick: (PdfPageLink) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -451,19 +562,130 @@ private fun PdfRenderedPageItem(
                 pageIndex = pageIndex
             )
         }
+        val pageWords by produceState<List<PdfPageWord>>(
+            initialValue = emptyList(),
+            key1 = filePath,
+            key2 = pageIndex
+        ) {
+            value = PdfBitmapRenderer.getPageWords(
+                context = context,
+                filePath = filePath,
+                pageIndex = pageIndex
+            )
+        }
 
         val currentBitmap = bitmap
         if (currentBitmap != null && !currentBitmap.isRecycled) {
             val aspect = currentBitmap.height.toFloat() / currentBitmap.width.coerceAtLeast(1).toFloat()
             val pageWidthPx = with(density) { maxWidth.toPx() }
             val pageHeightPx = pageWidthPx * aspect
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(pageIndex, pageWords, pageWidthPx, pageHeightPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (pageWords.isEmpty() || pageWidthPx <= 0f || pageHeightPx <= 0f) return@awaitEachGesture
+                            val startPos = down.position
+                            var cancelled = false
+                            val deadline = System.currentTimeMillis() + viewConfiguration.longPressTimeoutMillis
+                            while (System.currentTimeMillis() < deadline) {
+                                val event = withTimeoutOrNull(40L) { awaitPointerEvent() }
+                                if (event != null) {
+                                    if (event.changes.count { it.pressed } != 1) {
+                                        cancelled = true
+                                        break
+                                    }
+                                    val ch = event.changes.first()
+                                    if (!ch.pressed || (ch.position - startPos).getDistance() > viewConfiguration.touchSlop) {
+                                        cancelled = true
+                                        break
+                                    }
+                                }
+                            }
+                            if (!cancelled) {
+                                val xFrac = (startPos.x / pageWidthPx).coerceIn(0f, 1f)
+                                val yFrac = (startPos.y / pageHeightPx).coerceIn(0f, 1f)
+                                val hitIdx = findWordAt(pageWords, xFrac, yFrac)
+                                if (hitIdx != null) {
+                                    onSelectWords(hitIdx..hitIdx, pageWords[hitIdx].text)
+                                }
+                            }
+                        }
+                    }
+            ) {
                 Image(
                     bitmap = currentBitmap.asImageBitmap(),
                     contentDescription = "Page ${pageIndex + 1}",
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (selectedWordRange != null && pageWords.isNotEmpty()) {
+                    val safeStart = selectedWordRange.first.coerceIn(0, pageWords.lastIndex)
+                    val safeEnd = selectedWordRange.last.coerceIn(safeStart, pageWords.lastIndex)
+                    for (idx in safeStart..safeEnd) {
+                        val w = pageWords[idx]
+                        val leftPx = (w.leftFrac * pageWidthPx).roundToInt()
+                        val topPx = (w.topFrac * pageHeightPx).roundToInt()
+                        val wDp = with(density) { ((w.rightFrac - w.leftFrac) * pageWidthPx).coerceAtLeast(6f).toDp() }
+                        val hDp = with(density) { ((w.bottomFrac - w.topFrac) * pageHeightPx).coerceAtLeast(10f).toDp() }
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(leftPx, topPx) }
+                                .size(width = wDp, height = hDp)
+                                .background(Color(0x553B82F6), RoundedCornerShape(2.dp))
+                        )
+                    }
+                    val startWord = pageWords[safeStart]
+                    val endWord = pageWords[safeEnd]
+                    val handleSizePx = with(density) { 18.dp.toPx() }
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    ((startWord.leftFrac * pageWidthPx) - handleSizePx * 0.5f).roundToInt(),
+                                    ((startWord.topFrac * pageHeightPx) - handleSizePx).roundToInt()
+                                )
+                            }
+                            .size(18.dp)
+                            .background(Color(0xFF2563EB), androidx.compose.foundation.shape.CircleShape)
+                            .pointerInput(pageWords, safeEnd) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val targetX = ((startWord.leftFrac * pageWidthPx) + dragAmount.x) / pageWidthPx
+                                    val targetY = ((startWord.topFrac * pageHeightPx) + dragAmount.y) / pageHeightPx
+                                    val nearest = findNearestWord(pageWords, targetX, targetY)
+                                    val newStart = nearest.coerceAtMost(safeEnd)
+                                    val newRange = newStart..safeEnd
+                                    val text = pageWords.subList(newRange.first, newRange.last + 1).joinToString(" ") { it.text }
+                                    onSelectWords(newRange, text)
+                                }
+                            }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    ((endWord.rightFrac * pageWidthPx) - handleSizePx * 0.5f).roundToInt(),
+                                    (endWord.bottomFrac * pageHeightPx).roundToInt()
+                                )
+                            }
+                            .size(18.dp)
+                            .background(Color(0xFF2563EB), androidx.compose.foundation.shape.CircleShape)
+                            .pointerInput(pageWords, safeStart) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val targetX = ((endWord.rightFrac * pageWidthPx) + dragAmount.x) / pageWidthPx
+                                    val targetY = ((endWord.bottomFrac * pageHeightPx) + dragAmount.y) / pageHeightPx
+                                    val nearest = findNearestWord(pageWords, targetX, targetY)
+                                    val newEnd = nearest.coerceAtLeast(safeStart)
+                                    val newRange = safeStart..newEnd
+                                    val text = pageWords.subList(newRange.first, newRange.last + 1).joinToString(" ") { it.text }
+                                    onSelectWords(newRange, text)
+                                }
+                            }
+                    )
+                }
                 pageLinks.forEach { link ->
                     val leftPx = (link.leftFrac * pageWidthPx).roundToInt()
                     val topPx = (link.topFrac * pageHeightPx).roundToInt()

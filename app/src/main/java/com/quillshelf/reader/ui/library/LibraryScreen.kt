@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,15 +46,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +74,7 @@ import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.domain.model.ScanStatus
 import com.quillshelf.reader.ui.components.BookActionsOverlays
 import com.quillshelf.reader.ui.components.BookCollectionView
+import com.quillshelf.reader.ui.components.BookCoverLoader
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
@@ -496,53 +504,103 @@ private fun PinnedReadingNowStrip(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(books, key = { it.book.id }) { item ->
+                val context = LocalContext.current
+                val coverBitmap by produceState<android.graphics.Bitmap?>(
+                    initialValue = null,
+                    key1 = item.book.id,
+                    key2 = item.book.filePath
+                ) {
+                    value = BookCoverLoader.loadCover(context, item.book)
+                }
                 LiquidGlassPanel(
                     modifier = Modifier
-                        .size(width = 180.dp, height = 84.dp)
+                        .size(width = 216.dp, height = 86.dp)
                         .clickable { onBookClick(item.book.id) },
-                    shape = RoundedCornerShape(18.dp),
-                    tintAlpha = 0.68f,
-                    contentPadding = PaddingValues(12.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    tintAlpha = 0.72f,
+                    contentPadding = PaddingValues(10.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.SpaceBetween
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = item.book.displayTitle,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = glassColors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .size(width = 44.dp, height = 62.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            glassColors.primaryAccent.copy(alpha = 0.85f),
+                                            glassColors.primaryAccent
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val bmp = coverBitmap
+                            if (bmp != null && !bmp.isRecycled) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = item.book.displayTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    text = item.book.format.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = item.book.format.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = glassColors.textSecondary
+                                text = item.book.displayTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = glassColors.textPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = "${item.progressPercent}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = glassColors.primaryAccent
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.book.format.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = glassColors.textSecondary
+                                    )
+                                    Text(
+                                        text = "${item.progressPercent}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = glassColors.primaryAccent
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { item.progressFraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(999.dp)),
+                                    color = glassColors.secondaryTint,
+                                    trackColor = glassColors.textSecondary.copy(alpha = 0.22f),
+                                    strokeCap = StrokeCap.Round
+                                )
+                            }
                         }
-                        LinearProgressIndicator(
-                            progress = { item.progressFraction },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(999.dp)),
-                            color = glassColors.primaryAccent,
-                            trackColor = glassColors.textSecondary.copy(alpha = 0.22f),
-                            strokeCap = StrokeCap.Round
-                        )
                     }
                 }
             }
