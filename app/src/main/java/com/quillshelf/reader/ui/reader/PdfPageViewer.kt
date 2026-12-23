@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -57,7 +58,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -118,11 +121,18 @@ fun PdfPageViewer(
     var selectedPageIndex by remember { mutableStateOf<Int?>(null) }
     var selectedWordRange by remember { mutableStateOf<IntRange?>(null) }
     var selectedWordsText by remember { mutableStateOf("") }
+    var isDraggingHandle by remember { mutableStateOf(false) }
+    var selectionTopInRoot by remember { mutableStateOf<Float?>(null) }
+    var selectionBottomInRoot by remember { mutableStateOf<Float?>(null) }
+    var rootTopInRoot by remember { mutableFloatStateOf(0f) }
 
     val clearSelection: () -> Unit = {
         selectedPageIndex = null
         selectedWordRange = null
         selectedWordsText = ""
+        selectionTopInRoot = null
+        selectionBottomInRoot = null
+        isDraggingHandle = false
     }
 
     val clampPan: (Offset, Float) -> Offset = { offset, scale ->
@@ -138,7 +148,13 @@ fun PdfPageViewer(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootTopInRoot = coords.positionInRoot().y
+            }
+    ) {
     when (pageFlipStyle) {
         PageFlipStyle.VERTICAL -> {
             val listState = rememberLazyListState(initialFirstVisibleItemIndex = clampedInitial)
@@ -215,7 +231,7 @@ fun PdfPageViewer(
             ) {
                 LazyColumn(
                     state = listState,
-                    userScrollEnabled = true,
+                    userScrollEnabled = !isDraggingHandle,
                     contentPadding = PaddingValues(horizontal = 0.dp, vertical = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
@@ -236,6 +252,11 @@ fun PdfPageViewer(
                                 selectedPageIndex = pageIndex
                                 selectedWordRange = range
                                 selectedWordsText = text
+                            },
+                            onDraggingHandleChanged = { isDraggingHandle = it },
+                            onSelectionBoundsInRoot = { topY, bottomY ->
+                                selectionTopInRoot = topY
+                                selectionBottomInRoot = bottomY
                             },
                             onLinkClick = { link ->
                                 val target = link.targetPage
@@ -394,7 +415,7 @@ fun PdfPageViewer(
             ) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = zoomScale <= 1.04f,
+                    userScrollEnabled = !isDraggingHandle && zoomScale <= 1.04f,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -426,6 +447,11 @@ fun PdfPageViewer(
                                 selectedWordRange = range
                                 selectedWordsText = text
                             },
+                            onDraggingHandleChanged = { isDraggingHandle = it },
+                            onSelectionBoundsInRoot = { topY, bottomY ->
+                                selectionTopInRoot = topY
+                                selectionBottomInRoot = bottomY
+                            },
                             onLinkClick = { link ->
                                 val target = link.targetPage
                                 if (target != null && target in 0 until safePageCount) {
@@ -452,6 +478,17 @@ fun PdfPageViewer(
     }
 
     if (selectedWordsText.isNotBlank()) {
+        val barHeightPx = with(density) { 58.dp.toPx() }
+        val gapPx = with(density) { 14.dp.toPx() }
+        val minTopPx = with(density) { 56.dp.toPx() }
+        val localTop = (selectionTopInRoot ?: (rootTopInRoot + 180f)) - rootTopInRoot
+        val localBottom = (selectionBottomInRoot ?: (localTop + 30f)) - rootTopInRoot
+        val maxBottom = (viewportSize.height.toFloat() - barHeightPx - gapPx).coerceAtLeast(minTopPx)
+        val anchorY = if (localTop - barHeightPx - gapPx >= minTopPx) {
+            localTop - barHeightPx - gapPx
+        } else {
+            (localBottom + gapPx).coerceIn(minTopPx, maxBottom)
+        }
         TextSelectionActionBar(
             onHighlight = {
                 val text = selectedWordsText
@@ -481,8 +518,8 @@ fun PdfPageViewer(
             onDismiss = clearSelection,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 62.dp, start = 16.dp, end = 16.dp)
+                .offset { IntOffset(0, anchorY.roundToInt()) }
+                .padding(horizontal = 12.dp)
                 .zIndex(4f)
         )
     }
@@ -523,6 +560,8 @@ private fun PdfRenderedPageItem(
     pageIndex: Int,
     selectedWordRange: IntRange?,
     onSelectWords: (IntRange, String) -> Unit,
+    onDraggingHandleChanged: (Boolean) -> Unit,
+    onSelectionBoundsInRoot: (Float, Float) -> Unit,
     onLinkClick: (PdfPageLink) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -623,6 +662,10 @@ private fun PdfRenderedPageItem(
                 if (selectedWordRange != null && pageWords.isNotEmpty()) {
                     val safeStart = selectedWordRange.first.coerceIn(0, pageWords.lastIndex)
                     val safeEnd = selectedWordRange.last.coerceIn(safeStart, pageWords.lastIndex)
+                    val currentRangeState by rememberUpdatedState(selectedWordRange)
+                    val currentOnSelectWords by rememberUpdatedState(onSelectWords)
+                    val currentOnDraggingChanged by rememberUpdatedState(onDraggingHandleChanged)
+
                     for (idx in safeStart..safeEnd) {
                         val w = pageWords[idx]
                         val leftPx = (w.leftFrac * pageWidthPx).roundToInt()
@@ -633,58 +676,119 @@ private fun PdfRenderedPageItem(
                             modifier = Modifier
                                 .offset { IntOffset(leftPx, topPx) }
                                 .size(width = wDp, height = hDp)
+                                .then(
+                                    if (idx == safeStart) {
+                                        Modifier.onGloballyPositioned { coords ->
+                                            val pos = coords.positionInRoot()
+                                            onSelectionBoundsInRoot(
+                                                pos.y,
+                                                pos.y + coords.size.height
+                                            )
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .background(Color(0x553B82F6), RoundedCornerShape(2.dp))
                         )
                     }
                     val startWord = pageWords[safeStart]
                     val endWord = pageWords[safeEnd]
-                    val handleSizePx = with(density) { 18.dp.toPx() }
+                    val touchTargetPx = with(density) { 36.dp.toPx() }
                     Box(
                         modifier = Modifier
                             .offset {
                                 IntOffset(
-                                    ((startWord.leftFrac * pageWidthPx) - handleSizePx * 0.5f).roundToInt(),
-                                    ((startWord.topFrac * pageHeightPx) - handleSizePx).roundToInt()
+                                    ((startWord.leftFrac * pageWidthPx) - touchTargetPx * 0.5f).roundToInt(),
+                                    ((startWord.topFrac * pageHeightPx) - touchTargetPx * 0.72f).roundToInt()
                                 )
                             }
-                            .size(18.dp)
-                            .background(Color(0xFF2563EB), androidx.compose.foundation.shape.CircleShape)
-                            .pointerInput(pageWords, safeEnd) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val targetX = ((startWord.leftFrac * pageWidthPx) + dragAmount.x) / pageWidthPx
-                                    val targetY = ((startWord.topFrac * pageHeightPx) + dragAmount.y) / pageHeightPx
-                                    val nearest = findNearestWord(pageWords, targetX, targetY)
-                                    val newStart = nearest.coerceAtMost(safeEnd)
-                                    val newRange = newStart..safeEnd
-                                    val text = pageWords.subList(newRange.first, newRange.last + 1).joinToString(" ") { it.text }
-                                    onSelectWords(newRange, text)
-                                }
-                            }
-                    )
+                            .size(36.dp)
+                            .pointerInput(pageIndex, pageWords, pageWidthPx, pageHeightPx) {
+                                var dragPos = Offset.Zero
+                                detectDragGestures(
+                                    onDragStart = {
+                                        currentOnDraggingChanged(true)
+                                        val r = currentRangeState
+                                        val sw = pageWords[r.first.coerceIn(0, pageWords.lastIndex)]
+                                        dragPos = Offset(
+                                            sw.leftFrac * pageWidthPx,
+                                            (sw.topFrac + sw.bottomFrac) * 0.5f * pageHeightPx
+                                        )
+                                    },
+                                    onDragEnd = { currentOnDraggingChanged(false) },
+                                    onDragCancel = { currentOnDraggingChanged(false) },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragPos += dragAmount
+                                        val curEnd = currentRangeState.last.coerceIn(0, pageWords.lastIndex)
+                                        val nearest = findNearestWord(
+                                            pageWords,
+                                            (dragPos.x / pageWidthPx).coerceIn(0f, 1f),
+                                            (dragPos.y / pageHeightPx).coerceIn(0f, 1f)
+                                        )
+                                        val newStart = nearest.coerceAtMost(curEnd)
+                                        val newRange = newStart..curEnd
+                                        val text = pageWords.subList(newRange.first, newRange.last + 1).joinToString(" ") { it.text }
+                                        currentOnSelectWords(newRange, text)
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .background(Color(0xFF2563EB), androidx.compose.foundation.shape.CircleShape)
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .offset {
                                 IntOffset(
-                                    ((endWord.rightFrac * pageWidthPx) - handleSizePx * 0.5f).roundToInt(),
-                                    (endWord.bottomFrac * pageHeightPx).roundToInt()
+                                    ((endWord.rightFrac * pageWidthPx) - touchTargetPx * 0.5f).roundToInt(),
+                                    ((endWord.bottomFrac * pageHeightPx) - touchTargetPx * 0.28f).roundToInt()
                                 )
                             }
-                            .size(18.dp)
-                            .background(Color(0xFF2563EB), androidx.compose.foundation.shape.CircleShape)
-                            .pointerInput(pageWords, safeStart) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val targetX = ((endWord.rightFrac * pageWidthPx) + dragAmount.x) / pageWidthPx
-                                    val targetY = ((endWord.bottomFrac * pageHeightPx) + dragAmount.y) / pageHeightPx
-                                    val nearest = findNearestWord(pageWords, targetX, targetY)
-                                    val newEnd = nearest.coerceAtLeast(safeStart)
-                                    val newRange = safeStart..newEnd
-                                    val text = pageWords.subList(newRange.first, newRange.last + 1).joinToString(" ") { it.text }
-                                    onSelectWords(newRange, text)
-                                }
-                            }
-                    )
+                            .size(36.dp)
+                            .pointerInput(pageIndex, pageWords, pageWidthPx, pageHeightPx) {
+                                var dragPos = Offset.Zero
+                                detectDragGestures(
+                                    onDragStart = {
+                                        currentOnDraggingChanged(true)
+                                        val r = currentRangeState
+                                        val ew = pageWords[r.last.coerceIn(0, pageWords.lastIndex)]
+                                        dragPos = Offset(
+                                            ew.rightFrac * pageWidthPx,
+                                            (ew.topFrac + ew.bottomFrac) * 0.5f * pageHeightPx
+                                        )
+                                    },
+                                    onDragEnd = { currentOnDraggingChanged(false) },
+                                    onDragCancel = { currentOnDraggingChanged(false) },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragPos += dragAmount
+                                        val curStart = currentRangeState.first.coerceIn(0, pageWords.lastIndex)
+                                        val nearest = findNearestWord(
+                                            pageWords,
+                                            (dragPos.x / pageWidthPx).coerceIn(0f, 1f),
+                                            (dragPos.y / pageHeightPx).coerceIn(0f, 1f)
+                                        )
+                                        val newEnd = nearest.coerceAtLeast(curStart)
+                                        val newRange = curStart..newEnd
+                                        val text = pageWords.subList(newRange.first, newRange.last + 1).joinToString(" ") { it.text }
+                                        currentOnSelectWords(newRange, text)
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .background(Color(0xFF2563EB), androidx.compose.foundation.shape.CircleShape)
+                        )
+                    }
                 }
                 pageLinks.forEach { link ->
                     val leftPx = (link.leftFrac * pageWidthPx).roundToInt()

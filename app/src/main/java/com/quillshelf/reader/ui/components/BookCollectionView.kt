@@ -417,19 +417,6 @@ fun BookCoverCard(
                     }
                 }
             }
-
-            AnimatedVisibility(
-                visible = isActionRowExpanded && actionRowContent != null,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HorizontalDivider(
-                        color = glassColors.textSecondary.copy(alpha = 0.14f)
-                    )
-                    actionRowContent?.invoke(item)
-                }
-            }
         }
     }
 }

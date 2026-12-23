@@ -18,6 +18,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.HistoryToggleOff
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SelectAll
@@ -57,6 +59,8 @@ fun MultiSelectTopBar(
     onMoveToTrashSelected: () -> Unit,
     onCopySelected: () -> Unit,
     onSelectAll: () -> Unit,
+    onRemoveFromReadingSelected: (() -> Unit)? = null,
+    onEditSelected: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
@@ -127,6 +131,38 @@ fun MultiSelectTopBar(
                         shape = RoundedCornerShape(16.dp),
                         containerColor = glassColors.glassTint.copy(alpha = 0.96f)
                     ) {
+                        if (onRemoveFromReadingSelected != null) {
+                            DropdownMenuItem(
+                                text = { Text("Remove from Reading", color = glassColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.HistoryToggleOff,
+                                        contentDescription = null,
+                                        tint = glassColors.textPrimary
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemoveFromReadingSelected()
+                                }
+                            )
+                        }
+                        if (onEditSelected != null) {
+                            DropdownMenuItem(
+                                text = { Text("Edit", color = glassColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = null,
+                                        tint = glassColors.textPrimary
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEditSelected()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
                             leadingIcon = {
@@ -193,6 +229,8 @@ fun FloatingMultiSelectBar(
     onMoveToTrashSelected: () -> Unit,
     onCopySelected: () -> Unit,
     onSelectAll: () -> Unit,
+    onRemoveFromReadingSelected: (() -> Unit)? = null,
+    onEditSelected: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current

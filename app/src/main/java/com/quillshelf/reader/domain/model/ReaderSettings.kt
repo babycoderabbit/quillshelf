@@ -29,10 +29,15 @@ enum class AccentPreset(
     val darkHex: Long,
     val label: String
 ) {
-    OCEAN(0xFF1E3A5F, 0xFF8AB4F8, "Deep Navy"),
-    SAGE(0xFF5B8A72, 0xFF8FBFA3, "Sage"),
-    AMBER(0xFF8B5E30, 0xFFFFCA8A, "Amber"),
+    OCEAN(0xFF1D3557, 0xFF8AB4F8, "Deep Navy"),
+    SAGE(0xFF2D6A4F, 0xFF8FBFA3, "Sage"),
+    TERRACOTTA(0xFFC85A32, 0xFFF2A65A, "Terracotta"),
+    AMBER(0xFFB45309, 0xFFFBBF24, "Amber"),
     PLUM(0xFF6B4C8A, 0xFFD4B5FF, "Plum"),
+    CRIMSON(0xFF9B2226, 0xFFF28482, "Crimson"),
+    TEAL(0xFF0F766E, 0xFF5EEAD4, "Teal"),
+    INDIGO(0xFF3730A3, 0xFFA5B4FC, "Indigo"),
+    ROSE(0xFF9D174D, 0xFFF9A8D4, "Rose"),
     SLATE(0xFF4A5568, 0xFFB8C4D4, "Slate")
 }
 

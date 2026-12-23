@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.BookFormat
@@ -89,19 +90,19 @@ fun SectionTopBar(
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LiquidGlassCircleButton(
                 icon = Icons.Rounded.Menu,
                 contentDescription = "Open navigation drawer",
                 onClick = onOpenDrawer,
-                size = 40.dp,
+                size = 36.dp,
                 tint = glassColors.textPrimary
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
                     color = glassColors.textPrimary,
@@ -119,7 +120,7 @@ fun SectionTopBar(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             LayoutModeToggleButton(

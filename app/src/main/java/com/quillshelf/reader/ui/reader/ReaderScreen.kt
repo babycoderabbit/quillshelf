@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -121,7 +122,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -142,6 +145,7 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -690,6 +694,7 @@ fun ReaderScreen(
                                         },
                                         onAddToDictionary = { selected ->
                                             if (uiState.settings.useExternalDictionaryApp) {
+                                                viewModel.suppressNextLeaveHint()
                                                 ExternalLookupHelper.lookupInExternalDictionary(context, selected)
                                             } else {
                                                 viewModel.addWord(selected)
@@ -697,9 +702,11 @@ fun ReaderScreen(
                                             }
                                         },
                                         onWebSearch = { selected ->
+                                            viewModel.suppressNextLeaveHint()
                                             ExternalLookupHelper.openWebSearch(context, selected)
                                         },
                                         onTranslateText = { selected ->
+                                            viewModel.suppressNextLeaveHint()
                                             ExternalLookupHelper.openTranslator(
                                                 context = context,
                                                 baseUrl = uiState.settings.translatorBaseUrl,
@@ -711,6 +718,8 @@ fun ReaderScreen(
                                 } else {
                                     val clipboardManager = LocalClipboardManager.current
                                     var reflowSelectionCopy by remember { mutableStateOf<(() -> Unit)?>(null) }
+                                    var reflowSelectionRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                                    var reflowBoxTopInRoot by remember { mutableFloatStateOf(0f) }
                                     val customTextToolbar = remember {
                                         object : TextToolbar {
                                             override var status: TextToolbarStatus = TextToolbarStatus.Hidden
@@ -722,6 +731,7 @@ fun ReaderScreen(
                                                 onSelectAllRequested: (() -> Unit)?
                                             ) {
                                                 reflowSelectionCopy = onCopyRequested
+                                                reflowSelectionRect = rect
                                                 status = if (onCopyRequested != null) {
                                                     TextToolbarStatus.Shown
                                                 } else {
@@ -730,11 +740,18 @@ fun ReaderScreen(
                                             }
                                             override fun hide() {
                                                 reflowSelectionCopy = null
+                                                reflowSelectionRect = null
                                                 status = TextToolbarStatus.Hidden
                                             }
                                         }
                                     }
-                                    Box(modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .onGloballyPositioned { coords ->
+                                                reflowBoxTopInRoot = coords.positionInRoot().y
+                                            }
+                                    ) {
                                         CompositionLocalProvider(LocalTextToolbar provides customTextToolbar) {
                                             SelectionContainer {
                                                 Box(
@@ -803,6 +820,18 @@ fun ReaderScreen(
                                                 copyAction()
                                                 clipboardManager.getText()?.text.orEmpty().trim()
                                             }
+                                            val barHeightPx = with(density) { 58.dp.toPx() }
+                                            val gapPx = with(density) { 12.dp.toPx() }
+                                            val minTopPx = with(density) { 12.dp.toPx() }
+                                            val selRect = reflowSelectionRect
+                                            val localTop = if (selRect != null) (selRect.top - reflowBoxTopInRoot) else 160f
+                                            val localBottom = if (selRect != null) (selRect.bottom - reflowBoxTopInRoot) else 200f
+                                            val maxBottom = (viewportHeightPx.floatValue - barHeightPx - gapPx).coerceAtLeast(minTopPx)
+                                            val anchorY = if (localTop - barHeightPx - gapPx >= minTopPx) {
+                                                localTop - barHeightPx - gapPx
+                                            } else {
+                                                (localBottom + gapPx).coerceIn(minTopPx, maxBottom)
+                                            }
                                             TextSelectionActionBar(
                                                 onHighlight = {
                                                     val text = extractSelected()
@@ -822,6 +851,7 @@ fun ReaderScreen(
                                                     customTextToolbar.hide()
                                                     if (text.isNotEmpty()) {
                                                         if (uiState.settings.useExternalDictionaryApp) {
+                                                            viewModel.suppressNextLeaveHint()
                                                             ExternalLookupHelper.lookupInExternalDictionary(context, text)
                                                         } else {
                                                             viewModel.addWord(text)
@@ -833,6 +863,7 @@ fun ReaderScreen(
                                                     val text = extractSelected()
                                                     customTextToolbar.hide()
                                                     if (text.isNotEmpty()) {
+                                                        viewModel.suppressNextLeaveHint()
                                                         ExternalLookupHelper.openWebSearch(context, text)
                                                     }
                                                 },
@@ -840,6 +871,7 @@ fun ReaderScreen(
                                                     val text = extractSelected()
                                                     customTextToolbar.hide()
                                                     if (text.isNotEmpty()) {
+                                                        viewModel.suppressNextLeaveHint()
                                                         ExternalLookupHelper.openTranslator(
                                                             context = context,
                                                             baseUrl = uiState.settings.translatorBaseUrl,
@@ -850,7 +882,8 @@ fun ReaderScreen(
                                                 onDismiss = { customTextToolbar.hide() },
                                                 modifier = Modifier
                                                     .align(Alignment.TopCenter)
-                                                    .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                                                    .offset { IntOffset(0, anchorY.roundToInt()) }
+                                                    .padding(horizontal = 12.dp)
                                                     .zIndex(4f)
                                             )
                                         }
@@ -1942,7 +1975,15 @@ private fun ReaderTableBlockView(
 ) {
     if (rows.isEmpty()) return
     val maxCols = rows.maxOf { it.size }.coerceAtLeast(1)
-    val needsHorizontalScroll = maxCols > 4
+    val needsHorizontalScroll = maxCols >= 3
+    val colWidths = remember(rows, maxCols) {
+        (0 until maxCols).map { colIdx ->
+            val maxLen = rows.maxOfOrNull { row ->
+                row.getOrNull(colIdx)?.lines()?.maxOfOrNull { it.length } ?: 0
+            } ?: 8
+            (maxLen * 7.5f + 24f).coerceIn(96f, 180f).dp
+        }
+    }
     val borderColor = textColor.copy(alpha = 0.22f)
     val headerBg = textColor.copy(alpha = 0.06f)
     val cellFontSize = (baseFontSizeSp * 0.85f).coerceAtLeast(11f).sp
@@ -1973,7 +2014,7 @@ private fun ReaderTableBlockView(
                                 modifier = Modifier
                                     .then(
                                         if (needsHorizontalScroll) {
-                                            Modifier.width(116.dp)
+                                            Modifier.width(colWidths[colIdx])
                                         } else {
                                             Modifier.weight(1f)
                                         }
@@ -1982,11 +2023,14 @@ private fun ReaderTableBlockView(
                             ) {
                                 Text(
                                     text = cellText,
-                                    fontSize = cellFontSize,
-                                    lineHeight = cellLineHeight,
-                                    fontWeight = if (rowIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontFamily = fontFamily,
-                                    color = textColor
+                                    style = TextStyle(
+                                        fontSize = cellFontSize,
+                                        lineHeight = cellLineHeight,
+                                        fontWeight = if (rowIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontFamily = fontFamily,
+                                        color = textColor,
+                                        lineBreak = LineBreak.Heading
+                                    )
                                 )
                             }
                         }

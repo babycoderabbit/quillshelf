@@ -81,6 +81,10 @@ class ReaderViewModel @Inject constructor(
         observeAnnotations()
     }
 
+    fun suppressNextLeaveHint() {
+        openDocumentsManager.suppressNextLeaveHint()
+    }
+
     fun retryLoad() {
         loadBook()
     }

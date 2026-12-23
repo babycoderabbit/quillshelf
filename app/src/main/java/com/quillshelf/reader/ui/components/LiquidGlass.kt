@@ -70,7 +70,7 @@ fun LiquidGlassBackdrop(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(glassColors.background.copy(alpha = 0.96f))
+                .background(glassColors.background)
                 .align(Alignment.TopCenter)
                 .zIndex(10f)
         )

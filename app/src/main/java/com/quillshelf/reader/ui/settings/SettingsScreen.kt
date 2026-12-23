@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -648,15 +651,17 @@ private fun AppearanceSettingsPanel(
                 )
             }
 
+            @OptIn(ExperimentalLayoutApi::class)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Accent Color",
                     style = MaterialTheme.typography.bodyMedium,
                     color = glassColors.textPrimary
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AccentPreset.entries.forEach { preset ->
                         val swatchColor = Color(
@@ -665,7 +670,7 @@ private fun AppearanceSettingsPanel(
                         val isSelected = uiState.settings.accentPreset == preset
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(swatchColor)
                                 .then(
@@ -675,8 +680,18 @@ private fun AppearanceSettingsPanel(
                                         Modifier
                                     }
                                 )
-                                .clickable { viewModel.setAccentPreset(preset) }
-                        )
+                                .clickable { viewModel.setAccentPreset(preset) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "${preset.label} selected",
+                                    tint = if (glassColors.isDark) Color(0xFF111317) else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

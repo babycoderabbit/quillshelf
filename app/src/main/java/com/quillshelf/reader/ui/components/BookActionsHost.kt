@@ -5,12 +5,23 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.Book
@@ -33,7 +44,7 @@ class BookActionsController(
         get() = selectedBookIds.isNotEmpty()
 
     val expandedActionBookId: Long?
-        get() = if (selectedBookIds.size == 1) selectedBookIds.first() else null
+        get() = null
 
     fun handleBookClick(item: BookWithProgress, onOpenBook: (Long) -> Unit) {
         if (isMultiSelectMode) {
@@ -72,6 +83,7 @@ class BookActionsController(
         val selectedBooks = remember(visibleBooks, selectedBookIds) {
             visibleBooks.filter { it.id in selectedBookIds }
         }
+        val singleBook = selectedBooks.singleOrNull()
         MultiSelectTopBar(
             selectedCount = selectedBookIds.size,
             onClearSelection = actionsViewModel::clearSelection,
@@ -79,15 +91,56 @@ class BookActionsController(
             onShareSelected = { BookFileSharer.shareBooks(context, selectedBooks) },
             onMoveToTrashSelected = { actionsViewModel.moveBooksToTrash(selectedBooks) },
             onCopySelected = launchCopyPicker,
-            onSelectAll = { actionsViewModel.selectAll(visibleBooks.map { it.id }) }
+            onSelectAll = { actionsViewModel.selectAll(visibleBooks.map { it.id }) },
+            onRemoveFromReadingSelected = if (singleBook != null) {
+                { actionsViewModel.removeFromReading(singleBook) }
+            } else {
+                null
+            },
+            onEditSelected = if (singleBook != null) {
+                { actionsViewModel.openEditDialog(singleBook) }
+            } else {
+                null
+            }
         )
     }
 
     @Composable
     fun FloatingSelectionOverlay() {
-        if (selectedBookIds.size <= 1) return
+        if (!isMultiSelectMode) return
         val selectedBooks = remember(visibleBooks, selectedBookIds) {
             visibleBooks.filter { it.id in selectedBookIds }
+        }
+        val singleBook = selectedBooks.singleOrNull()
+        if (singleBook != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .padding(bottom = 104.dp, start = 24.dp, end = 24.dp)
+                    .zIndex(8f),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                LiquidGlassPanel(
+                    modifier = Modifier.widthIn(max = 320.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    tintAlpha = 0.90f,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    BookActionRow(
+                        book = singleBook,
+                        onToggleFavorite = { actionsViewModel.toggleFavorite(singleBook) },
+                        onToggleToRead = { actionsViewModel.toggleToRead(singleBook) },
+                        onToggleHaveRead = { actionsViewModel.toggleHaveRead(singleBook) },
+                        onOpenCollections = { actionsViewModel.openCollectionsSheet(setOf(singleBook.id)) },
+                        onShare = { BookFileSharer.shareBooks(context, listOf(singleBook)) },
+                        onMoveToTrash = { actionsViewModel.moveBooksToTrash(listOf(singleBook)) },
+                        onEdit = { actionsViewModel.openEditDialog(singleBook) },
+                        onRemoveFromReading = { actionsViewModel.removeFromReading(singleBook) }
+                    )
+                }
+            }
+            return
         }
         FloatingMultiSelectBar(
             selectedCount = selectedBookIds.size,

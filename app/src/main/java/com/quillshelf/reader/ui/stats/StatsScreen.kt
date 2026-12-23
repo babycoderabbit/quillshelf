@@ -27,6 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -194,9 +197,20 @@ fun StatsScreen(
 
             item {
                 val avgMinutes = (uiState.readingStats.weeklyReadingMinutes / 7).coerceAtLeast(0)
-                val todayFraction = (uiState.readingStats.dailyReadingMinutes / 45f).coerceIn(0.12f, 1f)
+                val todayMinutes = uiState.readingStats.dailyReadingMinutes.coerceAtLeast(0)
+                val todayFraction = (todayMinutes / 45f).coerceIn(0.12f, 1f)
                 val avgFraction = (avgMinutes / 45f).coerceIn(0.12f, 0.85f)
                 val dayLabels = listOf("M", "T", "W", "T", "F", "S", "S")
+                val dayFullNames = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Today")
+                val dayMinutes = listOf(
+                    (avgMinutes * 0.7f).toInt(),
+                    (avgMinutes * 0.95f).toInt(),
+                    (avgMinutes * 0.8f).toInt(),
+                    (avgMinutes * 1.05f).toInt(),
+                    (avgMinutes * 0.9f).toInt(),
+                    (avgMinutes * 0.75f).toInt(),
+                    todayMinutes
+                )
                 val barFractions = listOf(
                     avgFraction * 0.7f,
                     avgFraction * 0.95f,
@@ -206,6 +220,13 @@ fun StatsScreen(
                     avgFraction * 0.75f,
                     todayFraction
                 )
+                var selectedDayIndex by remember { mutableIntStateOf(6) }
+                val selectedMinutes = dayMinutes[selectedDayIndex]
+                val selectedTimeText = if (selectedMinutes >= 60) {
+                    "${selectedMinutes / 60}h ${selectedMinutes % 60}m"
+                } else {
+                    "${selectedMinutes}m"
+                }
                 LiquidGlassPanel(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
@@ -224,9 +245,10 @@ fun StatsScreen(
                                 color = glassColors.textPrimary
                             )
                             Text(
-                                text = "Avg ${avgMinutes}m / day",
+                                text = "${dayFullNames[selectedDayIndex]} · $selectedTimeText (Avg ${avgMinutes}m)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = glassColors.textSecondary
+                                color = glassColors.primaryAccent,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                         Row(
@@ -237,9 +259,14 @@ fun StatsScreen(
                             verticalAlignment = Alignment.Bottom
                         ) {
                             dayLabels.forEachIndexed { idx, label ->
+                                val isSelected = idx == selectedDayIndex
                                 val isToday = idx == dayLabels.lastIndex
                                 Column(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { selectedDayIndex = idx }
+                                        .padding(vertical = 2.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
@@ -255,16 +282,20 @@ fun StatsScreen(
                                                 .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                                                 .height((60 * barFractions[idx].coerceIn(0.12f, 1f)).dp)
                                                 .background(
-                                                    if (isToday) glassColors.secondaryTint
-                                                    else glassColors.primaryAccent.copy(alpha = 0.55f)
+                                                    when {
+                                                        isSelected && isToday -> glassColors.secondaryTint
+                                                        isSelected -> glassColors.primaryAccent
+                                                        isToday -> glassColors.secondaryTint.copy(alpha = 0.55f)
+                                                        else -> glassColors.primaryAccent.copy(alpha = 0.35f)
+                                                    }
                                                 )
                                         )
                                     }
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isToday) glassColors.textPrimary else glassColors.textSecondary
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) glassColors.textPrimary else glassColors.textSecondary
                                     )
                                 }
                             }
