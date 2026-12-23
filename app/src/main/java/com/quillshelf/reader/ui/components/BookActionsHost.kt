@@ -59,7 +59,7 @@ class BookActionsController(
             onShare = { BookFileSharer.shareBooks(context, listOf(book)) },
             onMoveToTrash = { actionsViewModel.moveBooksToTrash(listOf(book)) },
             onEdit = { actionsViewModel.openEditDialog(book) },
-            onRemoveFromReading = if (item.lastReadTimestamp != null || item.progressPercentage > 0f) {
+            onRemoveFromReading = if (item.progress != null) {
                 { actionsViewModel.removeFromReading(book) }
             } else {
                 null

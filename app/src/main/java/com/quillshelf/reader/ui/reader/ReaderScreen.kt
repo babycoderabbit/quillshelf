@@ -663,6 +663,7 @@ fun ReaderScreen(
                                     } else {
                                         uiState.currentPageIndex
                                     }
+                                    val clipboardManager = LocalClipboardManager.current
                                     PdfPageViewer(
                                         filePath = uiState.book?.filePath.orEmpty(),
                                         pageCount = pdfPageCount,
@@ -689,9 +690,9 @@ fun ReaderScreen(
                                         },
                                         onAddToDictionary = { selected ->
                                             if (uiState.settings.useExternalDictionaryApp) {
-                                                ExternalLookupHelper.openDictionary(context, selected)
+                                                ExternalLookupHelper.lookupInExternalDictionary(context, selected)
                                             } else {
-                                                viewModel.addWordToDictionary(selected)
+                                                viewModel.addWord(selected)
                                                 Toast.makeText(context, "Added to dictionary", Toast.LENGTH_SHORT).show()
                                             }
                                         },
@@ -708,6 +709,7 @@ fun ReaderScreen(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
+                                    val clipboardManager = LocalClipboardManager.current
                                     var reflowSelectionCopy by remember { mutableStateOf<(() -> Unit)?>(null) }
                                     val customTextToolbar = remember {
                                         object : TextToolbar {
@@ -820,9 +822,9 @@ fun ReaderScreen(
                                                     customTextToolbar.hide()
                                                     if (text.isNotEmpty()) {
                                                         if (uiState.settings.useExternalDictionaryApp) {
-                                                            ExternalLookupHelper.openDictionary(context, text)
+                                                            ExternalLookupHelper.lookupInExternalDictionary(context, text)
                                                         } else {
-                                                            viewModel.addWordToDictionary(text)
+                                                            viewModel.addWord(text)
                                                             Toast.makeText(context, "Added to dictionary", Toast.LENGTH_SHORT).show()
                                                         }
                                                     }
