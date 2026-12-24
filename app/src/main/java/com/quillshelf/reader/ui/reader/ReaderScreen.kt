@@ -285,12 +285,13 @@ fun ReaderScreen(
     val opaqueChromeBorder = pageColors.secondaryText.copy(alpha = 0.24f)
 
     val currentView = LocalView.current
-    DisposableEffect(isDarkPage, glassColors.isDark) {
+    val useLightSystemBars = !isDarkPage || useOriginalDocx
+    DisposableEffect(useLightSystemBars, glassColors.isDark) {
         val window = activity?.window
         if (window != null) {
             val controller = WindowCompat.getInsetsController(window, currentView)
-            controller.isAppearanceLightStatusBars = !isDarkPage
-            controller.isAppearanceLightNavigationBars = !isDarkPage
+            controller.isAppearanceLightStatusBars = useLightSystemBars
+            controller.isAppearanceLightNavigationBars = useLightSystemBars
         }
         onDispose {
             if (window != null) {
@@ -790,7 +791,7 @@ fun ReaderScreen(
                                     )
                             ) {
                                 if (useOriginalDocx) {
-                                    val initialDocxFraction = remember(uiState.document?.bookId) {
+                                    val initialDocxFraction = remember(uiState.document?.bookId, useOriginalDocx) {
                                         val doc = uiState.document
                                         if (doc != null && doc.totalCharacterCount > 0L) {
                                             doc.offsetToPercentage(uiState.currentOffset).coerceIn(0f, 1f)

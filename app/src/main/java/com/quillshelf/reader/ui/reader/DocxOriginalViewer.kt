@@ -40,7 +40,7 @@ private const val LARGE_HTML_THRESHOLD_CHARS = 900_000
 
 private sealed interface DocxLoadState {
     data object Loading : DocxLoadState
-    data class Ready(val html: String, val mediaDir: File) : DocxLoadState
+    data class Ready(val html: String, val mediaDir: File, val indexFile: File? = null) : DocxLoadState
     data class Error(val message: String) : DocxLoadState
 }
 
@@ -81,7 +81,14 @@ fun DocxOriginalViewer(
                 val html = inputStream.use { stream ->
                     DocxHtmlRenderer.renderToHtml(stream, mediaDir)
                 }
-                DocxLoadState.Ready(html = html, mediaDir = mediaDir)
+                val indexFile = if (html.length > LARGE_HTML_THRESHOLD_CHARS) {
+                    runCatching {
+                        File(mediaDir, "index.html").also { it.writeText(html, Charsets.UTF_8) }
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                DocxLoadState.Ready(html = html, mediaDir = mediaDir, indexFile = indexFile)
             }
         }
         loadState = result.getOrElse { err ->
@@ -203,15 +210,9 @@ fun DocxOriginalViewer(
                         val sig = state.html.hashCode()
                         if (loadedSignature != sig) {
                             loadedSignature = sig
-                            if (state.html.length > LARGE_HTML_THRESHOLD_CHARS) {
-                                val indexFile = File(state.mediaDir, "index.html")
-                                runCatching {
-                                    indexFile.writeText(state.html, Charsets.UTF_8)
-                                    webView.loadUrl("file://${indexFile.absolutePath}")
-                                }.onFailure {
-                                    val baseUrl = "file://${state.mediaDir.absolutePath}/"
-                                    webView.loadDataWithBaseURL(baseUrl, state.html, "text/html", "UTF-8", null)
-                                }
+                            val prewrittenIndex = state.indexFile
+                            if (prewrittenIndex != null && prewrittenIndex.exists()) {
+                                webView.loadUrl("file://${prewrittenIndex.absolutePath}")
                             } else {
                                 val baseUrl = "file://${state.mediaDir.absolutePath}/"
                                 webView.loadDataWithBaseURL(baseUrl, state.html, "text/html", "UTF-8", null)
