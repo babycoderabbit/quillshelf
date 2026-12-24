@@ -91,8 +91,8 @@ class LibraryScanScheduler @Inject constructor(
             workManager.getWorkInfosForUniqueWorkFlow(IMMEDIATE_SCAN_WORK_NAME),
             workManager.getWorkInfosForUniqueWorkFlow(PERIODIC_SCAN_WORK_NAME)
         ) { immediateInfos, periodicInfos ->
-            val immediateStatus = immediateInfos.firstOrNull().toScanStatus()
-            val periodicStatus = periodicInfos.firstOrNull().toScanStatus()
+            val immediateStatus = immediateInfos.firstOrNull().toScanStatus(isPeriodic = false)
+            val periodicStatus = periodicInfos.firstOrNull().toScanStatus(isPeriodic = true)
 
             when {
                 immediateStatus is ScanStatus.Scanning || periodicStatus is ScanStatus.Scanning ->
@@ -108,12 +108,13 @@ class LibraryScanScheduler @Inject constructor(
         }
     }
 
-    private fun WorkInfo?.toScanStatus(): ScanStatus {
+    private fun WorkInfo?.toScanStatus(isPeriodic: Boolean = false): ScanStatus {
         if (this == null) return ScanStatus.Idle
         return when (state) {
+            WorkInfo.State.RUNNING -> ScanStatus.Scanning
+
             WorkInfo.State.ENQUEUED,
-            WorkInfo.State.RUNNING,
-            WorkInfo.State.BLOCKED -> ScanStatus.Scanning
+            WorkInfo.State.BLOCKED -> if (isPeriodic) ScanStatus.Idle else ScanStatus.Scanning
 
             WorkInfo.State.SUCCEEDED -> ScanStatus.Success(
                 addedCount = outputData.getInt(LibraryScanWorker.KEY_ADDED_COUNT, 0),
