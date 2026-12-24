@@ -654,6 +654,51 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun setDocxReflowEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setDocxReflowEnabled(enabled)
+        }
+    }
+
+    fun onDocxProgressFractionChanged(fraction: Float) {
+        val state = _uiState.value
+        val doc = state.document ?: return
+        val clamped = fraction.coerceIn(0f, 1f)
+        val newOffset = doc.percentageToOffset(clamped)
+        val pct = (clamped * 100f).roundToInt().coerceIn(0, 100)
+        val chapterTitle = doc.chapterAtOffset(newOffset)?.title ?: doc.title
+
+        currentVisibleStartOffset = newOffset
+        currentVisibleEndOffset = newOffset
+
+        _uiState.update { s ->
+            s.copy(
+                currentOffset = newOffset,
+                progressPercent = pct,
+                currentChapterTitle = chapterTitle,
+                chapterProgressList = ChapterProgressHelper.computeChapterProgress(
+                    doc.chapters,
+                    newOffset
+                ),
+                isBookmarked = isRangeBookmarked(newOffset, newOffset)
+            )
+        }
+        registerOpenDocument(doc = doc, progressPercent = pct)
+
+        savePositionJob?.cancel()
+        savePositionJob = applicationScope.launch {
+            delay(200L)
+            documentRepository.updateReadingPosition(
+                bookId = bookId,
+                characterOffset = newOffset,
+                totalCharacterCount = doc.totalCharacterCount
+            )
+            if (clamped >= 0.995f) {
+                bookRepository.setHaveRead(bookId, true)
+            }
+        }
+    }
+
     fun setTapToTurnPages(enabled: Boolean) {
         viewModelScope.launch {
             readerPreferencesDataStore.setTapToTurnPages(enabled)

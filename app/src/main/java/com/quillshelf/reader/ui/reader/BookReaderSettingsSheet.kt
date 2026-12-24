@@ -94,6 +94,9 @@ fun BookReaderSettingsSheet(
     isScannedPdf: Boolean = false,
     reflowEnabled: Boolean = true,
     onToggleReflow: (Boolean) -> Unit = {},
+    isDocx: Boolean = false,
+    docxReflowEnabled: Boolean = false,
+    onToggleDocxReflow: (Boolean) -> Unit = {},
     tapToTurnPages: Boolean = true,
     onToggleTapToTurnPages: (Boolean) -> Unit = {},
     readerOrientation: ReaderOrientation = ReaderOrientation.AUTO,
@@ -105,7 +108,7 @@ fun BookReaderSettingsSheet(
     } else {
         Color.Black.copy(alpha = 0.05f)
     }
-    val reflowOnlyDim = isPdf && !reflowEnabled
+    val reflowOnlyDim = (isPdf && !reflowEnabled) || (isDocx && !docxReflowEnabled)
 
     BackHandler(enabled = visible) {
         onDismiss()
@@ -225,7 +228,7 @@ fun BookReaderSettingsSheet(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(bottom = 18.dp)
                         ) {
-                            if (isPdf) {
+                            if (isPdf || isDocx) {
                                 item {
                                     Column(
                                         modifier = Modifier
@@ -236,26 +239,27 @@ fun BookReaderSettingsSheet(
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
-                                            text = LocalAppStrings.current.pdfViewMode,
+                                            text = "Document Layout",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = glassColors.textPrimary
                                         )
-                                        if (isScannedPdf) {
+                                        if (isPdf && isScannedPdf) {
                                             Text(
                                                 text = "Image-only PDF detected — displaying original pages",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = glassColors.secondaryTint
                                             )
                                         } else {
-                                            val strings = LocalAppStrings.current
+                                            val isCurrentlyReflowed = if (isDocx) docxReflowEnabled else reflowEnabled
+                                            val onToggleLayout: (Boolean) -> Unit = if (isDocx) onToggleDocxReflow else onToggleReflow
                                             LiquidGlassSegmentedControl(
                                                 options = listOf(false, true),
-                                                selectedOption = reflowEnabled,
+                                                selectedOption = isCurrentlyReflowed,
                                                 labelProvider = { reflow ->
-                                                    if (reflow) strings.reflowedText else strings.originalPages
+                                                    if (reflow) "Reflowed" else "Original"
                                                 },
-                                                onOptionSelected = onToggleReflow
+                                                onOptionSelected = onToggleLayout
                                             )
                                         }
                                     }
@@ -396,7 +400,7 @@ fun BookReaderSettingsSheet(
                                             checked = settings.volumeButtonsFlip,
                                             onCheckedChange = onToggleVolumeButtonsFlip,
                                             colors = SwitchDefaults.colors(
-                                                checkedThumbColor = Color.White,
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                                 checkedTrackColor = glassColors.primaryAccent
                                             )
                                         )
@@ -422,7 +426,7 @@ fun BookReaderSettingsSheet(
                                             checked = tapToTurnPages,
                                             onCheckedChange = onToggleTapToTurnPages,
                                             colors = SwitchDefaults.colors(
-                                                checkedThumbColor = Color.White,
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                                 checkedTrackColor = glassColors.primaryAccent
                                             )
                                         )

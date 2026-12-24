@@ -50,6 +50,7 @@ enum class BackupFrequency(val hours: Long, val label: String) {
 data class ReaderSettings(
     val fontSizeSp: Float = 17f,
     val reflowEnabled: Boolean = true,
+    val docxReflowEnabled: Boolean = false,
     val fontFamily: ReaderFontFamily = ReaderFontFamily.SERIF,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentPreset: AccentPreset = AccentPreset.OCEAN,

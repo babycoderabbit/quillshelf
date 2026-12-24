@@ -61,6 +61,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         ReaderSettings(
             fontSizeSp = (prefs[KEY_FONT_SIZE] ?: 17f).coerceIn(12f, 28f),
             reflowEnabled = prefs[KEY_REFLOW_ENABLED] ?: true,
+            docxReflowEnabled = prefs[KEY_DOCX_REFLOW_ENABLED] ?: false,
             fontFamily = prefs[KEY_FONT_FAMILY]?.let { name ->
                 runCatching { ReaderFontFamily.valueOf(name) }.getOrNull()
             } ?: ReaderFontFamily.SERIF,
@@ -166,6 +167,12 @@ class ReaderPreferencesDataStore @Inject constructor(
     suspend fun setReflowEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_REFLOW_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setDocxReflowEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DOCX_REFLOW_ENABLED] = enabled
         }
     }
 
@@ -373,6 +380,7 @@ class ReaderPreferencesDataStore @Inject constructor(
     private companion object {
         val KEY_FONT_SIZE = floatPreferencesKey("reader_font_size_sp")
         val KEY_REFLOW_ENABLED = booleanPreferencesKey("reader_reflow_enabled")
+        val KEY_DOCX_REFLOW_ENABLED = booleanPreferencesKey("reader_docx_reflow_enabled")
         val KEY_FONT_FAMILY = stringPreferencesKey("reader_font_family")
         val KEY_THEME_MODE = stringPreferencesKey("reader_theme_mode")
         val KEY_ACCENT_PRESET = stringPreferencesKey("reader_accent_preset")
