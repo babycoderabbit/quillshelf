@@ -30,13 +30,20 @@ object MarkdownParser {
         val codeBuffer = StringBuilder()
 
         fun addBlock(type: BlockType, text: String, spans: List<TextSpan> = emptyList()) {
-            val trimmed = text.trim()
-            if (trimmed.isEmpty()) return
+            val trimmedStart = text.indexOfFirst { !it.isWhitespace() }
+            if (trimmedStart == -1) return
+            val trimmedEnd = text.indexOfLast { !it.isWhitespace() } + 1
+            val trimmed = text.substring(trimmedStart, trimmedEnd)
+            val adjustedSpans = spans.mapNotNull { span ->
+                val s = (span.start - trimmedStart).coerceIn(0, trimmed.length)
+                val e = (span.end - trimmedStart).coerceIn(0, trimmed.length)
+                if (s < e) span.copy(start = s, end = e) else null
+            }
             parsedBlocks.add(
                 DocumentBlock(
                     type = type,
                     text = trimmed,
-                    spans = spans,
+                    spans = adjustedSpans,
                     startOffset = currentOffset
                 )
             )
@@ -45,7 +52,7 @@ object MarkdownParser {
 
         fun flushParagraph() {
             if (paragraphBuffer.isNotEmpty()) {
-                val (plain, spans) = parseInlineFormatting(paragraphBuffer.toString())
+                val (plain, spans) = parseInlineFormatting(paragraphBuffer.toString().trim())
                 addBlock(BlockType.PARAGRAPH, plain, spans)
                 paragraphBuffer.clear()
             }
@@ -145,10 +152,16 @@ object MarkdownParser {
         val spans = mutableListOf<TextSpan>()
         var i = 0
         while (i < input.length) {
+            val prevIsWordChar = i > 0 && input[i - 1].isLetterOrDigit()
             when {
                 input.startsWith("***", i) || input.startsWith("___", i) -> {
                     val delim = input.substring(i, i + 3)
-                    val end = input.indexOf(delim, i + 3)
+                    val isUnderscore = delim[0] == '_'
+                    val end = if (isUnderscore) {
+                        if (prevIsWordChar) -1 else findClosingDelimiter(input, delim, i + 3, requireWordBoundary = true)
+                    } else {
+                        input.indexOf(delim, i + 3)
+                    }
                     if (end > i + 3) {
                         val content = input.substring(i + 3, end)
                         val startIdx = out.length
@@ -160,7 +173,12 @@ object MarkdownParser {
                 }
                 input.startsWith("**", i) || input.startsWith("__", i) -> {
                     val delim = input.substring(i, i + 2)
-                    val end = input.indexOf(delim, i + 2)
+                    val isUnderscore = delim[0] == '_'
+                    val end = if (isUnderscore) {
+                        if (prevIsWordChar) -1 else findClosingDelimiter(input, delim, i + 2, requireWordBoundary = true)
+                    } else {
+                        input.indexOf(delim, i + 2)
+                    }
                     if (end > i + 2) {
                         val content = input.substring(i + 2, end)
                         val startIdx = out.length
@@ -172,8 +190,16 @@ object MarkdownParser {
                 }
                 input[i] == '*' || input[i] == '_' -> {
                     val delim = input[i]
-                    val end = input.indexOf(delim, i + 1)
-                    if (end > i + 1 && input[i + 1] != ' ') {
+                    val isUnderscore = delim == '_'
+                    val canOpen = i + 1 < input.length &&
+                        !input[i + 1].isWhitespace() &&
+                        (!isUnderscore || !prevIsWordChar)
+                    val end = if (canOpen) {
+                        findClosingDelimiter(input, delim.toString(), i + 1, requireWordBoundary = isUnderscore)
+                    } else {
+                        -1
+                    }
+                    if (end > i + 1) {
                         val content = input.substring(i + 1, end)
                         val startIdx = out.length
                         out.append(content)
@@ -198,6 +224,25 @@ object MarkdownParser {
             i++
         }
         return out.toString() to spans
+    }
+
+    private fun findClosingDelimiter(
+        input: String,
+        delim: String,
+        startIndex: Int,
+        requireWordBoundary: Boolean
+    ): Int {
+        var idx = input.indexOf(delim, startIndex)
+        while (idx >= 0) {
+            val precededBySpace = idx > 0 && input[idx - 1].isWhitespace()
+            val afterIdx = idx + delim.length
+            val followedByWordChar = afterIdx < input.length && input[afterIdx].isLetterOrDigit()
+            if (!precededBySpace && (!requireWordBoundary || !followedByWordChar)) {
+                return idx
+            }
+            idx = input.indexOf(delim, idx + 1)
+        }
+        return -1
     }
 
     private fun groupBlocksIntoChapters(

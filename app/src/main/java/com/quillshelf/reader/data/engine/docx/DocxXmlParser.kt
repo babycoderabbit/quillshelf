@@ -30,6 +30,7 @@ object DocxXmlParser {
     ): Document {
         var documentXmlBytes: ByteArray? = null
         var stylesXmlBytes: ByteArray? = null
+        var numberingXmlBytes: ByteArray? = null
 
         ZipInputStream(inputStream).use { zip ->
             var entry = zip.nextEntry
@@ -37,6 +38,7 @@ object DocxXmlParser {
                 when (entry.name) {
                     "word/document.xml" -> documentXmlBytes = zip.readBytes()
                     "word/styles.xml" -> stylesXmlBytes = zip.readBytes()
+                    "word/numbering.xml" -> numberingXmlBytes = zip.readBytes()
                 }
                 zip.closeEntry()
                 entry = zip.nextEntry
@@ -47,8 +49,9 @@ object DocxXmlParser {
             ?: error("Invalid DOCX archive: word/document.xml not found")
 
         val styleMap = stylesXmlBytes?.let { parseStyles(it) } ?: emptyMap()
-        val runs = parseDocumentXml(docBytes, styleMap)
-        val reflowed = ReflowEngine.reflow(runs)
+        val numberingMap = numberingXmlBytes?.let { parseNumbering(it) } ?: emptyMap()
+        val runs = parseDocumentXml(docBytes, styleMap, numberingMap)
+        val reflowed = ReflowEngine.reflow(runs, preserveLineBreaks = true)
         val bodyFontSize = ReflowEngine.computeBodyFontSize(runs)
         val totalChars = reflowed.lastOrNull()?.let { it.block.startOffset + it.block.text.length } ?: 0L
         val (chapters, hasStructure) = runCatching {
@@ -105,21 +108,55 @@ object DocxXmlParser {
         return result
     }
 
+    private fun parseNumbering(bytes: ByteArray): Map<String, Map<Int, Boolean>> {
+        val doc = newXmlBuilder().parse(ByteArrayInputStream(bytes))
+        val abstractFormats = mutableMapOf<String, Map<Int, Boolean>>()
+        val abstractNodes = doc.getElementsByTagNameNS("*", "abstractNum")
+        for (i in 0 until abstractNodes.length) {
+            val el = abstractNodes.item(i) as? Element ?: continue
+            val abstractId = el.getWordAttr("abstractNumId") ?: continue
+            val levelMap = mutableMapOf<Int, Boolean>()
+            val lvlNodes = el.childNodes
+            for (j in 0 until lvlNodes.length) {
+                val lvlEl = lvlNodes.item(j) as? Element ?: continue
+                if (lvlEl.localNameOrTag() != "lvl") continue
+                val ilvl = lvlEl.getWordAttr("ilvl")?.toIntOrNull() ?: continue
+                val numFmt = lvlEl.firstChildElement("numFmt")?.getWordAttr("val")?.lowercase().orEmpty()
+                levelMap[ilvl] = numFmt != "bullet" && numFmt != "none" && numFmt.isNotEmpty()
+            }
+            abstractFormats[abstractId] = levelMap
+        }
+
+        val numIdToFormats = mutableMapOf<String, Map<Int, Boolean>>()
+        val numNodes = doc.getElementsByTagNameNS("*", "num")
+        for (i in 0 until numNodes.length) {
+            val el = numNodes.item(i) as? Element ?: continue
+            val numId = el.getWordAttr("numId") ?: continue
+            val abstractId = el.firstChildElement("abstractNumId")?.getWordAttr("val") ?: continue
+            abstractFormats[abstractId]?.let { numIdToFormats[numId] = it }
+        }
+        return numIdToFormats
+    }
+
     private fun parseDocumentXml(
         bytes: ByteArray,
-        styleMap: Map<String, StyleInfo>
+        styleMap: Map<String, StyleInfo>,
+        numberingMap: Map<String, Map<Int, Boolean>>
     ): List<StyledTextRun> {
         val doc = newXmlBuilder().parse(ByteArrayInputStream(bytes))
         val body = doc.getElementsByTagNameNS("*", "body").item(0) as? Element ?: return emptyList()
 
         val runs = mutableListOf<StyledTextRun>()
-        extractBodyContainer(body, styleMap, runs)
+        val listCounters = mutableMapOf<String, Int>()
+        extractBodyContainer(body, styleMap, numberingMap, listCounters, runs)
         return runs
     }
 
     private fun extractBodyContainer(
         container: Element,
         styleMap: Map<String, StyleInfo>,
+        numberingMap: Map<String, Map<Int, Boolean>>,
+        listCounters: MutableMap<String, Int>,
         outRuns: MutableList<StyledTextRun>
     ) {
         val children = container.childNodes
@@ -128,9 +165,11 @@ object DocxXmlParser {
             if (node.nodeType != Node.ELEMENT_NODE) continue
             val el = node as Element
             when (el.localNameOrTag()) {
-                "p" -> extractParagraph(el, styleMap, outRuns)
-                "tbl" -> extractTable(el, styleMap, outRuns)
-                "sdt", "sdtContent", "ins", "customXml" -> extractBodyContainer(el, styleMap, outRuns)
+                "p" -> extractParagraph(el, styleMap, numberingMap, listCounters, outRuns)
+                "tbl" -> extractTable(el, styleMap, numberingMap, listCounters, outRuns)
+                "sdt", "sdtContent", "ins", "customXml" -> {
+                    extractBodyContainer(el, styleMap, numberingMap, listCounters, outRuns)
+                }
             }
         }
     }
@@ -138,6 +177,8 @@ object DocxXmlParser {
     private fun extractTable(
         tblEl: Element,
         styleMap: Map<String, StyleInfo>,
+        numberingMap: Map<String, Map<Int, Boolean>>,
+        listCounters: MutableMap<String, Int>,
         outRuns: MutableList<StyledTextRun>
     ) {
         val rows = tblEl.childNodes
@@ -151,7 +192,7 @@ object DocxXmlParser {
                 val cellEl = cells.item(c) as? Element ?: continue
                 if (cellEl.localNameOrTag() != "tc") continue
                 val cellRuns = mutableListOf<StyledTextRun>()
-                extractBodyContainer(cellEl, styleMap, cellRuns)
+                extractBodyContainer(cellEl, styleMap, numberingMap, mutableMapOf(), cellRuns)
                 val trimmed = cellRuns.dropLastWhile { it.isParagraphBreak }
                 val cellText = buildString {
                     trimmed.forEach { run ->
@@ -185,6 +226,8 @@ object DocxXmlParser {
     private fun extractParagraph(
         pEl: Element,
         styleMap: Map<String, StyleInfo>,
+        numberingMap: Map<String, Map<Int, Boolean>>,
+        listCounters: MutableMap<String, Int>,
         outRuns: MutableList<StyledTextRun>
     ) {
         val pPr = pEl.firstChildElement("pPr")
@@ -192,7 +235,27 @@ object DocxXmlParser {
         val styleInfo = styleId?.let { styleMap[it] }
         val headingLevel = styleInfo?.headingLevel ?: styleId?.let { resolveHeadingLevel(it, it) }
         val isHeading = headingLevel != null
+        val numPr = pPr?.firstChildElement("numPr")
+        val listPrefix = if (numPr != null && !isHeading) {
+            val numId = numPr.firstChildElement("numId")?.getWordAttr("val") ?: "0"
+            val ilvl = numPr.firstChildElement("ilvl")?.getWordAttr("val")?.toIntOrNull() ?: 0
+            val indent = "  ".repeat(ilvl.coerceIn(0, 4))
+            val isOrdered = numberingMap[numId]?.get(ilvl) == true
+            if (isOrdered) {
+                val counterKey = "$numId:$ilvl"
+                val nextNum = (listCounters[counterKey] ?: 0) + 1
+                listCounters[counterKey] = nextNum
+                listCounters.keys.filter { it.startsWith("$numId:") && (it.substringAfter(':').toIntOrNull() ?: 0) > ilvl }
+                    .forEach { listCounters.remove(it) }
+                "$indent$nextNum. "
+            } else {
+                "$indent• "
+            }
+        } else {
+            null
+        }
 
+        val paragraphStartIdx = outRuns.size
         var paragraphHadText = false
         fun walkParagraphChildren(parent: Element) {
             val childNodes = parent.childNodes
@@ -231,6 +294,16 @@ object DocxXmlParser {
         walkParagraphChildren(pEl)
 
         if (paragraphHadText) {
+            if (listPrefix != null) {
+                val firstFontSize = outRuns.getOrNull(paragraphStartIdx)?.fontSize ?: styleInfo?.fontSizePt ?: 12f
+                outRuns.add(
+                    paragraphStartIdx,
+                    StyledTextRun(
+                        text = listPrefix,
+                        fontSize = firstFontSize
+                    )
+                )
+            }
             outRuns.add(StyledTextRun(text = "", isParagraphBreak = true))
         }
     }

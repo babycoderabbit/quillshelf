@@ -72,6 +72,8 @@ class ReaderViewModel @Inject constructor(
     private var sessionStartMillis: Long = System.currentTimeMillis()
     private var isSessionActive: Boolean = true
     private var bookAnnotations: List<Annotation> = emptyList()
+    private var currentVisibleStartOffset: Long = 0L
+    private var currentVisibleEndOffset: Long = 0L
 
     init {
         loadBook()
@@ -159,6 +161,8 @@ class ReaderViewModel @Inject constructor(
                     (doc.offsetToPercentage(savedOffset) * 100f).toInt().coerceIn(0, 100)
                 }
                 val chapterTitle = doc.chapterAtOffset(savedOffset)?.title ?: doc.title
+                currentVisibleStartOffset = savedOffset
+                currentVisibleEndOffset = savedOffset
 
                 _uiState.update { state ->
                     state.copy(
@@ -169,14 +173,23 @@ class ReaderViewModel @Inject constructor(
                         initialScrollBlockIndex = initialBlockIndex,
                         currentOffset = savedOffset,
                         progressPercent = pct,
-                        currentPageIndex = initialPdfPage,
+                        currentPageIndex = if (isScannedPdf) initialPdfPage else 0,
+                        currentPdfPageIndex = initialPdfPage,
                         totalPages = if (isScannedPdf) doc.pdfPageCount else state.totalPages,
                         currentChapterTitle = chapterTitle,
-                        chapterProgressList = ChapterProgressHelper.computeChapterProgress(
-                            doc.chapters,
-                            savedOffset
-                        ),
-                        isBookmarked = isPositionBookmarked(savedOffset)
+                        chapterProgressList = if (isScannedPdf) {
+                            ChapterProgressHelper.computeChapterProgressForPdfPage(
+                                doc.chapters,
+                                initialPdfPage,
+                                doc.pdfPageCount
+                            )
+                        } else {
+                            ChapterProgressHelper.computeChapterProgress(
+                                doc.chapters,
+                                savedOffset
+                            )
+                        },
+                        isBookmarked = isRangeBookmarked(currentVisibleStartOffset, currentVisibleEndOffset)
                     )
                 }
                 registerOpenDocument(doc = doc, progressPercent = pct)
@@ -227,76 +240,167 @@ class ReaderViewModel @Inject constructor(
                 _uiState.update { state ->
                     state.copy(
                         annotations = list,
-                        isBookmarked = isPositionBookmarked(state.currentOffset)
+                        isBookmarked = isRangeBookmarked(
+                            currentVisibleStartOffset,
+                            currentVisibleEndOffset.coerceAtLeast(currentVisibleStartOffset)
+                        )
                     )
                 }
             }
         }
     }
 
-    fun onVisibleBlockChanged(firstVisibleIndex: Int) {
+    fun onVisibleBlockChanged(firstVisibleIndex: Int, isAtBottom: Boolean = false) {
         val state = _uiState.value
         val doc = state.document ?: return
         val item = state.flattenedBlocks.getOrNull(firstVisibleIndex) ?: return
-        val newOffset = item.block.startOffset
-        if (newOffset == state.currentOffset) return
+        val newOffset = if (isAtBottom && doc.totalCharacterCount > 0L) {
+            doc.totalCharacterCount
+        } else {
+            item.block.startOffset
+        }
+        val blockEnd = item.block.startOffset + item.block.text.length
+        currentVisibleStartOffset = item.block.startOffset
+        currentVisibleEndOffset = blockEnd.coerceAtLeast(item.block.startOffset)
 
-        updateOffsetState(doc, newOffset)
+        val matchedPdfPage = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF && doc.pdfPageCount > 0) {
+            (item.block.pdfPageIndex ?: state.flattenedBlocks
+                .take(firstVisibleIndex + 1)
+                .lastOrNull { it.block.pdfPageIndex != null }
+                ?.block?.pdfPageIndex)
+                ?.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+        } else {
+            null
+        }
+
+        val unchanged = newOffset == state.currentOffset &&
+            firstVisibleIndex == state.currentPageIndex &&
+            (matchedPdfPage == null || matchedPdfPage == state.currentPdfPageIndex) &&
+            !isAtBottom
+        if (unchanged) return
+
+        val pct = if (isAtBottom) {
+            100
+        } else {
+            (doc.offsetToPercentage(newOffset) * 100f).toInt().coerceIn(0, 100)
+        }
+        val chapterTitle = doc.chapterAtOffset(newOffset)?.title ?: doc.title
+        _uiState.update { s ->
+            s.copy(
+                currentOffset = newOffset,
+                currentPageIndex = firstVisibleIndex,
+                currentPdfPageIndex = matchedPdfPage ?: s.currentPdfPageIndex,
+                progressPercent = pct,
+                currentChapterTitle = chapterTitle,
+                chapterProgressList = ChapterProgressHelper.computeChapterProgress(
+                    doc.chapters,
+                    newOffset
+                ),
+                isBookmarked = isRangeBookmarked(currentVisibleStartOffset, currentVisibleEndOffset)
+            )
+        }
+        registerOpenDocument(doc = doc, progressPercent = pct)
 
         savePositionJob?.cancel()
-        savePositionJob = viewModelScope.launch {
-            delay(350L)
+        savePositionJob = applicationScope.launch {
+            delay(250L)
             documentRepository.updateReadingPosition(
                 bookId = bookId,
                 characterOffset = newOffset,
-                totalCharacterCount = doc.totalCharacterCount
+                totalCharacterCount = doc.totalCharacterCount,
+                pdfPageIndex = matchedPdfPage
             )
+            if (isAtBottom || pct >= 100) {
+                bookRepository.setHaveRead(bookId, true)
+            }
         }
     }
 
-    fun jumpToChapter(chapter: DocumentChapter): Int? {
+    fun jumpToChapter(chapter: DocumentChapter, isOriginalPdf: Boolean = false): Int? {
         val state = _uiState.value
         val doc = state.document ?: return null
         val targetBlockIndex = state.chapterStartBlockIndices[chapter.orderIndex] ?: return null
-        if (state.currentPageIndex >= 0 && state.currentOffset != chapter.startOffset) {
+        val fromPage = if (isOriginalPdf) state.currentPdfPageIndex else state.currentPageIndex
+        if (fromPage >= 0 && state.currentOffset != chapter.startOffset) {
             _uiState.update {
                 it.copy(
-                    jumpReturnPage = state.currentPageIndex,
-                    jumpReturnOffset = state.currentOffset
+                    jumpReturnPage = fromPage,
+                    jumpReturnOffset = state.currentOffset,
+                    jumpReturnIsPdf = isOriginalPdf
                 )
             }
         }
-        updateOffsetState(doc, chapter.startOffset)
-        _uiState.update { it.copy(isTocVisible = false) }
-
-        applicationScope.launch {
-            documentRepository.updateReadingPosition(
-                bookId = bookId,
-                characterOffset = chapter.startOffset,
-                totalCharacterCount = doc.totalCharacterCount
-            )
+        if (isOriginalPdf && doc.pdfPageCount > 0) {
+            val targetPdfPage = chapter.blocks.firstNotNullOfOrNull { it.pdfPageIndex }
+                ?.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+                ?: if (doc.totalCharacterCount > 0L) {
+                    (doc.offsetToPercentage(chapter.startOffset) * (doc.pdfPageCount - 1))
+                        .roundToInt()
+                        .coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+                } else {
+                    0
+                }
+            currentVisibleStartOffset = chapter.startOffset
+            currentVisibleEndOffset = chapter.startOffset
+            _uiState.update {
+                it.copy(
+                    currentPdfPageIndex = targetPdfPage,
+                    isTocVisible = false
+                )
+            }
+            updateOffsetState(doc, chapter.startOffset)
+            applicationScope.launch {
+                documentRepository.updateReadingPosition(
+                    bookId = bookId,
+                    characterOffset = chapter.startOffset,
+                    totalCharacterCount = doc.totalCharacterCount,
+                    pdfPageIndex = targetPdfPage
+                )
+            }
+        } else {
+            currentVisibleStartOffset = chapter.startOffset
+            currentVisibleEndOffset = chapter.startOffset
+            updateOffsetState(doc, chapter.startOffset)
+            _uiState.update { it.copy(isTocVisible = false) }
+            applicationScope.launch {
+                documentRepository.updateReadingPosition(
+                    bookId = bookId,
+                    characterOffset = chapter.startOffset,
+                    totalCharacterCount = doc.totalCharacterCount,
+                    pdfPageIndex = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF) {
+                        chapter.blocks.firstNotNullOfOrNull { it.pdfPageIndex }
+                    } else {
+                        null
+                    }
+                )
+            }
         }
         return targetBlockIndex
     }
 
-    fun recordJumpFrom(fromPage: Int, toPage: Int) {
+    fun recordJumpFrom(fromPage: Int, toPage: Int, isOriginalPdf: Boolean = false) {
         if (kotlin.math.abs(toPage - fromPage) < 2) return
         val state = _uiState.value
         _uiState.update {
             it.copy(
                 jumpReturnPage = fromPage,
-                jumpReturnOffset = state.currentOffset
+                jumpReturnOffset = state.currentOffset,
+                jumpReturnIsPdf = isOriginalPdf
             )
         }
     }
 
     fun dismissJumpReturn() {
-        _uiState.update { it.copy(jumpReturnPage = null, jumpReturnOffset = null) }
+        _uiState.update {
+            it.copy(jumpReturnPage = null, jumpReturnOffset = null, jumpReturnIsPdf = false)
+        }
     }
 
     fun consumeJumpReturnPage(): Int? {
         val page = _uiState.value.jumpReturnPage ?: return null
-        _uiState.update { it.copy(jumpReturnPage = null, jumpReturnOffset = null) }
+        _uiState.update {
+            it.copy(jumpReturnPage = null, jumpReturnOffset = null, jumpReturnIsPdf = false)
+        }
         return page
     }
 
@@ -312,7 +416,10 @@ class ReaderViewModel @Inject constructor(
                     doc.chapters,
                     offset
                 ),
-                isBookmarked = isPositionBookmarked(offset)
+                isBookmarked = isRangeBookmarked(
+                    currentVisibleStartOffset.coerceAtMost(offset),
+                    currentVisibleEndOffset.coerceAtLeast(offset)
+                )
             )
         }
         registerOpenDocument(doc = doc, progressPercent = pct)
@@ -333,7 +440,7 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun setReaderActive(active: Boolean) {
-        openDocumentsManager.setReaderActive(active)
+        openDocumentsManager.setReaderActive(active, bookId)
     }
 
     fun addWord(word: String, definition: String? = null) {
@@ -368,7 +475,13 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    fun onPageChanged(pageIndex: Int, totalPages: Int, pageStartOffset: Long, isLastPage: Boolean) {
+    fun onPageChanged(
+        pageIndex: Int,
+        totalPages: Int,
+        pageStartOffset: Long,
+        isLastPage: Boolean,
+        pageEndOffset: Long = pageStartOffset
+    ) {
         val state = _uiState.value
         val doc = state.document ?: return
         val effectiveOffset = if (isLastPage && doc.totalCharacterCount > 0L) {
@@ -376,24 +489,31 @@ class ReaderViewModel @Inject constructor(
         } else {
             pageStartOffset
         }
+        currentVisibleStartOffset = pageStartOffset
+        currentVisibleEndOffset = pageEndOffset.coerceAtLeast(pageStartOffset)
+
         if (kotlin.math.abs(pageIndex - state.currentPageIndex) >= 3 && state.jumpReturnPage == null) {
             _uiState.update {
                 it.copy(
                     jumpReturnPage = state.currentPageIndex,
-                    jumpReturnOffset = state.currentOffset
+                    jumpReturnOffset = state.currentOffset,
+                    jumpReturnIsPdf = false
                 )
             }
         }
         updateOffsetState(doc, effectiveOffset)
         val matchedPdfPage = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF && doc.pdfPageCount > 0) {
-            state.flattenedBlocks.lastOrNull { it.block.startOffset <= effectiveOffset }?.block?.pdfPageIndex
+            state.flattenedBlocks
+                .lastOrNull { it.block.startOffset <= effectiveOffset && it.block.pdfPageIndex != null }
+                ?.block?.pdfPageIndex
                 ?.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
         } else {
             null
         }
         _uiState.update {
             it.copy(
-                currentPageIndex = matchedPdfPage ?: pageIndex,
+                currentPageIndex = pageIndex,
+                currentPdfPageIndex = matchedPdfPage ?: it.currentPdfPageIndex,
                 totalPages = totalPages.coerceAtLeast(1)
             )
         }
@@ -414,15 +534,17 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun onPdfPageChanged(pageIndex: Int, totalPages: Int) {
-        val doc = _uiState.value.document ?: return
+        val state = _uiState.value
+        val doc = state.document ?: return
         val safeTotal = totalPages.coerceAtLeast(1)
         val clampedPage = pageIndex.coerceIn(0, safeTotal - 1)
-        val prevPage = _uiState.value.currentPageIndex
-        if (kotlin.math.abs(clampedPage - prevPage) >= 3 && _uiState.value.jumpReturnPage == null) {
+        val prevPage = state.currentPdfPageIndex
+        if (kotlin.math.abs(clampedPage - prevPage) >= 3 && state.jumpReturnPage == null) {
             _uiState.update {
                 it.copy(
                     jumpReturnPage = prevPage,
-                    jumpReturnOffset = _uiState.value.currentOffset
+                    jumpReturnOffset = state.currentOffset,
+                    jumpReturnIsPdf = true
                 )
             }
         }
@@ -433,33 +555,48 @@ class ReaderViewModel @Inject constructor(
         }
         val pct = (exactFraction * 100f).roundToInt().coerceIn(0, 100)
         val isScannedPdf = doc.totalCharacterCount < 100L
-        val exactBlockOffset = if (!isScannedPdf) {
-            _uiState.value.flattenedBlocks
-                .firstOrNull { (it.block.pdfPageIndex ?: -1) >= clampedPage }
-                ?.block?.startOffset
+        val exactBlock = if (!isScannedPdf) {
+            state.flattenedBlocks.firstOrNull { (it.block.pdfPageIndex ?: -1) >= clampedPage }?.block
+        } else {
+            null
+        }
+        val lastBlockOnPage = if (!isScannedPdf) {
+            state.flattenedBlocks.lastOrNull { (it.block.pdfPageIndex ?: -1) == clampedPage }?.block
         } else {
             null
         }
         val persistOffset = if (isScannedPdf) {
             clampedPage.toLong()
         } else {
-            exactBlockOffset ?: doc.percentageToOffset(exactFraction)
+            exactBlock?.startOffset ?: doc.percentageToOffset(exactFraction)
         }
         val persistTotal = if (isScannedPdf) {
             (safeTotal - 1).coerceAtLeast(1).toLong()
         } else {
             doc.totalCharacterCount
         }
+        currentVisibleStartOffset = persistOffset
+        currentVisibleEndOffset = if (!isScannedPdf && lastBlockOnPage != null) {
+            (lastBlockOnPage.startOffset + lastBlockOnPage.text.length).coerceAtLeast(persistOffset)
+        } else {
+            persistOffset
+        }
         val chapterTitle = doc.chapterAtOffset(persistOffset)?.title ?: doc.title
 
         _uiState.update {
             it.copy(
-                currentPageIndex = clampedPage,
-                totalPages = safeTotal,
+                currentPdfPageIndex = clampedPage,
+                currentPageIndex = if (isScannedPdf) clampedPage else it.currentPageIndex,
+                totalPages = if (isScannedPdf) safeTotal else it.totalPages,
                 progressPercent = pct,
                 currentOffset = persistOffset,
                 currentChapterTitle = chapterTitle,
-                isBookmarked = isPositionBookmarked(persistOffset)
+                chapterProgressList = ChapterProgressHelper.computeChapterProgressForPdfPage(
+                    doc.chapters,
+                    clampedPage,
+                    safeTotal
+                ),
+                isBookmarked = isRangeBookmarked(currentVisibleStartOffset, currentVisibleEndOffset)
             )
         }
         registerOpenDocument(doc = doc, progressPercent = pct)
@@ -483,25 +620,32 @@ class ReaderViewModel @Inject constructor(
         val state = _uiState.value
         val doc = state.document
         if (doc != null && doc.pdfPageCount > 0) {
-            val fraction = if (doc.totalCharacterCount >= 100L) {
-                doc.offsetToPercentage(state.currentOffset).coerceIn(0f, 1f)
-            } else {
-                (state.progressPercent / 100f).coerceIn(0f, 1f)
-            }
+            val maxPdfPage = (doc.pdfPageCount - 1).coerceAtLeast(0)
             if (!enabled) {
-                val targetPdfPage = (fraction * (doc.pdfPageCount - 1))
-                    .roundToInt()
-                    .coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+                val safePdfPage = state.currentPdfPageIndex.coerceIn(0, maxPdfPage)
                 _uiState.update {
                     it.copy(
-                        currentPageIndex = targetPdfPage,
-                        totalPages = doc.pdfPageCount
+                        currentPdfPageIndex = safePdfPage,
+                        chapterProgressList = ChapterProgressHelper.computeChapterProgressForPdfPage(
+                            doc.chapters,
+                            safePdfPage,
+                            doc.pdfPageCount
+                        )
                     )
                 }
             } else if (doc.totalCharacterCount >= 100L) {
-                val targetOffset = doc.percentageToOffset(fraction)
+                val exactBlockOffset = state.flattenedBlocks
+                    .firstOrNull { (it.block.pdfPageIndex ?: -1) >= state.currentPdfPageIndex }
+                    ?.block?.startOffset
+                val targetOffset = exactBlockOffset ?: state.currentOffset
                 _uiState.update {
-                    it.copy(currentOffset = targetOffset)
+                    it.copy(
+                        currentOffset = targetOffset,
+                        chapterProgressList = ChapterProgressHelper.computeChapterProgress(
+                            doc.chapters,
+                            targetOffset
+                        )
+                    )
                 }
             }
         }
@@ -619,6 +763,7 @@ class ReaderViewModel @Inject constructor(
     fun moveToTrash(onTrashed: () -> Unit) {
         val book = _uiState.value.book ?: return
         viewModelScope.launch {
+            openDocumentsManager.closeDocument(book.id)
             trashRepository.moveToTrash(book.id, book.filePath)
             onTrashed()
         }
@@ -628,12 +773,22 @@ class ReaderViewModel @Inject constructor(
 
     fun setFontFamily(family: ReaderFontFamily) = setBookFontFamily(family)
 
-    fun onRequestHighlight(item: ReaderBlockItem) {
-        _uiState.update { it.copy(selectedBlockForHighlight = item) }
+    fun onRequestHighlight(item: ReaderBlockItem, initialText: String? = null) {
+        _uiState.update {
+            it.copy(
+                selectedBlockForHighlight = item,
+                highlightInitialText = initialText?.trim()?.ifEmpty { null }
+            )
+        }
     }
 
     fun onDismissHighlightDialog() {
-        _uiState.update { it.copy(selectedBlockForHighlight = null) }
+        _uiState.update {
+            it.copy(
+                selectedBlockForHighlight = null,
+                highlightInitialText = null
+            )
+        }
     }
 
     fun saveHighlight(
@@ -648,7 +803,12 @@ class ReaderViewModel @Inject constructor(
             return
         }
         val trimmedNote = note?.trim()?.ifEmpty { null }
-        _uiState.update { it.copy(selectedBlockForHighlight = null) }
+        _uiState.update {
+            it.copy(
+                selectedBlockForHighlight = null,
+                highlightInitialText = null
+            )
+        }
 
         viewModelScope.launch {
             val chapter = chapterRepository.getChapterByBookAndOrder(bookId, item.chapterIndex)
@@ -673,22 +833,43 @@ class ReaderViewModel @Inject constructor(
 
     fun saveTextHighlight(
         highlightedText: String,
-        color: AnnotationColor = AnnotationColor.YELLOW
+        color: AnnotationColor = AnnotationColor.YELLOW,
+        isOriginalPdf: Boolean = false
     ) {
         val trimmedText = highlightedText.trim()
         if (trimmedText.isEmpty()) return
+        val state = _uiState.value
+        val matchedBlock = findMatchingBlockForText(state, trimmedText, isOriginalPdf)
+        val exactPos = if (matchedBlock != null) {
+            val idxInBlock = matchedBlock.block.text.indexOf(trimmedText)
+            if (idxInBlock >= 0) {
+                val startPos = matchedBlock.block.startOffset + idxInBlock
+                "$startPos:${startPos + trimmedText.length}"
+            } else if (isOriginalPdf) {
+                "pdf_page:${state.currentPdfPageIndex}"
+            } else {
+                "${matchedBlock.block.startOffset}:${matchedBlock.block.startOffset + trimmedText.length}"
+            }
+        } else if (isOriginalPdf) {
+            "pdf_page:${state.currentPdfPageIndex}"
+        } else {
+            val offset = state.currentOffset
+            "$offset:${offset + trimmedText.length}"
+        }
         val existing = bookAnnotations.firstOrNull {
             !it.position.startsWith("bookmark:") &&
+                it.position == exactPos &&
                 it.highlightedText.equals(trimmedText, ignoreCase = true)
         }
         if (existing != null) {
             updateAnnotationColor(existing, color)
             return
         }
-        val state = _uiState.value
-        val offset = state.currentOffset
+        val offset = matchedBlock?.block?.startOffset ?: state.currentOffset
         viewModelScope.launch {
-            val chapterIndex = state.document?.chapterAtOffset(offset)?.orderIndex ?: 0
+            val chapterIndex = matchedBlock?.chapterIndex
+                ?: state.document?.chapterAtOffset(offset)?.orderIndex
+                ?: 0
             val chapter = chapterRepository.getChapterByBookAndOrder(bookId, chapterIndex)
             annotationRepository.saveAnnotation(
                 Annotation(
@@ -696,11 +877,36 @@ class ReaderViewModel @Inject constructor(
                     chapterId = chapter?.id,
                     highlightedText = trimmedText,
                     note = null,
-                    position = "$offset:${offset + trimmedText.length}",
+                    position = exactPos,
                     color = color,
                     timestamp = System.currentTimeMillis()
                 )
             )
+        }
+    }
+
+    private fun findMatchingBlockForText(
+        state: ReaderUiState,
+        text: String,
+        isOriginalPdf: Boolean
+    ): ReaderBlockItem? {
+        if (state.flattenedBlocks.isEmpty()) return null
+        if (isOriginalPdf) {
+            return state.flattenedBlocks.firstOrNull {
+                it.block.pdfPageIndex == state.currentPdfPageIndex &&
+                    it.block.text.contains(text, ignoreCase = false)
+            } ?: state.flattenedBlocks.firstOrNull {
+                it.block.pdfPageIndex == state.currentPdfPageIndex
+            }
+        }
+        val nearStart = currentVisibleStartOffset
+        val nearEnd = currentVisibleEndOffset.coerceAtLeast(nearStart)
+        return state.flattenedBlocks.firstOrNull {
+            val bStart = it.block.startOffset
+            val bEnd = bStart + it.block.text.length
+            bEnd >= nearStart && bStart <= nearEnd && it.block.text.contains(text)
+        } ?: state.flattenedBlocks.firstOrNull {
+            it.block.text.contains(text)
         }
     }
 
@@ -713,7 +919,13 @@ class ReaderViewModel @Inject constructor(
     fun toggleBookmark() {
         val state = _uiState.value
         val offset = state.currentOffset
-        val existing = bookAnnotations.firstOrNull { it.position == "bookmark:$offset" }
+        val rangeStart = currentVisibleStartOffset.coerceAtMost(offset)
+        val rangeEnd = currentVisibleEndOffset.coerceAtLeast(offset)
+        val existing = bookAnnotations.firstOrNull { ann ->
+            if (!ann.position.startsWith("bookmark:")) return@firstOrNull false
+            val pos = ann.position.removePrefix("bookmark:").toLongOrNull() ?: return@firstOrNull false
+            pos in rangeStart..rangeEnd
+        }
 
         viewModelScope.launch {
             if (existing != null) {
@@ -766,17 +978,23 @@ class ReaderViewModel @Inject constructor(
                 readerPreferencesDataStore.recordReadingSession(elapsedSeconds)
             }
             if (doc != null) {
-                val isScannedPdf = doc.totalCharacterCount < 100L
+                val isPdf = doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF
+                val isScannedPdf = isPdf && doc.pdfPageCount > 0 && doc.totalCharacterCount < 100L
+                val persistOffset = if (isScannedPdf) {
+                    state.currentPdfPageIndex.toLong()
+                } else {
+                    state.currentOffset
+                }
                 val persistTotal = if (isScannedPdf) {
-                    (state.totalPages - 1).coerceAtLeast(1).toLong()
+                    (doc.pdfPageCount - 1).coerceAtLeast(1).toLong()
                 } else {
                     doc.totalCharacterCount
                 }
                 documentRepository.updateReadingPosition(
                     bookId = bookId,
-                    characterOffset = state.currentOffset,
+                    characterOffset = persistOffset,
                     totalCharacterCount = persistTotal,
-                    pdfPageIndex = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF) state.currentPageIndex else null
+                    pdfPageIndex = if (isPdf) state.currentPdfPageIndex else null
                 )
             }
         }
@@ -784,6 +1002,16 @@ class ReaderViewModel @Inject constructor(
 
     private fun isPositionBookmarked(offset: Long): Boolean {
         return bookAnnotations.any { it.position == "bookmark:$offset" }
+    }
+
+    private fun isRangeBookmarked(startOffset: Long, endOffset: Long): Boolean {
+        val safeStart = startOffset.coerceAtMost(endOffset)
+        val safeEnd = endOffset.coerceAtLeast(startOffset)
+        return bookAnnotations.any { ann ->
+            if (!ann.position.startsWith("bookmark:")) return@any false
+            val pos = ann.position.removePrefix("bookmark:").toLongOrNull() ?: return@any false
+            pos in safeStart..safeEnd
+        }
     }
 
     override fun onCleared() {

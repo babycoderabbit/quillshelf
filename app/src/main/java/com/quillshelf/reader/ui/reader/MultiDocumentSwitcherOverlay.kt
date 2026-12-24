@@ -243,7 +243,11 @@ fun MultiDocumentSwitcherOverlay(
                                                 }
                                             } else {
                                                 IconButton(
-                                                    onClick = { onCloseDocument(doc.bookId) },
+                                                    onClick = {
+                                                        if (doc.bookId != currentBookId) {
+                                                            onCloseDocument(doc.bookId)
+                                                        }
+                                                    },
                                                     modifier = Modifier.size(36.dp)
                                                 ) {
                                                     Icon(

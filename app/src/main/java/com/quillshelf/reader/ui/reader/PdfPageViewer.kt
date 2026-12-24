@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -106,6 +107,7 @@ fun PdfPageViewer(
     onAddToDictionary: (String) -> Unit = {},
     onWebSearch: (String) -> Unit = {},
     onTranslateText: (String) -> Unit = {},
+    onNote: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val safePageCount = pageCount.coerceAtLeast(1)
@@ -164,10 +166,18 @@ fun PdfPageViewer(
     when (pageFlipStyle) {
         PageFlipStyle.VERTICAL -> {
             val listState = rememberLazyListState(initialFirstVisibleItemIndex = clampedInitial)
+            var suppressPageCallback by remember { mutableStateOf(externalTargetPage != null) }
 
             LaunchedEffect(externalTargetPage) {
                 if (externalTargetPage != null) {
-                    listState.scrollToItem(externalTargetPage.coerceIn(0, safePageCount - 1))
+                    suppressPageCallback = true
+                    val target = externalTargetPage.coerceIn(0, safePageCount - 1)
+                    if (selectedPageIndex != null && selectedPageIndex != target) {
+                        clearSelection()
+                    }
+                    listState.scrollToItem(target)
+                    onPageChanged(target)
+                    suppressPageCallback = false
                     onExternalTargetConsumed()
                 }
             }
@@ -176,7 +186,13 @@ fun PdfPageViewer(
                 snapshotFlow { listState.firstVisibleItemIndex }
                     .distinctUntilChanged()
                     .collect { idx ->
-                        onPageChanged(idx.coerceIn(0, safePageCount - 1))
+                        val clamped = idx.coerceIn(0, safePageCount - 1)
+                        if (selectedPageIndex != null && selectedPageIndex != clamped) {
+                            clearSelection()
+                        }
+                        if (!suppressPageCallback) {
+                            onPageChanged(clamped)
+                        }
                     }
             }
 
@@ -199,8 +215,16 @@ fun PdfPageViewer(
                 }
             }
 
+            val extraVerticalPaddingDp = if (zoomScale > 1.02f && viewportSize.height > 0) {
+                with(density) {
+                    ((viewportSize.height * (zoomScale - 1f)) / (2f * zoomScale)).toDp()
+                }
+            } else {
+                0.dp
+            }
+
             Box(
-                modifier = modifier
+                modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
                     .onSizeChanged { viewportSize = it }
@@ -241,7 +265,10 @@ fun PdfPageViewer(
                 LazyColumn(
                     state = listState,
                     userScrollEnabled = !isDraggingHandle,
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 48.dp),
+                    contentPadding = PaddingValues(
+                        horizontal = 0.dp,
+                        vertical = 48.dp + extraVerticalPaddingDp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -265,10 +292,8 @@ fun PdfPageViewer(
                                 selectedWordsText = text
                             },
                             onDraggingHandleChanged = { isDraggingHandle = it },
-                            onSelectionBoundsInRoot = { topY, bottomY ->
-                                selectionTopInRoot = topY
-                                selectionBottomInRoot = bottomY
-                            },
+                            onSelectionTopInRoot = { topY -> selectionTopInRoot = topY },
+                            onSelectionBottomInRoot = { bottomY -> selectionBottomInRoot = bottomY },
                             onLinkClick = { link ->
                                 val target = link.targetPage
                                 if (target != null && target in 0 until safePageCount) {
@@ -298,10 +323,18 @@ fun PdfPageViewer(
                 initialPage = clampedInitial,
                 pageCount = { safePageCount }
             )
+            var suppressPageCallback by remember { mutableStateOf(externalTargetPage != null) }
 
             LaunchedEffect(externalTargetPage) {
                 if (externalTargetPage != null) {
-                    pagerState.scrollToPage(externalTargetPage.coerceIn(0, safePageCount - 1))
+                    suppressPageCallback = true
+                    val target = externalTargetPage.coerceIn(0, safePageCount - 1)
+                    if (selectedPageIndex != null && selectedPageIndex != target) {
+                        clearSelection()
+                    }
+                    pagerState.scrollToPage(target)
+                    onPageChanged(target)
+                    suppressPageCallback = false
                     onExternalTargetConsumed()
                 }
             }
@@ -310,7 +343,13 @@ fun PdfPageViewer(
                 snapshotFlow { pagerState.currentPage }
                     .distinctUntilChanged()
                     .collect { idx ->
-                        onPageChanged(idx.coerceIn(0, safePageCount - 1))
+                        val clamped = idx.coerceIn(0, safePageCount - 1)
+                        if (selectedPageIndex != null && selectedPageIndex != clamped) {
+                            clearSelection()
+                        }
+                        if (!suppressPageCallback) {
+                            onPageChanged(clamped)
+                        }
                     }
             }
 
@@ -334,7 +373,7 @@ fun PdfPageViewer(
             }
 
             Box(
-                modifier = modifier
+                modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
                     .onSizeChanged { viewportSize = it }
@@ -439,54 +478,58 @@ fun PdfPageViewer(
                             translationY = panOffset.y
                         }
                 ) { pageIndex ->
+                    val pageMinHeightDp = with(density) {
+                        (viewportSize.height.toFloat() / density.density)
+                            .coerceAtLeast(0f)
+                            .dp
+                    }
+                    val vPadding = if (isLandscape) 8.dp else 24.dp
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(
-                                if (isLandscape) {
-                                    Modifier.verticalScroll(rememberScrollState())
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .padding(horizontal = 0.dp, vertical = if (isLandscape) 8.dp else 24.dp),
-                        contentAlignment = if (isLandscape) Alignment.TopCenter else Alignment.Center
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        PdfRenderedPageItem(
-                            filePath = filePath,
-                            pageIndex = pageIndex,
-                            annotations = annotations,
-                            selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
-                            onSelectWords = { range, text ->
-                                lastLongPressMs = System.currentTimeMillis()
-                                selectedPageIndex = pageIndex
-                                selectedWordRange = range
-                                selectedWordsText = text
-                            },
-                            onDraggingHandleChanged = { isDraggingHandle = it },
-                            onSelectionBoundsInRoot = { topY, bottomY ->
-                                selectionTopInRoot = topY
-                                selectionBottomInRoot = bottomY
-                            },
-                            onLinkClick = { link ->
-                                val target = link.targetPage
-                                if (target != null && target in 0 until safePageCount) {
-                                    onJumpBackTrack(pagerState.currentPage, target)
-                                    coroutineScope.launch {
-                                        pagerState.animateScrollToPage(target)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = pageMinHeightDp)
+                                .padding(horizontal = 0.dp, vertical = vPadding),
+                            contentAlignment = if (isLandscape) Alignment.TopCenter else Alignment.Center
+                        ) {
+                            PdfRenderedPageItem(
+                                filePath = filePath,
+                                pageIndex = pageIndex,
+                                annotations = annotations,
+                                selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
+                                onSelectWords = { range, text ->
+                                    lastLongPressMs = System.currentTimeMillis()
+                                    selectedPageIndex = pageIndex
+                                    selectedWordRange = range
+                                    selectedWordsText = text
+                                },
+                                onDraggingHandleChanged = { isDraggingHandle = it },
+                                onSelectionTopInRoot = { topY -> selectionTopInRoot = topY },
+                                onSelectionBottomInRoot = { bottomY -> selectionBottomInRoot = bottomY },
+                                onLinkClick = { link ->
+                                    val target = link.targetPage
+                                    if (target != null && target in 0 until safePageCount) {
+                                        onJumpBackTrack(pagerState.currentPage, target)
+                                        coroutineScope.launch {
+                                            pagerState.animateScrollToPage(target)
+                                        }
+                                        onPageChanged(target)
+                                    } else if (!link.externalUri.isNullOrBlank()) {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(link.externalUri))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
                                     }
-                                    onPageChanged(target)
-                                } else if (!link.externalUri.isNullOrBlank()) {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(link.externalUri))
-                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        )
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
@@ -516,6 +559,15 @@ fun PdfPageViewer(
                     val text = selectedWordsText
                     clearSelection()
                     onHighlightTextWithColor(text, color)
+                }
+            } else {
+                null
+            },
+            onNote = if (onNote != null) {
+                {
+                    val text = selectedWordsText
+                    clearSelection()
+                    onNote(text)
                 }
             } else {
                 null
@@ -589,7 +641,8 @@ private fun PdfRenderedPageItem(
     selectedWordRange: IntRange?,
     onSelectWords: (IntRange, String) -> Unit,
     onDraggingHandleChanged: (Boolean) -> Unit,
-    onSelectionBoundsInRoot: (Float, Float) -> Unit,
+    onSelectionTopInRoot: (Float) -> Unit,
+    onSelectionBottomInRoot: (Float) -> Unit,
     onLinkClick: (PdfPageLink) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -751,13 +804,15 @@ private fun PdfRenderedPageItem(
                                 .offset { IntOffset(leftPx, topPx) }
                                 .size(width = wDp, height = hDp)
                                 .then(
-                                    if (idx == safeStart) {
+                                    if (idx == safeStart || idx == safeEnd) {
                                         Modifier.onGloballyPositioned { coords ->
                                             val pos = coords.positionInRoot()
-                                            onSelectionBoundsInRoot(
-                                                pos.y,
-                                                pos.y + coords.size.height
-                                            )
+                                            if (idx == safeStart) {
+                                                onSelectionTopInRoot(pos.y)
+                                            }
+                                            if (idx == safeEnd) {
+                                                onSelectionBottomInRoot(pos.y + coords.size.height)
+                                            }
                                         }
                                     } else {
                                         Modifier
@@ -914,6 +969,7 @@ private fun PdfRenderedPageItem(
  * Shared two-finger pinch-to-zoom + double-tap + single-tap modifier that leaves
  * single-finger vertical/horizontal scrolling untouched when at 1x zoom.
  */
+@Composable
 internal fun Modifier.twoFingerPinchZoom(
     getScale: () -> Float,
     allowVerticalPassThrough: Boolean = false,
@@ -921,39 +977,49 @@ internal fun Modifier.twoFingerPinchZoom(
     onResetZoom: () -> Unit,
     onDoubleTapZoom: () -> Unit,
     onSingleTap: (Offset) -> Unit
-): Modifier = this
-    .pointerInput(Unit) {
-        detectTapGestures(
-            onTap = { offset -> onSingleTap(offset) },
-            onDoubleTap = { onDoubleTapZoom() }
-        )
-    }
-    .pointerInput(allowVerticalPassThrough) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
-            do {
-                val event = awaitPointerEvent()
-                val pressedCount = event.changes.count { it.pressed }
-                val zoomed = getScale() > 1.04f
-                if (pressedCount >= 2 || zoomed) {
-                    val zoom = event.calculateZoom()
-                    val pan = event.calculatePan()
-                    val nextScale = (getScale() * zoom).coerceIn(1f, 3.5f)
-                    val isDragging = pan.getDistance() > 3f
-                    val shouldConsumePan = if (allowVerticalPassThrough && pressedCount == 1) {
-                        abs(pan.x) > abs(pan.y) * 1.15f
-                    } else {
-                        true
-                    }
-                    if (nextScale <= 1.02f && zoom < 1f) {
-                        onResetZoom()
-                    } else if (zoom != 1f || (zoomed && isDragging && shouldConsumePan)) {
-                        onZoomChange(nextScale, pan)
-                    }
-                    if (pressedCount >= 2 || (zoomed && isDragging && shouldConsumePan)) {
-                        event.changes.forEach { it.consume() }
-                    }
-                }
-            } while (event.changes.any { it.pressed })
+): Modifier {
+    val currentGetScale by rememberUpdatedState(getScale)
+    val currentAllowVertical by rememberUpdatedState(allowVerticalPassThrough)
+    val currentOnZoomChange by rememberUpdatedState(onZoomChange)
+    val currentOnResetZoom by rememberUpdatedState(onResetZoom)
+    val currentOnDoubleTapZoom by rememberUpdatedState(onDoubleTapZoom)
+    val currentOnSingleTap by rememberUpdatedState(onSingleTap)
+
+    return this
+        .pointerInput(Unit) {
+            detectTapGestures(
+                onTap = { offset -> currentOnSingleTap(offset) },
+                onDoubleTap = { currentOnDoubleTapZoom() }
+            )
         }
-    }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                do {
+                    val event = awaitPointerEvent()
+                    val pressedCount = event.changes.count { it.pressed }
+                    val scaleNow = currentGetScale()
+                    val zoomed = scaleNow > 1.04f
+                    if (pressedCount >= 2 || zoomed) {
+                        val zoom = event.calculateZoom()
+                        val pan = event.calculatePan()
+                        val nextScale = (scaleNow * zoom).coerceIn(1f, 3.5f)
+                        val isDragging = pan.getDistance() > 3f
+                        val shouldConsumePan = if (currentAllowVertical && pressedCount == 1) {
+                            abs(pan.x) > abs(pan.y) * 1.15f
+                        } else {
+                            true
+                        }
+                        if (nextScale <= 1.02f && zoom < 1f) {
+                            currentOnResetZoom()
+                        } else if (zoom != 1f || (zoomed && isDragging && shouldConsumePan)) {
+                            currentOnZoomChange(nextScale, pan)
+                        }
+                        if (pressedCount >= 2 || (zoomed && isDragging && shouldConsumePan)) {
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+}

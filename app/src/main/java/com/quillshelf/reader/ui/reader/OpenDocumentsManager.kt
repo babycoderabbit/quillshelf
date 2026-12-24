@@ -30,6 +30,9 @@ class OpenDocumentsManager @Inject constructor() {
     private val _isReaderActive = MutableStateFlow(false)
     val isReaderActive: StateFlow<Boolean> = _isReaderActive.asStateFlow()
 
+    private val activeReaderBookIds = MutableStateFlow<Set<Long>>(emptySet())
+    private var anonymousActiveCount = 0
+
     @Volatile
     private var suppressLeaveHintUntilMillis: Long = 0L
 
@@ -67,6 +70,8 @@ class OpenDocumentsManager @Inject constructor() {
     }
 
     fun closeDocument(bookId: Long) {
+        activeReaderBookIds.update { it - bookId }
+        syncReaderActiveState()
         _openDocuments.update { current ->
             current.filterNot { it.bookId == bookId }
         }
@@ -81,7 +86,27 @@ class OpenDocumentsManager @Inject constructor() {
     }
 
     fun setReaderActive(active: Boolean) {
-        _isReaderActive.value = active
+        synchronized(this) {
+            if (active) {
+                anonymousActiveCount++
+            } else {
+                anonymousActiveCount = (anonymousActiveCount - 1).coerceAtLeast(0)
+            }
+            syncReaderActiveState()
+        }
+    }
+
+    fun setReaderActive(active: Boolean, bookId: Long) {
+        synchronized(this) {
+            activeReaderBookIds.update { current ->
+                if (active) current + bookId else current - bookId
+            }
+            syncReaderActiveState()
+        }
+    }
+
+    private fun syncReaderActiveState() {
+        _isReaderActive.value = activeReaderBookIds.value.isNotEmpty() || anonymousActiveCount > 0
     }
 
     companion object {

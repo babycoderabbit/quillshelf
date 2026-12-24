@@ -28,7 +28,10 @@ object ReflowEngine {
         return sizeWeights.maxByOrNull { it.value }?.key ?: 12f
     }
 
-    fun reflow(runs: List<StyledTextRun>): List<ReflowBlockResult> {
+    fun reflow(
+        runs: List<StyledTextRun>,
+        preserveLineBreaks: Boolean = false
+    ): List<ReflowBlockResult> {
         if (runs.isEmpty()) return emptyList()
         val bodyFontSize = computeBodyFontSize(runs)
         val results = mutableListOf<ReflowBlockResult>()
@@ -41,6 +44,7 @@ object ReflowEngine {
         var blockPageIndex = 0
         var hasContent = false
         var currentOffset = 0L
+        var sawSoftLineBreak = false
 
         fun flushParagraph() {
             if (!hasContent) return
@@ -95,9 +99,14 @@ object ReflowEngine {
             isHeadingStyle = false
             headingLevel = null
             hasContent = false
+            sawSoftLineBreak = false
         }
 
         for (run in runs) {
+            if (run.isSoftLineBreak) {
+                sawSoftLineBreak = true
+                continue
+            }
             if (run.tableRows != null) {
                 flushParagraph()
                 results.add(
@@ -159,11 +168,21 @@ object ReflowEngine {
                 }
             }
 
-            // De-hyphenate soft line wraps where previous run ended with a word hyphen
-            val normalizedText = run.text.replace('\r', ' ').replace('\n', ' ')
-            if (buffer.endsWith("-") && normalizedText.isNotEmpty() && normalizedText.first().isLetter()) {
+            // De-hyphenate ONLY at soft line-wrap boundaries and never strip real compound hyphens
+            val normalizedText = if (preserveLineBreaks) {
+                run.text.replace("\r\n", "\n").replace('\r', '\n')
+            } else {
+                run.text.replace('\r', ' ').replace('\n', ' ')
+            }
+            if (!preserveLineBreaks &&
+                sawSoftLineBreak &&
+                buffer.endsWith("-") &&
+                normalizedText.isNotEmpty() &&
+                normalizedText.first().isLowerCase() &&
+                !endsWithCompoundPrefix(buffer)
+            ) {
                 val prevBeforeHyphen = if (buffer.length >= 2) buffer[buffer.length - 2] else ' '
-                if (prevBeforeHyphen.isLetterOrDigit()) {
+                if (prevBeforeHyphen.isLetter()) {
                     buffer.deleteCharAt(buffer.length - 1)
                     // Shrink last span if it covered the deleted hyphen
                     if (rawSpans.isNotEmpty()) {
@@ -177,13 +196,8 @@ object ReflowEngine {
                         }
                     }
                 }
-            } else if (
-                buffer.isNotEmpty() &&
-                !buffer.last().isWhitespace() &&
-                !normalizedText.first().isWhitespace()
-            ) {
-                // Keep exact run concatenation when characters are contiguous
             }
+            sawSoftLineBreak = false
 
             val startIdx = buffer.length
             buffer.append(normalizedText)
@@ -272,9 +286,10 @@ object ReflowEngine {
         val nextFirst = nextText.firstOrNull()
         val dehyphenate = currText.endsWith("-") &&
             currText.length >= 2 &&
-            currText[currText.length - 2].isLetterOrDigit() &&
+            currText[currText.length - 2].isLetter() &&
             nextFirst != null &&
-            nextFirst.isLowerCase()
+            nextFirst.isLowerCase() &&
+            !endsWithCompoundPrefix(currText)
 
         val baseText = if (dehyphenate) currText.dropLast(1) else currText
         val separator = if (dehyphenate) "" else " "
@@ -297,11 +312,30 @@ object ReflowEngine {
         return current.copy(
             block = current.block.copy(
                 text = combinedText,
-                spans = baseSpans + shiftedNextSpans
+                spans = baseSpans + shiftedNextSpans,
+                pdfPageIndex = current.block.pdfPageIndex ?: current.pageIndex
             ),
             maxFontSize = maxOf(current.maxFontSize, next.maxFontSize)
         )
     }
+
+    private fun endsWithCompoundPrefix(text: CharSequence): Boolean {
+        if (!text.endsWith("-")) return false
+        var end = text.length - 1
+        while (end > 0 && !text[end - 1].isWhitespace() && text[end - 1] != '(' && text[end - 1] != '"') {
+            end--
+        }
+        val prefix = text.subSequence(end, text.length - 1).toString().lowercase()
+        return prefix in COMPOUND_PREFIXES
+    }
+
+    private val COMPOUND_PREFIXES = setOf(
+        "self", "well", "co", "non", "pre", "re", "multi", "semi", "anti", "sub",
+        "post", "half", "high", "low", "full", "long", "short", "cross", "over",
+        "under", "all", "up", "out", "mid", "ex", "pro", "one", "two", "three",
+        "four", "five", "de", "un", "inter", "intra", "extra", "super", "hyper",
+        "micro", "macro", "meta", "auto", "bi", "tri", "mini", "neo", "pseudo"
+    )
 
     private fun startsWithListMarker(text: String): Boolean {
         return text.startsWith("•") ||

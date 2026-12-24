@@ -4,8 +4,12 @@ import com.quillshelf.reader.domain.model.document.DocumentChapter
 
 object ChapterDetectionHeuristic {
 
-    private val CHAPTER_PATTERN = Regex(
-        pattern = "^(chapter|part|book|section|prologue|epilogue|introduction|preface|appendix)\\b[\\s:.-]*.*",
+    private val NUMBERED_CHAPTER_PATTERN = Regex(
+        pattern = "^(?:chapter|part|book|section|appendix)\\s+(?:\\d+(?:\\.\\d+)*|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\b(?:\\s*[:.\\-—–]\\s*.*)?$",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val STANDALONE_SECTION_PATTERN = Regex(
+        pattern = "^(?:prologue|epilogue|introduction|preface|foreword|afterword|conclusion|acknowledgements|acknowledgments)(?:\\s*[:.\\-—–]\\s*.*)?$",
         option = RegexOption.IGNORE_CASE
     )
 
@@ -22,7 +26,13 @@ object ChapterDetectionHeuristic {
         if (bodyFontSize > 0f && blockResult.maxFontSize >= bodyFontSize * 1.25f) {
             return true
         }
-        return CHAPTER_PATTERN.matches(text)
+        if (text.contains('\n') || text.endsWith(",") || text.endsWith(";")) {
+            return false
+        }
+        if (text.length > 80 && text.count { it == ' ' } > 12) {
+            return false
+        }
+        return NUMBERED_CHAPTER_PATTERN.matches(text) || STANDALONE_SECTION_PATTERN.matches(text)
     }
 
     fun detectChapters(

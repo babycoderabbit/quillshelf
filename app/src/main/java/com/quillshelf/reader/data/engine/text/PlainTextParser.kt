@@ -9,6 +9,9 @@ import com.quillshelf.reader.domain.model.document.DocumentChapter
 object PlainTextParser {
 
     private val BLANK_LINE_SPLIT = Regex("(?:\\r?\\n){2,}")
+    private val SINGLE_LINE_SPLIT = Regex("\\r?\\n")
+    private val WHITESPACE_RUN = Regex("\\s+")
+    private const val OVERSIZED_BLOCK_THRESHOLD = 2_000
 
     fun parse(
         bookId: Long,
@@ -20,13 +23,13 @@ object PlainTextParser {
         val blocks = mutableListOf<DocumentBlock>()
         var currentOffset = 0L
 
-        for (raw in rawParagraphs) {
+        fun emitParagraph(raw: String) {
             val normalized = raw
                 .replace('\r', ' ')
                 .replace('\n', ' ')
-                .replace(Regex("\\s+"), " ")
+                .replace(WHITESPACE_RUN, " ")
                 .trim()
-            if (normalized.isEmpty()) continue
+            if (normalized.isEmpty()) return
 
             blocks.add(
                 DocumentBlock(
@@ -37,6 +40,17 @@ object PlainTextParser {
                 )
             )
             currentOffset += normalized.length + 2L
+        }
+
+        for (raw in rawParagraphs) {
+            if (raw.length > OVERSIZED_BLOCK_THRESHOLD && raw.contains('\n')) {
+                val subLines = raw.split(SINGLE_LINE_SPLIT)
+                if (subLines.size > 1) {
+                    subLines.forEach { line -> emitParagraph(line) }
+                    continue
+                }
+            }
+            emitParagraph(raw)
         }
 
         val totalChars = blocks.lastOrNull()?.let { it.startOffset + it.text.length } ?: 0L

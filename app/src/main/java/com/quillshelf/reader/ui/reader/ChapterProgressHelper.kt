@@ -50,4 +50,64 @@ object ChapterProgressHelper {
             }
         }
     }
+
+    fun computeChapterProgressForPdfPage(
+        chapters: List<DocumentChapter>,
+        currentPdfPage: Int,
+        totalPdfPages: Int
+    ): List<ChapterProgressInfo> {
+        if (chapters.isEmpty()) return emptyList()
+        val maxPage = (totalPdfPages - 1).coerceAtLeast(0)
+        val clampedPage = currentPdfPage.coerceIn(0, maxPage)
+        return chapters.mapIndexed { idx, chapter ->
+            val startPage = chapter.blocks.mapNotNull { it.pdfPageIndex }.minOrNull()
+                ?: if (idx == 0) 0 else -1
+            val nextStartPage = chapters.getOrNull(idx + 1)
+                ?.blocks?.mapNotNull { it.pdfPageIndex }?.minOrNull()
+            val endPage = chapter.blocks.mapNotNull { it.pdfPageIndex }.maxOrNull()
+                ?: nextStartPage?.let { (it - 1).coerceAtLeast(startPage) }
+                ?: maxPage
+            if (startPage < 0) {
+                ChapterProgressInfo(
+                    chapter = chapter,
+                    status = ChapterStatus.UNREAD,
+                    progressPercent = 0
+                )
+            } else {
+                val safeEnd = (nextStartPage?.let { (it - 1).coerceAtLeast(startPage) } ?: endPage)
+                    .coerceAtLeast(startPage)
+                when {
+                    clampedPage > safeEnd -> ChapterProgressInfo(
+                        chapter = chapter,
+                        status = ChapterStatus.COMPLETED,
+                        progressPercent = 100
+                    )
+                    clampedPage in startPage..safeEnd -> {
+                        val span = (safeEnd - startPage + 1).coerceAtLeast(1)
+                        val pct = (((clampedPage - startPage + 1).toDouble() / span.toDouble()) * 100.0)
+                            .toInt()
+                            .coerceIn(1, 99)
+                        ChapterProgressInfo(
+                            chapter = chapter,
+                            status = if (clampedPage == maxPage && idx == chapters.lastIndex) {
+                                ChapterStatus.COMPLETED
+                            } else {
+                                ChapterStatus.IN_PROGRESS
+                            },
+                            progressPercent = if (clampedPage == maxPage && idx == chapters.lastIndex) {
+                                100
+                            } else {
+                                pct
+                            }
+                        )
+                    }
+                    else -> ChapterProgressInfo(
+                        chapter = chapter,
+                        status = ChapterStatus.UNREAD,
+                        progressPercent = 0
+                    )
+                }
+            }
+        }
+    }
 }

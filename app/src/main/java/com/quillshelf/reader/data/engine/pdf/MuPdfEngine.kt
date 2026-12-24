@@ -1,5 +1,6 @@
 package com.quillshelf.reader.data.engine.pdf
 
+import android.content.Context
 import android.graphics.Bitmap
 import com.artifex.mupdf.fitz.Document as FitzDocument
 import com.artifex.mupdf.fitz.Font
@@ -23,25 +24,56 @@ import com.quillshelf.reader.domain.model.Book
 import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.document.Document
 import com.quillshelf.reader.domain.model.document.DocumentChapter
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
 
 @Singleton
 class MuPdfEngine @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val inputSource: DocumentInputSource,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : DocumentEngine {
 
     override val supportedFormats: Set<BookFormat> = setOf(BookFormat.PDF)
 
+    private fun openFitzDocument(uriString: String): Pair<FitzDocument, File?> {
+        val localFile = PdfBitmapRenderer.getOrCacheLocalFile(context, uriString)
+        if (localFile != null && localFile.exists() && localFile.canRead()) {
+            return FitzDocument.openDocument(localFile.absolutePath) to null
+        }
+        val plain = PdfBitmapRenderer.normalizePlainPath(uriString)
+        if (plain != null) {
+            val f = File(plain)
+            if (f.exists() && f.canRead()) {
+                return FitzDocument.openDocument(f.absolutePath) to null
+            }
+        }
+        val cacheDir = File(context.cacheDir, "pdf_cache").apply { mkdirs() }
+        val tempFile = File.createTempFile("mupdf_", ".pdf", cacheDir)
+        try {
+            val stream = inputSource.openInputStream(uriString)
+                ?: error("Unable to open PDF input stream: $uriString")
+            stream.use { input ->
+                tempFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            }
+            return FitzDocument.openDocument(tempFile.absolutePath) to tempFile
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            throw t
+        }
+    }
+
     override suspend fun parse(book: Book): Document = withContext(ioDispatcher) {
-        val bytes = inputSource.readBytes(book.filePath)
-        val pdfDoc = FitzDocument.openDocument(bytes, MIME_PDF)
+        val (pdfDoc, tempFile) = openFitzDocument(book.filePath)
         try {
             val metaTitle = pdfDoc.getMetaData(FitzDocument.META_INFO_TITLE)?.trim().orEmpty()
             val metaAuthor = pdfDoc.getMetaData(FitzDocument.META_INFO_AUTHOR)?.trim()?.ifEmpty { null }
@@ -66,7 +98,14 @@ class MuPdfEngine @Inject constructor(
                 }
             }
 
-            val reflowedBlocks = ReflowEngine.mergeBrokenPdfParagraphs(ReflowEngine.reflow(runs))
+            // Ensure every block keeps its non-null pdfPageIndex
+            val reflowedBlocks = ReflowEngine.mergeBrokenPdfParagraphs(ReflowEngine.reflow(runs)).map { result ->
+                if (result.block.pdfPageIndex != null) {
+                    result
+                } else {
+                    result.copy(block = result.block.copy(pdfPageIndex = result.pageIndex))
+                }
+            }
             val bodyFontSize = ReflowEngine.computeBodyFontSize(runs)
 
             val outline = runCatching { pdfDoc.loadOutline() }.getOrNull()
@@ -117,6 +156,7 @@ class MuPdfEngine @Inject constructor(
             )
         } finally {
             pdfDoc.destroy()
+            tempFile?.let { runCatching { it.delete() } }
         }
     }
 
@@ -126,8 +166,7 @@ class MuPdfEngine @Inject constructor(
         targetWidthPx: Int
     ): Bitmap? = withContext(ioDispatcher) {
         if (targetWidthPx <= 0) return@withContext null
-        val bytes = inputSource.readBytes(uriString)
-        val pdfDoc = FitzDocument.openDocument(bytes, MIME_PDF)
+        val (pdfDoc, tempFile) = openFitzDocument(uriString)
         try {
             val pageCount = pdfDoc.countPages()
             if (pageIndex !in 0 until pageCount) return@withContext null
@@ -139,6 +178,7 @@ class MuPdfEngine @Inject constructor(
             }
         } finally {
             pdfDoc.destroy()
+            tempFile?.let { runCatching { it.delete() } }
         }
     }
 
@@ -243,7 +283,15 @@ class MuPdfEngine @Inject constructor(
                 flushRun()
                 if (lineHadContent && outRuns.lastOrNull()?.isParagraphBreak == false) {
                     val lastText = outRuns.last().text
-                    if (!lastText.endsWith("-") && !lastText.endsWith(" ")) {
+                    if (lastText.endsWith("-")) {
+                        outRuns.add(
+                            StyledTextRun(
+                                text = "",
+                                pageIndex = pageIndex,
+                                isSoftLineBreak = true
+                            )
+                        )
+                    } else if (!lastText.endsWith(" ")) {
                         outRuns.add(
                             StyledTextRun(
                                 text = " ",
@@ -471,9 +519,5 @@ class MuPdfEngine @Inject constructor(
         }
 
         return chapters
-    }
-
-    private companion object {
-        const val MIME_PDF = "application/pdf"
     }
 }

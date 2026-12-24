@@ -30,6 +30,7 @@ data class ReaderUiState(
     val currentOffset: Long = 0L,
     val progressPercent: Int = 0,
     val currentPageIndex: Int = 0,
+    val currentPdfPageIndex: Int = 0,
     val totalPages: Int = 1,
     val currentChapterTitle: String = "",
     val chapterProgressList: List<ChapterProgressInfo> = emptyList(),
@@ -43,6 +44,8 @@ data class ReaderUiState(
     val isBookmarked: Boolean = false,
     val annotations: List<Annotation> = emptyList(),
     val selectedBlockForHighlight: ReaderBlockItem? = null,
+    val highlightInitialText: String? = null,
     val jumpReturnPage: Int? = null,
-    val jumpReturnOffset: Long? = null
+    val jumpReturnOffset: Long? = null,
+    val jumpReturnIsPdf: Boolean = false
 )

@@ -20,7 +20,8 @@ class TextDocumentEngine @Inject constructor(
     override val supportedFormats: Set<BookFormat> = setOf(BookFormat.MD, BookFormat.TXT)
 
     override suspend fun parse(book: Book): Document = withContext(ioDispatcher) {
-        val text = inputSource.readBytes(book.filePath).toString(Charsets.UTF_8)
+        val bytes = inputSource.readBytes(book.filePath)
+        val text = decodeTextWithBom(bytes)
         when (book.format) {
             BookFormat.MD -> MarkdownParser.parse(
                 bookId = book.id,
@@ -36,5 +37,28 @@ class TextDocumentEngine @Inject constructor(
             )
             else -> error("Unsupported format for TextDocumentEngine: ${book.format}")
         }
+    }
+
+    private fun decodeTextWithBom(bytes: ByteArray): String {
+        val decoded = when {
+            bytes.size >= 3 &&
+                (bytes[0].toInt() and 0xFF) == 0xEF &&
+                (bytes[1].toInt() and 0xFF) == 0xBB &&
+                (bytes[2].toInt() and 0xFF) == 0xBF -> {
+                String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            }
+            bytes.size >= 2 &&
+                (bytes[0].toInt() and 0xFF) == 0xFF &&
+                (bytes[1].toInt() and 0xFF) == 0xFE -> {
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            }
+            bytes.size >= 2 &&
+                (bytes[0].toInt() and 0xFF) == 0xFE &&
+                (bytes[1].toInt() and 0xFF) == 0xFF -> {
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            }
+            else -> bytes.toString(Charsets.UTF_8)
+        }
+        return decoded.removePrefix("\uFEFF")
     }
 }
