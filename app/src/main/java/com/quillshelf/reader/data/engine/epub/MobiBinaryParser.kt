@@ -50,12 +50,20 @@ object MobiBinaryParser {
         val hdrBuf = ByteBuffer.wrap(headerRecord).order(ByteOrder.BIG_ENDIAN)
 
         val compression = hdrBuf.getShort(0).toInt() and 0xFFFF
+        val encryptionType = hdrBuf.getShort(12).toInt() and 0xFFFF
+        if (encryptionType != 0) {
+            error("This MOBI file is DRM-protected and cannot be opened.")
+        }
+        if (compression == 17480) {
+            error("Unsupported MOBI compression (HUFF/CDIC). Please convert this book to EPUB.")
+        }
         val textRecordCount = (hdrBuf.getShort(8).toInt() and 0xFFFF)
             .coerceAtMost(recordCount - 1)
 
         var encoding = Charsets.UTF_8
         var title = fallbackTitle
         var author = fallbackAuthor
+        var extraDataFlags = 0
 
         // Check MOBI header magic at offset 16
         if (headerRecord.size >= 132 &&
@@ -67,6 +75,9 @@ object MobiBinaryParser {
             val textEncodingCode = hdrBuf.getInt(28)
             encoding = if (textEncodingCode == 1252) Charset.forName("windows-1252") else Charsets.UTF_8
             val mobiHeaderLen = hdrBuf.getInt(20)
+            if (mobiHeaderLen >= 228 && headerRecord.size >= 244) {
+                extraDataFlags = hdrBuf.getShort(242).toInt() and 0xFFFF
+            }
             val fullNameOffset = hdrBuf.getInt(84)
             val fullNameLen = hdrBuf.getInt(88)
             if (fullNameOffset > 0 && fullNameLen > 0 &&
@@ -112,13 +123,15 @@ object MobiBinaryParser {
             }
         }
 
-        val textOut = ByteArrayOutputStream()
+        val textOut = ByteArrayOutputStream(textRecordCount * 4096)
         for (i in 1..textRecordCount) {
-            val rec = recordSlice(i)
+            val rawRec = recordSlice(i)
+            val rec = stripExtraData(rawRec, extraDataFlags)
+            if (rec.isEmpty()) continue
             when (compression) {
                 1 -> textOut.write(rec)
                 2 -> textOut.write(decompressPalmDoc(rec))
-                else -> textOut.write(rec)
+                else -> error("Unsupported MOBI compression code ($compression).")
             }
         }
 
@@ -175,50 +188,84 @@ object MobiBinaryParser {
         )
     }
 
+    private fun stripExtraData(record: ByteArray, extraDataFlags: Int): ByteArray {
+        if (extraDataFlags == 0 || record.isEmpty()) return record
+        var end = record.size
+        // Bits 15 down to 1 indicate variable-length backward-encoded trailing sections
+        for (bit in 15 downTo 1) {
+            if (end <= 0) break
+            if ((extraDataFlags and (1 shl bit)) != 0) {
+                var size = 0
+                var shift = 0
+                var pos = end - 1
+                while (pos >= 0 && shift < 28) {
+                    val b = record[pos--].toInt() and 0xFF
+                    size = size or ((b and 0x7F) shl shift)
+                    shift += 7
+                    if ((b and 0x80) != 0) break
+                }
+                end = (end - size).coerceAtLeast(0)
+            }
+        }
+        // Bit 0 indicates multibyte UTF-8 overlap count stored in final byte
+        if ((extraDataFlags and 1) != 0 && end > 0) {
+            val overlap = (record[end - 1].toInt() and 0x03) + 1
+            end = (end - overlap).coerceAtLeast(0)
+        }
+        return if (end == record.size) record else record.copyOfRange(0, end)
+    }
+
     private fun decompressPalmDoc(data: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream(data.size * 2)
+        var out = ByteArray((data.size * 2).coerceAtLeast(64))
+        var outSize = 0
+
+        fun ensureCapacity(additional: Int) {
+            val needed = outSize + additional
+            if (needed > out.size) {
+                out = out.copyOf(maxOf(out.size * 2, needed))
+            }
+        }
+
+        fun writeByte(b: Int) {
+            ensureCapacity(1)
+            out[outSize++] = b.toByte()
+        }
+
         var i = 0
         while (i < data.size) {
             val c = data[i++].toInt() and 0xFF
             when {
-                c == 0 -> out.write(0)
+                c == 0 -> writeByte(0)
                 c in 1..8 -> {
                     val count = c.coerceAtMost(data.size - i)
-                    out.write(data, i, count)
+                    ensureCapacity(count)
+                    System.arraycopy(data, i, out, outSize, count)
+                    outSize += count
                     i += count
                 }
-                c in 0x09..0x7F -> out.write(c)
+                c in 0x09..0x7F -> writeByte(c)
                 c in 0x80..0xBF -> {
                     if (i >= data.size) break
                     val next = data[i++].toInt() and 0xFF
                     val combined = (c shl 8) or next
                     val distance = (combined shr 3) and 0x07FF
                     val length = (combined and 0x0007) + 3
-                    val currentBytes = out.toByteArray()
-                    val startPos = currentBytes.size - distance
-                    if (distance > 0 && startPos >= 0) {
+                    if (distance > 0 && outSize >= distance) {
+                        ensureCapacity(length)
                         for (k in 0 until length) {
-                            val idx = startPos + k
-                            if (idx < currentBytes.size) {
-                                out.write(currentBytes[idx].toInt() and 0xFF)
-                            } else {
-                                // Handle overlapping run-length copy
-                                val dynamicBytes = out.toByteArray()
-                                val dynIdx = dynamicBytes.size - distance
-                                if (dynIdx >= 0) {
-                                    out.write(dynamicBytes[dynIdx].toInt() and 0xFF)
-                                }
-                            }
+                            val srcIdx = outSize - distance
+                            if (srcIdx < 0) break
+                            out[outSize++] = out[srcIdx]
                         }
                     }
                 }
                 else -> {
                     // 0xC0..0xFF: space followed by (c xor 0x80)
-                    out.write(' '.code)
-                    out.write(c xor 0x80)
+                    writeByte(' '.code)
+                    writeByte(c xor 0x80)
                 }
             }
         }
-        return out.toByteArray()
+        return if (outSize == out.size) out else out.copyOf(outSize)
     }
 }

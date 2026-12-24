@@ -199,23 +199,31 @@ fun ReaderScreen(
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val density = LocalDensity.current
 
     val bookSettings = uiState.bookSettings
     val pageColors = remember(bookSettings.colorMode, glassColors) {
         resolveReaderPageColors(bookSettings.colorMode, glassColors)
     }
 
+    var measuredViewportWidthDp by remember { mutableFloatStateOf(0f) }
+    var measuredViewportHeightDp by remember { mutableFloatStateOf(0f) }
+
     val pages = remember(
         uiState.flattenedBlocks,
         bookSettings.fontSizeSp,
         bookSettings.pageMarginDp,
-        isLandscape
+        isLandscape,
+        measuredViewportWidthDp,
+        measuredViewportHeightDp
     ) {
         ReaderPaginator.paginate(
             blocks = uiState.flattenedBlocks,
             fontSizeSp = bookSettings.fontSizeSp,
             pageMarginDp = bookSettings.pageMarginDp,
-            isLandscape = isLandscape
+            isLandscape = isLandscape,
+            viewportWidthDp = measuredViewportWidthDp,
+            viewportHeightDp = measuredViewportHeightDp
         )
     }
 
@@ -230,8 +238,13 @@ fun ReaderScreen(
     val pdfPageCount = uiState.document?.pdfPageCount ?: 0
     val isScannedPdf = isPdf && pdfPageCount > 0 && (uiState.document?.totalCharacterCount ?: 0L) < 100L
     val useOriginalPdfPages = isPdf && pdfPageCount > 0 && (isScannedPdf || !uiState.settings.reflowEnabled)
+    var isTransitioningMode by remember { mutableStateOf(false) }
 
     val activity = remember(context) { context.findActivity() }
+    val originalWindowBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness
+            ?: android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    }
     var brightnessLevel by remember(activity) {
         val windowBrightness = activity?.window?.attributes?.screenBrightness
         val initial = if (windowBrightness != null && windowBrightness in 0.05f..1.0f) {
@@ -251,6 +264,16 @@ fun ReaderScreen(
     var reflowZoomScale by remember { mutableFloatStateOf(1f) }
     var reflowPanOffset by remember { mutableStateOf(Offset.Zero) }
 
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.window?.let { window ->
+                val lp = window.attributes
+                lp.screenBrightness = originalWindowBrightness
+                window.attributes = lp
+            }
+        }
+    }
+
     val isDarkPage = pageColors.background.luminance() < 0.5f
     val opaqueChromeBg = if (isDarkPage) Color(0xFF1A1C20) else Color(0xFFF3F4F8)
     val opaqueChromeBorder = pageColors.secondaryText.copy(alpha = 0.24f)
@@ -268,7 +291,7 @@ fun ReaderScreen(
     ReaderScreenOnTimerEffect(
         extraMinutes = uiState.settings.screenOnExtraMinutes,
         interactionKey = lastTouchTick + if (useOriginalPdfPages) {
-            uiState.currentPageIndex
+            uiState.currentPdfPageIndex
         } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
             verticalListState.firstVisibleItemIndex
         } else {
@@ -299,60 +322,69 @@ fun ReaderScreen(
     }
 
     LaunchedEffect(uiState.document, pages, bookSettings.pageFlipStyle, useOriginalPdfPages) {
+        reflowZoomScale = 1f
+        reflowPanOffset = Offset.Zero
         if (useOriginalPdfPages) {
-            pdfExternalTargetPage = uiState.currentPageIndex.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
+            isTransitioningMode = true
+            pdfExternalTargetPage = uiState.currentPdfPageIndex.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
             hasRestoredPosition = true
             return@LaunchedEffect
         }
         val doc = uiState.document
-        if (doc != null && !hasRestoredPosition) {
-            val targetBlock = if (doc.format == BookFormat.PDF && uiState.currentPageIndex > 0) {
-                uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= uiState.currentPageIndex }
-                    .takeIf { it >= 0 }
-                    ?: uiState.initialScrollBlockIndex
-            } else {
-                uiState.initialScrollBlockIndex
-            }.coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
+        isTransitioningMode = true
+        try {
+            if (doc != null && !hasRestoredPosition) {
+                val targetBlock = if (doc.format == BookFormat.PDF && uiState.currentPdfPageIndex > 0) {
+                    uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= uiState.currentPdfPageIndex }
+                        .takeIf { it >= 0 }
+                        ?: uiState.initialScrollBlockIndex
+                } else {
+                    uiState.initialScrollBlockIndex
+                }.coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
 
-            if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
-                if (uiState.flattenedBlocks.isNotEmpty()) {
-                    verticalListState.scrollToItem(targetBlock)
-                }
-            } else {
-                val targetPage = if (doc.format == BookFormat.PDF && uiState.currentPageIndex > 0 && uiState.flattenedBlocks.isNotEmpty()) {
-                    ReaderPaginator.pageIndexForBlockIndex(pages, targetBlock)
+                if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                    if (uiState.flattenedBlocks.isNotEmpty()) {
+                        verticalListState.scrollToItem(targetBlock)
+                    }
                 } else {
-                    ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+                    val targetPage = if (doc.format == BookFormat.PDF && uiState.currentPdfPageIndex > 0 && uiState.flattenedBlocks.isNotEmpty()) {
+                        ReaderPaginator.pageIndexForBlockIndex(pages, targetBlock)
+                    } else {
+                        ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+                    }
+                    if (targetPage in 0 until pages.size) {
+                        pagerState.scrollToPage(targetPage)
+                    }
                 }
-                if (targetPage in 0 until pages.size) {
-                    pagerState.scrollToPage(targetPage)
-                }
-            }
-            hasRestoredPosition = true
-        } else if (hasRestoredPosition && pages.isNotEmpty()) {
-            val exactPdfBlock = if (doc?.format == BookFormat.PDF && uiState.currentPageIndex > 0) {
-                uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= uiState.currentPageIndex }
-                    .takeIf { it >= 0 }
-            } else {
-                null
-            }
-            if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
-                val targetBlock = (exactPdfBlock ?: uiState.flattenedBlocks.indexOfLast {
-                    it.block.startOffset <= uiState.currentOffset
-                }).coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
-                if (uiState.flattenedBlocks.isNotEmpty() && verticalListState.firstVisibleItemIndex != targetBlock) {
-                    verticalListState.scrollToItem(targetBlock)
-                }
-            } else {
-                val clampedPage = (if (exactPdfBlock != null) {
-                    ReaderPaginator.pageIndexForBlockIndex(pages, exactPdfBlock)
+                hasRestoredPosition = true
+            } else if (hasRestoredPosition && pages.isNotEmpty()) {
+                val exactPdfBlock = if (doc?.format == BookFormat.PDF && uiState.currentPdfPageIndex >= 0) {
+                    uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= uiState.currentPdfPageIndex }
+                        .takeIf { it >= 0 }
                 } else {
-                    ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
-                }).coerceIn(0, pages.lastIndex)
-                if (pagerState.currentPage != clampedPage) {
-                    pagerState.scrollToPage(clampedPage)
+                    null
+                }
+                if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                    val targetBlock = (exactPdfBlock ?: uiState.flattenedBlocks.indexOfLast {
+                        it.block.startOffset <= uiState.currentOffset
+                    }.takeIf { it >= 0 } ?: uiState.initialScrollBlockIndex)
+                        .coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
+                    if (uiState.flattenedBlocks.isNotEmpty() && verticalListState.firstVisibleItemIndex != targetBlock) {
+                        verticalListState.scrollToItem(targetBlock)
+                    }
+                } else {
+                    val clampedPage = (if (exactPdfBlock != null) {
+                        ReaderPaginator.pageIndexForBlockIndex(pages, exactPdfBlock)
+                    } else {
+                        ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+                    }).coerceIn(0, pages.lastIndex)
+                    if (pagerState.currentPage != clampedPage) {
+                        pagerState.scrollToPage(clampedPage)
+                    }
                 }
             }
+        } finally {
+            isTransitioningMode = false
         }
     }
 
@@ -363,12 +395,14 @@ fun ReaderScreen(
         snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
             .collect { pageIdx ->
+                if (isTransitioningMode) return@collect
                 val page = pages.getOrNull(pageIdx) ?: return@collect
                 viewModel.onPageChanged(
                     pageIndex = pageIdx,
                     totalPages = pages.size,
                     pageStartOffset = page.startOffset,
-                    isLastPage = pageIdx == pages.lastIndex
+                    isLastPage = pageIdx == pages.lastIndex,
+                    pageEndOffset = page.endOffset
                 )
             }
     }
@@ -377,10 +411,14 @@ fun ReaderScreen(
         if (!hasRestoredPosition || useOriginalPdfPages || bookSettings.pageFlipStyle != PageFlipStyle.VERTICAL) {
             return@LaunchedEffect
         }
-        snapshotFlow { verticalListState.firstVisibleItemIndex }
+        snapshotFlow {
+            val isAtBottom = uiState.flattenedBlocks.isNotEmpty() && !verticalListState.canScrollForward
+            verticalListState.firstVisibleItemIndex to isAtBottom
+        }
             .distinctUntilChanged()
-            .collect { blockIdx ->
-                viewModel.onVisibleBlockChanged(blockIdx)
+            .collect { (blockIdx, isAtBottom) ->
+                if (isTransitioningMode) return@collect
+                viewModel.onVisibleBlockChanged(blockIdx, isAtBottom = isAtBottom)
             }
     }
 
@@ -613,7 +651,6 @@ fun ReaderScreen(
                                 }
                             }
 
-                            val density = LocalDensity.current
                             val edgeTapPx = with(density) { 48.dp.toPx() }
                             val topSafeTapPx = with(density) { 96.dp.toPx() }
                             val bottomSafeTapPx = with(density) { 120.dp.toPx() }
@@ -628,6 +665,14 @@ fun ReaderScreen(
                                     .onSizeChanged {
                                         viewportWidthPx.floatValue = it.width.toFloat()
                                         viewportHeightPx.floatValue = it.height.toFloat()
+                                        val wDp = it.width.toFloat() / density.density
+                                        val hDp = it.height.toFloat() / density.density
+                                        if (kotlin.math.abs(wDp - measuredViewportWidthDp) > 8f ||
+                                            kotlin.math.abs(hDp - measuredViewportHeightDp) > 8f
+                                        ) {
+                                            measuredViewportWidthDp = wDp
+                                            measuredViewportHeightDp = hDp
+                                        }
                                     }
                                     .then(
                                         if (!useOriginalPdfPages) {
@@ -636,12 +681,24 @@ fun ReaderScreen(
                                                 allowVerticalPassThrough = bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL,
                                                 onZoomChange = { newScale, pan ->
                                                     reflowZoomScale = newScale
+                                                    val maxX = if (viewportWidthPx.floatValue > 0f) {
+                                                        (viewportWidthPx.floatValue * (newScale - 1f)) / 2f
+                                                    } else {
+                                                        0f
+                                                    }
+                                                    val maxY = if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                                                        0f
+                                                    } else if (viewportHeightPx.floatValue > 0f) {
+                                                        (viewportHeightPx.floatValue * (newScale - 1f)) / 2f
+                                                    } else {
+                                                        0f
+                                                    }
                                                     reflowPanOffset = if (newScale <= 1.02f) {
                                                         Offset.Zero
                                                     } else {
                                                         Offset(
-                                                            x = (reflowPanOffset.x + pan.x).coerceIn(-800f, 800f),
-                                                            y = (reflowPanOffset.y + pan.y).coerceIn(-800f, 800f)
+                                                            x = (reflowPanOffset.x + pan.x).coerceIn(-maxX, maxX),
+                                                            y = (reflowPanOffset.y + pan.y).coerceIn(-maxY, maxY)
                                                         )
                                                     }
                                                 },
@@ -694,8 +751,7 @@ fun ReaderScreen(
                                     )
                             ) {
                                 if (useOriginalPdfPages) {
-                                    val doc = uiState.document
-                                    val syncedPdfInitialPage = uiState.currentPageIndex
+                                    val syncedPdfInitialPage = uiState.currentPdfPageIndex
                                         .coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
                                     val clipboardManager = LocalClipboardManager.current
                                     PdfPageViewer(
@@ -706,22 +762,45 @@ fun ReaderScreen(
                                         volumeButtonsFlip = bookSettings.volumeButtonsFlip,
                                         tapToTurnPages = uiState.settings.tapToTurnPages,
                                         externalTargetPage = pdfExternalTargetPage,
-                                        onExternalTargetConsumed = { pdfExternalTargetPage = null },
+                                        onExternalTargetConsumed = {
+                                            pdfExternalTargetPage = null
+                                            isTransitioningMode = false
+                                        },
                                         onJumpBackTrack = { fromPage, toPage ->
-                                            viewModel.recordJumpFrom(fromPage, toPage)
+                                            viewModel.recordJumpFrom(fromPage, toPage, isOriginalPdf = true)
                                         },
                                         onPageChanged = { pageIdx ->
-                                            viewModel.onPdfPageChanged(pageIdx, pdfPageCount)
+                                            if (pdfExternalTargetPage == null) {
+                                                viewModel.onPdfPageChanged(pageIdx, pdfPageCount)
+                                            }
                                         },
                                         onTap = viewModel::toggleChrome,
                                         annotations = uiState.annotations,
                                         onHighlightText = { selected ->
-                                            viewModel.saveTextHighlight(selected)
+                                            viewModel.saveTextHighlight(selected, isOriginalPdf = true)
                                             Toast.makeText(context, "Highlighted", Toast.LENGTH_SHORT).show()
                                         },
                                         onHighlightTextWithColor = { selected, color ->
-                                            viewModel.saveTextHighlight(selected, color)
+                                            viewModel.saveTextHighlight(selected, color, isOriginalPdf = true)
                                             Toast.makeText(context, "Highlight saved", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onNote = { selected ->
+                                            val matchedBlock = uiState.flattenedBlocks.firstOrNull {
+                                                it.block.pdfPageIndex == uiState.currentPdfPageIndex &&
+                                                    it.block.text.contains(selected)
+                                            } ?: uiState.flattenedBlocks.firstOrNull {
+                                                it.block.pdfPageIndex == uiState.currentPdfPageIndex
+                                            } ?: ReaderBlockItem(
+                                                id = -1,
+                                                chapterIndex = uiState.document?.chapterAtOffset(uiState.currentOffset)?.orderIndex ?: 0,
+                                                block = DocumentBlock(
+                                                    type = BlockType.PARAGRAPH,
+                                                    text = selected,
+                                                    startOffset = uiState.currentOffset,
+                                                    pdfPageIndex = uiState.currentPdfPageIndex
+                                                )
+                                            )
+                                            viewModel.onRequestHighlight(matchedBlock, initialText = selected)
                                         },
                                         onCopyText = { selected ->
                                             clipboardManager.setText(AnnotatedString(selected))
@@ -812,7 +891,7 @@ fun ReaderScreen(
                                                         PageFlipStyle.VERTICAL -> {
                                                             LazyColumn(
                                                                 state = verticalListState,
-                                                                userScrollEnabled = reflowZoomScale <= 1.05f,
+                                                                userScrollEnabled = true,
                                                                 contentPadding = PaddingValues(
                                                                     horizontal = bookSettings.pageMarginDp.dp,
                                                                     vertical = if (isLandscape) 44.dp else 56.dp
@@ -851,9 +930,27 @@ fun ReaderScreen(
                                         }
                                         val copyAction = reflowSelectionCopy
                                         if (copyAction != null) {
-                                            val extractSelected: () -> String = {
+                                            val systemClipboard = remember(context) {
+                                                context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                            }
+                                            val extractSelected: (preserveClipboard: Boolean) -> String = { preserveClipboard ->
+                                                val previousClip = if (preserveClipboard) {
+                                                    runCatching { systemClipboard?.primaryClip }.getOrNull()
+                                                } else {
+                                                    null
+                                                }
                                                 copyAction()
-                                                clipboardManager.getText()?.text.orEmpty().trim()
+                                                val selected = clipboardManager.getText()?.text.orEmpty().trim()
+                                                if (preserveClipboard && systemClipboard != null) {
+                                                    runCatching {
+                                                        if (previousClip != null) {
+                                                            systemClipboard.setPrimaryClip(previousClip)
+                                                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                                            systemClipboard.clearPrimaryClip()
+                                                        }
+                                                    }
+                                                }
+                                                selected
                                             }
                                             val barHeightPx = with(density) { 58.dp.toPx() }
                                             val gapPx = with(density) { 12.dp.toPx() }
@@ -869,7 +966,7 @@ fun ReaderScreen(
                                             }
                                             TextSelectionActionBar(
                                                 onHighlight = {
-                                                    val text = extractSelected()
+                                                    val text = extractSelected(true)
                                                     customTextToolbar.hide()
                                                     if (text.isNotEmpty()) {
                                                         viewModel.saveTextHighlight(text)
@@ -877,20 +974,37 @@ fun ReaderScreen(
                                                     }
                                                 },
                                                 onHighlightWithColor = { color ->
-                                                    val text = extractSelected()
+                                                    val text = extractSelected(true)
                                                     customTextToolbar.hide()
                                                     if (text.isNotEmpty()) {
                                                         viewModel.saveTextHighlight(text, color)
                                                         Toast.makeText(context, "Highlight saved", Toast.LENGTH_SHORT).show()
                                                     }
                                                 },
+                                                onNote = {
+                                                    val text = extractSelected(true)
+                                                    customTextToolbar.hide()
+                                                    if (text.isNotEmpty()) {
+                                                        val currentBlocks = if (bookSettings.pageFlipStyle == PageFlipStyle.HORIZONTAL) {
+                                                            pages.getOrNull(pagerState.currentPage)?.blocks.orEmpty()
+                                                        } else {
+                                                            uiState.flattenedBlocks.drop(verticalListState.firstVisibleItemIndex).take(8)
+                                                        }
+                                                        val matched = currentBlocks.firstOrNull { it.block.text.contains(text) }
+                                                            ?: uiState.flattenedBlocks.firstOrNull { it.block.text.contains(text) }
+                                                            ?: currentBlocks.firstOrNull()
+                                                        if (matched != null) {
+                                                            viewModel.onRequestHighlight(matched, initialText = text)
+                                                        }
+                                                    }
+                                                },
                                                 onCopy = {
-                                                    extractSelected()
+                                                    extractSelected(false)
                                                     customTextToolbar.hide()
                                                     Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                                                 },
                                                 onDictionary = {
-                                                    val text = extractSelected()
+                                                    val text = extractSelected(true)
                                                     customTextToolbar.hide()
                                                     if (text.isNotEmpty()) {
                                                         viewModel.addWord(text)
@@ -903,7 +1017,7 @@ fun ReaderScreen(
                                                     }
                                                 },
                                                 onWebSearch = {
-                                                    val text = extractSelected()
+                                                    val text = extractSelected(true)
                                                     customTextToolbar.hide()
                                                     if (text.isNotEmpty()) {
                                                         viewModel.suppressNextLeaveHint()
@@ -911,7 +1025,7 @@ fun ReaderScreen(
                                                     }
                                                 },
                                                 onTranslate = {
-                                                    val text = extractSelected()
+                                                    val text = extractSelected(true)
                                                     customTextToolbar.hide()
                                                     if (text.isNotEmpty()) {
                                                         viewModel.suppressNextLeaveHint()
@@ -935,7 +1049,7 @@ fun ReaderScreen(
                             }
 
                             val indicatorCurrentPage = if (useOriginalPdfPages) {
-                                uiState.currentPageIndex
+                                uiState.currentPdfPageIndex
                             } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
                                 ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
                             } else {
@@ -1095,9 +1209,9 @@ fun ReaderScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text(LocalAppStrings.current.notesAndHighlights, color = glassColors.textPrimary) },
+                                text = { Text(LocalAppStrings.current.notesAndHighlights, color = pageColors.text) },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Bookmark, null, tint = glassColors.textPrimary)
+                                    Icon(Icons.Rounded.Bookmark, null, tint = pageColors.text)
                                 },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -1109,7 +1223,7 @@ fun ReaderScreen(
                                     Text(
                                         if (currentBook?.isFavorite == true) "Remove from Favorites"
                                         else "Add to Favorites",
-                                        color = glassColors.textPrimary
+                                        color = pageColors.text
                                     )
                                 },
                                 leadingIcon = {
@@ -1117,8 +1231,8 @@ fun ReaderScreen(
                                         if (currentBook?.isFavorite == true) Icons.Rounded.Star
                                         else Icons.Rounded.StarOutline,
                                         null,
-                                        tint = if (currentBook?.isFavorite == true) glassColors.primaryAccent
-                                        else glassColors.textPrimary
+                                        tint = if (currentBook?.isFavorite == true) pageColors.accent
+                                        else pageColors.text
                                     )
                                 },
                                 enabled = currentBook != null,
@@ -1132,15 +1246,15 @@ fun ReaderScreen(
                                     Text(
                                         if (currentBook?.toRead == true) "Remove from To Read"
                                         else "Add to To Read",
-                                        color = glassColors.textPrimary
+                                        color = pageColors.text
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Rounded.Schedule,
                                         null,
-                                        tint = if (currentBook?.toRead == true) glassColors.primaryAccent
-                                        else glassColors.textPrimary
+                                        tint = if (currentBook?.toRead == true) pageColors.accent
+                                        else pageColors.text
                                     )
                                 },
                                 enabled = currentBook != null,
@@ -1154,15 +1268,15 @@ fun ReaderScreen(
                                     Text(
                                         if (currentBook?.haveRead == true) "Unmark Have Read"
                                         else "Mark Have Read",
-                                        color = glassColors.textPrimary
+                                        color = pageColors.text
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Rounded.DoneAll,
                                         null,
-                                        tint = if (currentBook?.haveRead == true) glassColors.secondaryTint
-                                        else glassColors.textPrimary
+                                        tint = if (currentBook?.haveRead == true) pageColors.accent
+                                        else pageColors.text
                                     )
                                 },
                                 enabled = currentBook != null,
@@ -1172,9 +1286,9 @@ fun ReaderScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Add to Collection", color = glassColors.textPrimary) },
+                                text = { Text("Add to Collection", color = pageColors.text) },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.LibraryBooks, null, tint = glassColors.textPrimary)
+                                    Icon(Icons.Rounded.LibraryBooks, null, tint = pageColors.text)
                                 },
                                 enabled = currentBook != null,
                                 onClick = {
@@ -1198,9 +1312,9 @@ fun ReaderScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text(LocalAppStrings.current.aboutDocument, color = glassColors.textPrimary) },
+                                text = { Text(LocalAppStrings.current.aboutDocument, color = pageColors.text) },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Info, null, tint = glassColors.textPrimary)
+                                    Icon(Icons.Rounded.Info, null, tint = pageColors.text)
                                 },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -1336,6 +1450,11 @@ fun ReaderScreen(
                                         ReaderFontFamily.SANS_SERIF -> "Sans"
                                         ReaderFontFamily.MONOSPACE -> "Mono"
                                     }
+                                    val selectedPillTextColor = if (pageColors.accent.luminance() > 0.5f) {
+                                        Color(0xFF111317)
+                                    } else {
+                                        Color.White
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -1349,7 +1468,7 @@ fun ReaderScreen(
                                             text = label,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (selected) Color.White else pageColors.text
+                                            color = if (selected) selectedPillTextColor else pageColors.text
                                         )
                                     }
                                 }
@@ -1367,7 +1486,7 @@ fun ReaderScreen(
                     pages.size
                 }
                 val scrubberCurrent = if (useOriginalPdfPages) {
-                    uiState.currentPageIndex
+                    uiState.currentPdfPageIndex
                 } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
                     verticalListState.firstVisibleItemIndex
                 } else {
@@ -1392,11 +1511,7 @@ fun ReaderScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL && !useOriginalPdfPages) {
-                                    "${uiState.progressPercent}%"
-                                } else {
-                                    "${scrubberCurrent + 1}/$scrubberTotal"
-                                },
+                                text = "${scrubberCurrent + 1}/$scrubberTotal",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = pageColors.text
@@ -1512,17 +1627,21 @@ fun ReaderScreen(
             visible = uiState.isTocVisible,
             chapters = uiState.chapterProgressList,
             onSelectChapter = { chapter ->
-                val targetBlockIndex = viewModel.jumpToChapter(chapter)
+                val targetBlockIndex = viewModel.jumpToChapter(chapter, isOriginalPdf = useOriginalPdfPages)
                 if (targetBlockIndex != null) {
                     if (useOriginalPdfPages && pdfPageCount > 0) {
-                        val docTotal = uiState.document?.totalCharacterCount ?: 0L
-                        val targetPdfPage = if (docTotal > 0L) {
-                            ((chapter.startOffset.toDouble() / docTotal.toDouble()) * (pdfPageCount - 1))
-                                .toInt()
-                                .coerceIn(0, pdfPageCount - 1)
-                        } else {
-                            0
-                        }
+                        val targetPdfPage = chapter.blocks.firstNotNullOfOrNull { it.pdfPageIndex }
+                            ?.coerceIn(0, pdfPageCount - 1)
+                            ?: run {
+                                val docTotal = uiState.document?.totalCharacterCount ?: 0L
+                                if (docTotal > 0L) {
+                                    ((chapter.startOffset.toDouble() / docTotal.toDouble()) * (pdfPageCount - 1))
+                                        .toInt()
+                                        .coerceIn(0, pdfPageCount - 1)
+                                } else {
+                                    0
+                                }
+                            }
                         pdfExternalTargetPage = targetPdfPage
                     } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
                         coroutineScope.launch {
@@ -1543,21 +1662,59 @@ fun ReaderScreen(
             visible = isAnnotationsVisible,
             annotations = uiState.annotations,
             onSelectAnnotation = { annotation ->
-                val targetOffset = parseAnnotationOffset(annotation.position)
-                if (targetOffset != null) {
-                    if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
-                        val targetBlock = uiState.flattenedBlocks.indexOfLast {
-                            it.block.startOffset <= targetOffset
-                        }.coerceAtLeast(0)
-                        if (uiState.flattenedBlocks.isNotEmpty()) {
-                            coroutineScope.launch {
-                                verticalListState.scrollToItem(targetBlock)
+                if (useOriginalPdfPages && pdfPageCount > 0) {
+                    val explicitPdfPage = annotation.position
+                        .takeIf { it.startsWith("pdf_page:") }
+                        ?.removePrefix("pdf_page:")
+                        ?.toIntOrNull()
+                    val targetPdfPage = explicitPdfPage?.coerceIn(0, pdfPageCount - 1)
+                        ?: run {
+                            val targetOffset = parseAnnotationOffset(annotation.position)
+                            val matchedPdf = targetOffset?.let { off ->
+                                uiState.flattenedBlocks.lastOrNull {
+                                    it.block.startOffset <= off && it.block.pdfPageIndex != null
+                                }?.block?.pdfPageIndex
                             }
+                            matchedPdf?.coerceIn(0, pdfPageCount - 1)
+                                ?: targetOffset?.let { off ->
+                                    val docTotal = uiState.document?.totalCharacterCount ?: 0L
+                                    if (docTotal > 0L) {
+                                        ((off.toDouble() / docTotal.toDouble()) * (pdfPageCount - 1))
+                                            .toInt()
+                                            .coerceIn(0, pdfPageCount - 1)
+                                    } else {
+                                        null
+                                    }
+                                }
                         }
-                    } else {
-                        val targetPage = ReaderPaginator.pageIndexForOffset(pages, targetOffset)
-                        coroutineScope.launch {
-                            pagerState.scrollToPage(targetPage)
+                    if (targetPdfPage != null) {
+                        viewModel.recordJumpFrom(uiState.currentPdfPageIndex, targetPdfPage, isOriginalPdf = true)
+                        pdfExternalTargetPage = targetPdfPage
+                    }
+                } else {
+                    val explicitPdfPage = annotation.position
+                        .takeIf { it.startsWith("pdf_page:") }
+                        ?.removePrefix("pdf_page:")
+                        ?.toIntOrNull()
+                    val targetOffset = parseAnnotationOffset(annotation.position)
+                        ?: explicitPdfPage?.let { pdfPg ->
+                            uiState.flattenedBlocks.firstOrNull { (it.block.pdfPageIndex ?: -1) >= pdfPg }?.block?.startOffset
+                        }
+                    if (targetOffset != null) {
+                        if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                            val targetBlock = uiState.flattenedBlocks.indexOfLast {
+                                it.block.startOffset <= targetOffset
+                            }.coerceAtLeast(0)
+                            if (uiState.flattenedBlocks.isNotEmpty()) {
+                                coroutineScope.launch {
+                                    verticalListState.scrollToItem(targetBlock)
+                                }
+                            }
+                        } else {
+                            val targetPage = ReaderPaginator.pageIndexForOffset(pages, targetOffset)
+                            coroutineScope.launch {
+                                pagerState.scrollToPage(targetPage)
+                            }
                         }
                     }
                 }
@@ -1597,13 +1754,32 @@ fun ReaderScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = glassColors.primaryAccent,
                             modifier = Modifier.clickable {
+                                val returnIsPdf = uiState.jumpReturnIsPdf
                                 val target = viewModel.consumeJumpReturnPage() ?: return@clickable
                                 if (useOriginalPdfPages) {
-                                    pdfExternalTargetPage = target
+                                    val pdfTarget = if (returnIsPdf) {
+                                        target.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
+                                    } else {
+                                        uiState.currentPdfPageIndex.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
+                                    }
+                                    pdfExternalTargetPage = pdfTarget
                                 } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
-                                    coroutineScope.launch { verticalListState.scrollToItem(target) }
+                                    val maxIdx = (uiState.flattenedBlocks.size - 1).coerceAtLeast(0)
+                                    val blockTarget = if (returnIsPdf) {
+                                        uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= target }
+                                            .takeIf { it >= 0 } ?: 0
+                                    } else {
+                                        target
+                                    }.coerceIn(0, maxIdx)
+                                    coroutineScope.launch { verticalListState.scrollToItem(blockTarget) }
                                 } else {
-                                    coroutineScope.launch { pagerState.scrollToPage(target) }
+                                    val pageTarget = if (returnIsPdf) {
+                                        val blk = uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= target }
+                                        if (blk >= 0) ReaderPaginator.pageIndexForBlockIndex(pages, blk) else 0
+                                    } else {
+                                        target
+                                    }.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                                    coroutineScope.launch { pagerState.scrollToPage(pageTarget) }
                                 }
                             }
                         )
@@ -1648,12 +1824,24 @@ fun ReaderScreen(
         )
 
         if (uiState.isAboutDialogVisible) {
+            val aboutCurrentPage = if (useOriginalPdfPages) {
+                uiState.currentPdfPageIndex
+            } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+            } else {
+                pagerState.currentPage
+            }
+            val aboutTotalPages = if (useOriginalPdfPages) {
+                pdfPageCount.coerceAtLeast(1)
+            } else {
+                pages.size.coerceAtLeast(1)
+            }
             AboutDocumentDialog(
                 book = uiState.book,
                 fallbackTitle = uiState.document?.title.orEmpty(),
                 chapterCount = uiState.document?.chapters?.size ?: 0,
-                currentPage = pagerState.currentPage,
-                totalPages = pages.size,
+                currentPage = aboutCurrentPage,
+                totalPages = aboutTotalPages,
                 progressPercent = uiState.progressPercent,
                 onDismiss = viewModel::dismissAboutDialog
             )
@@ -1683,6 +1871,7 @@ fun ReaderScreen(
         uiState.selectedBlockForHighlight?.let { targetItem ->
             HighlightAnnotationDialog(
                 blockText = targetItem.block.text,
+                initialText = uiState.highlightInitialText,
                 translatorBaseUrl = uiState.settings.translatorBaseUrl,
                 useExternalDictionaryApp = uiState.settings.useExternalDictionaryApp,
                 onAddToDictionary = { word -> viewModel.addWord(word) },
@@ -1829,17 +2018,41 @@ private fun ReaderBlockView(
                     1
                 )
             }
-            // Apply saved highlight annotations overlapping this block
+            // Apply saved highlight annotations scoped to this block's position range
+            val blockStart = block.startOffset
+            val blockEnd = blockStart + block.text.length
             for (annotation in annotations) {
                 if (annotation.position.startsWith("bookmark:")) continue
-                val idx = block.text.indexOf(annotation.highlightedText)
-                if (idx >= 0) {
-                    val end = (idx + annotation.highlightedText.length).coerceAtMost(block.text.length)
-                    addStyle(
-                        SpanStyle(background = Color(annotation.color.argbHex).copy(alpha = 0.35f)),
-                        idx,
-                        end
-                    )
+                if (annotation.position.startsWith("pdf_page:")) {
+                    val pdfPage = annotation.position.removePrefix("pdf_page:").toIntOrNull()
+                    if (pdfPage != null && block.pdfPageIndex != null && block.pdfPageIndex != pdfPage) {
+                        continue
+                    }
+                    val idx = block.text.indexOf(annotation.highlightedText)
+                    if (idx >= 0) {
+                        val end = (idx + annotation.highlightedText.length).coerceAtMost(block.text.length)
+                        addStyle(
+                            SpanStyle(background = Color(annotation.color.argbHex).copy(alpha = 0.35f)),
+                            idx,
+                            end
+                        )
+                    }
+                    continue
+                }
+                val sepIdx = annotation.position.indexOf(':')
+                val annStart = if (sepIdx > 0) annotation.position.substring(0, sepIdx).toLongOrNull() else null
+                val annEnd = if (sepIdx > 0) annotation.position.substring(sepIdx + 1).toLongOrNull() else null
+                if (annStart != null && annEnd != null && annEnd > annStart) {
+                    if (annEnd <= blockStart || annStart >= blockEnd) continue
+                    val localStart = (annStart - blockStart).toInt().coerceIn(0, block.text.length)
+                    val localEnd = (annEnd - blockStart).toInt().coerceIn(localStart, block.text.length)
+                    if (localStart < localEnd) {
+                        addStyle(
+                            SpanStyle(background = Color(annotation.color.argbHex).copy(alpha = 0.35f)),
+                            localStart,
+                            localEnd
+                        )
+                    }
                 }
             }
         }
@@ -2097,6 +2310,7 @@ private fun ReaderTableBlockView(
 @Composable
 private fun HighlightAnnotationDialog(
     blockText: String,
+    initialText: String? = null,
     translatorBaseUrl: String,
     useExternalDictionaryApp: Boolean,
     onAddToDictionary: (String) -> Unit,
@@ -2106,7 +2320,9 @@ private fun HighlightAnnotationDialog(
 ) {
     val glassColors = LocalGlassColors.current
     val context = LocalContext.current
-    var selectedText by remember(blockText) { mutableStateOf(blockText.take(240)) }
+    var selectedText by remember(blockText, initialText) {
+        mutableStateOf((initialText?.takeIf { it.isNotBlank() } ?: blockText).take(240))
+    }
     var noteText by remember { mutableStateOf("") }
     var selectedColor by remember { mutableStateOf(AnnotationColor.YELLOW) }
 
@@ -2346,6 +2562,10 @@ private fun AnnotationsOverlay(
         Color.White.copy(alpha = 0.06f)
     } else {
         Color.Black.copy(alpha = 0.04f)
+    }
+
+    BackHandler(enabled = visible) {
+        onDismiss()
     }
 
     AnimatedVisibility(

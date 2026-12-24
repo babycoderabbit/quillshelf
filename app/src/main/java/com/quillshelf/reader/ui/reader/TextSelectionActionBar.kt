@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Translate
@@ -56,7 +57,8 @@ fun TextSelectionActionBar(
     onTranslate: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    onHighlightWithColor: ((AnnotationColor) -> Unit)? = null
+    onHighlightWithColor: ((AnnotationColor) -> Unit)? = null,
+    onNote: (() -> Unit)? = null
 ) {
     var showColorPicker by remember { mutableStateOf(false) }
 
@@ -117,6 +119,14 @@ fun TextSelectionActionBar(
                         }
                     }
                 )
+                if (onNote != null) {
+                    SelectionDivider()
+                    SelectionActionItem(
+                        icon = Icons.Rounded.EditNote,
+                        label = "Note",
+                        onClick = onNote
+                    )
+                }
                 SelectionDivider()
                 SelectionActionItem(
                     icon = Icons.Rounded.ContentCopy,

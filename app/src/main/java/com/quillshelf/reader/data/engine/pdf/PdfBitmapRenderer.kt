@@ -54,6 +54,113 @@ object PdfBitmapRenderer {
     private val linksCache = LruCache<String, List<PdfPageLink>>(128)
     private val wordsCache = LruCache<String, List<PdfPageWord>>(64)
 
+    private val handleLock = Any()
+    private var activeFilePath: String? = null
+    private var cachedTempFile: File? = null
+    private var cachedPfd: ParcelFileDescriptor? = null
+    private var cachedRenderer: PdfRenderer? = null
+    private var cachedFitzDoc: FitzDocument? = null
+    private var cachedLocalPath: String? = null
+
+    /**
+     * Normalizes a `file://` URI or plain filesystem path to a real path string.
+     * Returns null for `content://` URIs.
+     */
+    internal fun normalizePlainPath(rawPath: String): String? {
+        return when {
+            rawPath.startsWith("content://", ignoreCase = true) -> null
+            rawPath.startsWith("file:", ignoreCase = true) -> Uri.parse(rawPath).path
+            else -> rawPath
+        }
+    }
+
+    /**
+     * Returns a readable local [File] for [filePath], caching `content://` URIs in a single
+     * active temp file under `context.cacheDir/pdf_cache` so large PDFs are never loaded into RAM.
+     */
+    internal fun getOrCacheLocalFile(context: Context, filePath: String): File? {
+        synchronized(handleLock) {
+            switchActiveFileIfNeededLocked(filePath)
+            val existingLocal = cachedLocalPath?.let { File(it) }
+            if (existingLocal != null && existingLocal.exists() && existingLocal.canRead() && existingLocal.length() > 0L) {
+                return existingLocal
+            }
+
+            val plain = normalizePlainPath(filePath)
+            val resolvedFile = if (plain != null) {
+                val f = File(plain)
+                if (f.exists() && f.canRead()) f else null
+            } else {
+                val cacheDir = File(context.cacheDir, "pdf_cache").apply { mkdirs() }
+                val safeName = "active_${filePath.hashCode().toUInt().toString(16)}.pdf"
+                val tempFile = File(cacheDir, safeName)
+                val copied = runCatching {
+                    context.contentResolver.openInputStream(Uri.parse(filePath))?.use { input ->
+                        tempFile.outputStream().use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        }
+                    } != null && tempFile.exists() && tempFile.length() > 0L
+                }.getOrDefault(false)
+                if (copied) {
+                    cachedTempFile = tempFile
+                    tempFile
+                } else {
+                    runCatching { tempFile.delete() }
+                    null
+                }
+            }
+
+            cachedLocalPath = resolvedFile?.absolutePath
+            return resolvedFile
+        }
+    }
+
+    private fun switchActiveFileIfNeededLocked(filePath: String) {
+        if (activeFilePath == filePath) return
+        runCatching { cachedRenderer?.close() }
+        cachedRenderer = null
+        runCatching { cachedPfd?.close() }
+        cachedPfd = null
+        runCatching { cachedFitzDoc?.destroy() }
+        cachedFitzDoc = null
+        cachedTempFile?.let { oldTemp ->
+            runCatching { oldTemp.delete() }
+        }
+        cachedTempFile = null
+        cachedLocalPath = null
+        activeFilePath = filePath
+    }
+
+    private fun getOrOpenRendererLocked(context: Context, filePath: String): PdfRenderer? {
+        switchActiveFileIfNeededLocked(filePath)
+        cachedRenderer?.let { return it }
+        val localFile = getOrCacheLocalFile(context, filePath) ?: return null
+        return runCatching {
+            val pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            val renderer = PdfRenderer(pfd)
+            cachedPfd = pfd
+            cachedRenderer = renderer
+            renderer
+        }.getOrElse {
+            runCatching { cachedRenderer?.close() }
+            runCatching { cachedPfd?.close() }
+            cachedRenderer = null
+            cachedPfd = null
+            null
+        }
+    }
+
+    private fun getOrOpenFitzDocLocked(context: Context, filePath: String): FitzDocument? {
+        switchActiveFileIfNeededLocked(filePath)
+        cachedFitzDoc?.let { return it }
+        val localFile = getOrCacheLocalFile(context, filePath) ?: return null
+        return runCatching {
+            val doc = FitzDocument.openDocument(localFile.absolutePath)
+            cachedFitzDoc = doc
+            doc
+        }.getOrNull()
+    }
+
     suspend fun renderPage(
         context: Context,
         filePath: String,
@@ -67,37 +174,36 @@ object PdfBitmapRenderer {
             if (!cached.isRecycled) return@withContext cached
         }
 
-        runCatching {
-            openFileDescriptor(context, filePath)?.use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
-                    if (pageIndex !in 0 until renderer.pageCount) return@withContext null
-                    renderer.openPage(pageIndex).use { page ->
-                        val aspect = if (page.width > 0) {
-                            page.height.toFloat() / page.width.toFloat()
-                        } else {
-                            1.414f
-                        }
-                        val targetHeight = (safeWidth * aspect).toInt().coerceIn(1, 4096)
-                        val bitmap = Bitmap.createBitmap(safeWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                        Canvas(bitmap).drawColor(Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmapCache.put(cacheKey, bitmap)
-                        bitmap
+        synchronized(handleLock) {
+            runCatching {
+                val renderer = getOrOpenRendererLocked(context, filePath) ?: return@synchronized null
+                if (pageIndex !in 0 until renderer.pageCount) return@synchronized null
+                renderer.openPage(pageIndex).use { page ->
+                    val aspect = if (page.width > 0) {
+                        page.height.toFloat() / page.width.toFloat()
+                    } else {
+                        1.414f
                     }
+                    val targetHeight = (safeWidth * aspect).toInt().coerceIn(1, 4096)
+                    val bitmap = Bitmap.createBitmap(safeWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                    Canvas(bitmap).drawColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmapCache.put(cacheKey, bitmap)
+                    bitmap
                 }
-            }
-        }.getOrNull()
+            }.getOrNull()
+        }
     }
 
     suspend fun getPageCount(
         context: Context,
         filePath: String
     ): Int = withContext(Dispatchers.IO) {
-        runCatching {
-            openFileDescriptor(context, filePath)?.use { pfd ->
-                PdfRenderer(pfd).use { it.pageCount }
-            } ?: 0
-        }.getOrDefault(0)
+        synchronized(handleLock) {
+            runCatching {
+                getOrOpenRendererLocked(context, filePath)?.pageCount ?: 0
+            }.getOrDefault(0)
+        }
     }
 
     suspend fun getPageLinks(
@@ -109,15 +215,9 @@ object PdfBitmapRenderer {
         val cacheKey = "$filePath#links#$pageIndex"
         linksCache.get(cacheKey)?.let { return@withContext it }
 
-        val extracted = runCatching {
-            val pdfDoc = if (filePath.startsWith("content://")) {
-                val bytes = context.contentResolver.openInputStream(Uri.parse(filePath))?.use { it.readBytes() }
-                    ?: return@runCatching emptyList()
-                FitzDocument.openDocument(bytes, "application/pdf")
-            } else {
-                FitzDocument.openDocument(filePath)
-            }
-            try {
+        val extracted = synchronized(handleLock) {
+            runCatching {
+                val pdfDoc = getOrOpenFitzDocLocked(context, filePath) ?: return@runCatching emptyList()
                 if (pageIndex >= pdfDoc.countPages()) return@runCatching emptyList()
                 val page = pdfDoc.loadPage(pageIndex)
                 try {
@@ -164,10 +264,8 @@ object PdfBitmapRenderer {
                 } finally {
                     page.destroy()
                 }
-            } finally {
-                pdfDoc.destroy()
-            }
-        }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList())
+        }
 
         linksCache.put(cacheKey, extracted)
         extracted
@@ -210,15 +308,9 @@ object PdfBitmapRenderer {
         val cacheKey = "$filePath#words#$pageIndex"
         wordsCache.get(cacheKey)?.let { return@withContext it }
 
-        val extracted = runCatching {
-            val pdfDoc = if (filePath.startsWith("content://")) {
-                val bytes = context.contentResolver.openInputStream(Uri.parse(filePath))?.use { it.readBytes() }
-                    ?: return@runCatching emptyList()
-                FitzDocument.openDocument(bytes, "application/pdf")
-            } else {
-                FitzDocument.openDocument(filePath)
-            }
-            try {
+        val extracted = synchronized(handleLock) {
+            runCatching {
+                val pdfDoc = getOrOpenFitzDocLocked(context, filePath) ?: return@runCatching emptyList()
                 if (pageIndex >= pdfDoc.countPages()) return@runCatching emptyList()
                 val page = pdfDoc.loadPage(pageIndex)
                 val stext = page.toStructuredText()
@@ -294,25 +386,10 @@ object PdfBitmapRenderer {
                     stext.destroy()
                     page.destroy()
                 }
-            } finally {
-                pdfDoc.destroy()
-            }
-        }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList())
+        }
 
         wordsCache.put(cacheKey, extracted)
         extracted
-    }
-
-    private fun openFileDescriptor(context: Context, filePath: String): ParcelFileDescriptor? {
-        return if (filePath.startsWith("content://")) {
-            context.contentResolver.openFileDescriptor(Uri.parse(filePath), "r")
-        } else {
-            val file = File(filePath)
-            if (file.exists() && file.canRead()) {
-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            } else {
-                null
-            }
-        }
     }
 }

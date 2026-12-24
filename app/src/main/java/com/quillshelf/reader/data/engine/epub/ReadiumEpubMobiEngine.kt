@@ -190,6 +190,18 @@ class ReadiumEpubMobiEngine @Inject constructor(
     }
 
     private fun normalizeHref(href: String): String {
-        return href.substringBefore('#').trimStart('/')
+        val rawPath = href.substringBefore('#').substringBefore('?')
+        val decoded = runCatching {
+            java.net.URLDecoder.decode(rawPath.replace("+", "%2B"), "UTF-8")
+        }.getOrDefault(rawPath)
+        val segments = mutableListOf<String>()
+        for (part in decoded.replace('\\', '/').split('/')) {
+            when (part) {
+                "", "." -> Unit
+                ".." -> if (segments.isNotEmpty()) segments.removeAt(segments.lastIndex)
+                else -> segments.add(part)
+            }
+        }
+        return segments.joinToString("/")
     }
 }

@@ -9,6 +9,7 @@ data class StyledTextRun(
     val headingLevel: Int? = null,
     val pageIndex: Int = 0,
     val isParagraphBreak: Boolean = false,
+    val isSoftLineBreak: Boolean = false,
     val tableRows: List<List<String>>? = null,
     val imagePageIndex: Int? = null,
     val imageCropRect: List<Float>? = null

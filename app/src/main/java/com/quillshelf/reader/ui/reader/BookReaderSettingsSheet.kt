@@ -437,9 +437,18 @@ fun BookReaderSettingsSheet(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(22.dp))
                                         .background(nestedGroupBg)
+                                        .alpha(if (reflowOnlyDim) 0.58f else 1f)
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    if (reflowOnlyDim) {
+                                        Text(
+                                            text = "Applies in Reflowed Text mode",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = glassColors.primaryAccent
+                                        )
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,

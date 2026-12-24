@@ -22,11 +22,22 @@ object HtmlToBlocksConverter {
         val blocks = mutableListOf<DocumentBlock>()
         val buffer = StringBuilder()
         val spans = mutableListOf<TextSpan>()
+        val blockTypeStack = ArrayDeque<BlockType>()
         var currentBlockType = BlockType.PARAGRAPH
         var boldDepth = 0
         var italicDepth = 0
         var codeDepth = 0
         var currentOffset = initialOffset
+
+        fun effectiveBlockType(): BlockType {
+            return when (currentBlockType) {
+                BlockType.HEADING_1,
+                BlockType.HEADING_2,
+                BlockType.HEADING_3,
+                BlockType.CODE_BLOCK -> currentBlockType
+                else -> blockTypeStack.lastOrNull() ?: currentBlockType
+            }
+        }
 
         fun flushBlock() {
             val raw = buffer.toString()
@@ -46,7 +57,7 @@ object HtmlToBlocksConverter {
 
             blocks.add(
                 DocumentBlock(
-                    type = currentBlockType,
+                    type = effectiveBlockType(),
                     text = finalText,
                     spans = adjustedSpans,
                     startOffset = currentOffset
@@ -74,31 +85,59 @@ object HtmlToBlocksConverter {
                 when (tagName) {
                     "p", "div", "section", "article" -> {
                         flushBlock()
-                        if (!isClosing) currentBlockType = BlockType.PARAGRAPH
+                        if (!isClosing && blockTypeStack.isEmpty()) {
+                            currentBlockType = BlockType.PARAGRAPH
+                        } else if (!isClosing) {
+                            currentBlockType = blockTypeStack.last()
+                        }
                     }
                     "h1" -> {
                         flushBlock()
-                        currentBlockType = if (isClosing) BlockType.PARAGRAPH else BlockType.HEADING_1
+                        currentBlockType = if (isClosing) (blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH) else BlockType.HEADING_1
                     }
                     "h2" -> {
                         flushBlock()
-                        currentBlockType = if (isClosing) BlockType.PARAGRAPH else BlockType.HEADING_2
+                        currentBlockType = if (isClosing) (blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH) else BlockType.HEADING_2
                     }
                     "h3", "h4", "h5", "h6" -> {
                         flushBlock()
-                        currentBlockType = if (isClosing) BlockType.PARAGRAPH else BlockType.HEADING_3
+                        currentBlockType = if (isClosing) (blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH) else BlockType.HEADING_3
                     }
                     "li" -> {
                         flushBlock()
-                        currentBlockType = if (isClosing) BlockType.PARAGRAPH else BlockType.LIST_ITEM
+                        if (isClosing) {
+                            if (blockTypeStack.lastOrNull() == BlockType.LIST_ITEM) {
+                                blockTypeStack.removeLast()
+                            }
+                            currentBlockType = blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH
+                        } else {
+                            blockTypeStack.addLast(BlockType.LIST_ITEM)
+                            currentBlockType = BlockType.LIST_ITEM
+                        }
                     }
                     "blockquote" -> {
                         flushBlock()
-                        currentBlockType = if (isClosing) BlockType.PARAGRAPH else BlockType.BLOCKQUOTE
+                        if (isClosing) {
+                            if (blockTypeStack.lastOrNull() == BlockType.BLOCKQUOTE) {
+                                blockTypeStack.removeLast()
+                            }
+                            currentBlockType = blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH
+                        } else {
+                            blockTypeStack.addLast(BlockType.BLOCKQUOTE)
+                            currentBlockType = BlockType.BLOCKQUOTE
+                        }
                     }
                     "pre" -> {
                         flushBlock()
-                        currentBlockType = if (isClosing) BlockType.PARAGRAPH else BlockType.CODE_BLOCK
+                        if (isClosing) {
+                            if (blockTypeStack.lastOrNull() == BlockType.CODE_BLOCK) {
+                                blockTypeStack.removeLast()
+                            }
+                            currentBlockType = blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH
+                        } else {
+                            blockTypeStack.addLast(BlockType.CODE_BLOCK)
+                            currentBlockType = BlockType.CODE_BLOCK
+                        }
                     }
                     "br", "hr" -> {
                         if (buffer.isNotEmpty() && !buffer.endsWith("\n")) {
@@ -117,7 +156,7 @@ object HtmlToBlocksConverter {
                 }
             } else if (text != null) {
                 val decoded = decodeEntities(text)
-                val normalized = if (currentBlockType == BlockType.CODE_BLOCK) {
+                val normalized = if (effectiveBlockType() == BlockType.CODE_BLOCK) {
                     decoded
                 } else {
                     decoded.replace(Regex("\\s+"), " ")
@@ -151,8 +190,10 @@ object HtmlToBlocksConverter {
         return blocks
     }
 
+    private val NUMERIC_ENTITY_REGEX = Regex("&#(?:[xX]([0-9a-fA-F]+)|(\\d+));")
+
     private fun decodeEntities(input: String): String {
-        return input
+        val namedDecoded = input
             .replace("&nbsp;", " ")
             .replace("&amp;", "&")
             .replace("&lt;", "<")
@@ -167,5 +208,29 @@ object HtmlToBlocksConverter {
             .replace("&rsquo;", "’")
             .replace("&ldquo;", "“")
             .replace("&rdquo;", "”")
+            .replace("&copy;", "©")
+            .replace("&reg;", "®")
+            .replace("&trade;", "™")
+            .replace("&times;", "×")
+            .replace("&divide;", "÷")
+            .replace("&frac12;", "½")
+            .replace("&frac14;", "¼")
+            .replace("&frac34;", "¾")
+        if (!namedDecoded.contains("&#")) return namedDecoded
+        return NUMERIC_ENTITY_REGEX.replace(namedDecoded) { match ->
+            val hex = match.groups[1]?.value
+            val dec = match.groups[2]?.value
+            val codePoint = when {
+                hex != null -> hex.toIntOrNull(16)
+                dec != null -> dec.toIntOrNull(10)
+                else -> null
+            }
+            when {
+                codePoint == null -> match.value
+                codePoint == 0x00A0 -> " "
+                Character.isValidCodePoint(codePoint) -> String(Character.toChars(codePoint))
+                else -> match.value
+            }
+        }
     }
 }

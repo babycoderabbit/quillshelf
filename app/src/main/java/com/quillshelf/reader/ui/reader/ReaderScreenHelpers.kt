@@ -9,7 +9,10 @@ import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -112,11 +115,16 @@ fun ReaderScreenOnTimerEffect(extraMinutes: Int, interactionKey: Int) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val window = remember(context) { context.findActivity()?.window }
+    var resumeTick by remember { mutableIntStateOf(0) }
 
     DisposableEffect(window, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> resumeTick++
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -126,7 +134,7 @@ fun ReaderScreenOnTimerEffect(extraMinutes: Int, interactionKey: Int) {
         }
     }
 
-    LaunchedEffect(window, extraMinutes, interactionKey) {
+    LaunchedEffect(window, extraMinutes, interactionKey, resumeTick) {
         if (window == null || extraMinutes <= 0) {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             return@LaunchedEffect

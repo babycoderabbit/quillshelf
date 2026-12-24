@@ -1,5 +1,6 @@
 package com.quillshelf.reader.ui.reader
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -70,6 +71,10 @@ fun TocOverlay(
         Color.White.copy(alpha = 0.06f)
     } else {
         Color.Black.copy(alpha = 0.04f)
+    }
+
+    BackHandler(enabled = visible) {
+        onDismiss()
     }
 
     AnimatedVisibility(

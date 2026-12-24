@@ -20,7 +20,9 @@ object ReaderPaginator {
         blocks: List<ReaderBlockItem>,
         fontSizeSp: Float,
         pageMarginDp: Int,
-        isLandscape: Boolean
+        isLandscape: Boolean,
+        viewportWidthDp: Float = 0f,
+        viewportHeightDp: Float = 0f
     ): List<ReaderPage> {
         if (blocks.isEmpty()) {
             return listOf(
@@ -33,12 +35,27 @@ object ReaderPaginator {
             )
         }
 
-        val scaleFactor = (17f / fontSizeSp.coerceIn(12f, 28f))
-        val marginFactor = (20f / pageMarginDp.coerceIn(8, 48).toFloat()).coerceIn(0.65f, 1.25f)
-        val orientationFactor = if (isLandscape) 0.72f else 1.0f
-        val charBudget = (1550f * scaleFactor * marginFactor * orientationFactor)
-            .roundToInt()
-            .coerceIn(320, 3200)
+        val safeFontSp = fontSizeSp.coerceIn(12f, 28f)
+        val safeMarginDp = pageMarginDp.coerceIn(8, 48).toFloat()
+        val charBudget = if (viewportWidthDp > 100f && viewportHeightDp > 100f) {
+            val usableWidth = (viewportWidthDp.coerceAtMost(720f) - safeMarginDp * 2f).coerceAtLeast(140f)
+            val verticalPadding = if (isLandscape) 88f else 112f
+            val usableHeight = (viewportHeightDp - verticalPadding).coerceAtLeast(180f)
+            val avgCharWidth = safeFontSp * 0.52f
+            val lineHeight = safeFontSp * 1.60f
+            val charsPerLine = (usableWidth / avgCharWidth).coerceAtLeast(18f)
+            val linesPerPage = (usableHeight / lineHeight).coerceAtLeast(6f)
+            (charsPerLine * linesPerPage * 0.88f)
+                .roundToInt()
+                .coerceIn(280, 4000)
+        } else {
+            val scaleFactor = (17f / safeFontSp)
+            val marginFactor = (20f / safeMarginDp).coerceIn(0.65f, 1.25f)
+            val orientationFactor = if (isLandscape) 0.72f else 1.0f
+            (1550f * scaleFactor * marginFactor * orientationFactor)
+                .roundToInt()
+                .coerceIn(320, 3200)
+        }
 
         val pages = mutableListOf<ReaderPage>()
         var currentBlocks = mutableListOf<ReaderBlockItem>()
