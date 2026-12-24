@@ -98,12 +98,10 @@ object ReflowEngine {
             isHeadingStyle = false
             headingLevel = null
             hasContent = false
-            sawSoftLineBreak = false
         }
 
         for (run in runs) {
             if (run.isSoftLineBreak) {
-                sawSoftLineBreak = true
                 continue
             }
             if (run.tableRows != null) {
