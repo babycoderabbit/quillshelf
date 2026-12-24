@@ -134,8 +134,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -233,11 +235,15 @@ fun ReaderScreen(
     )
     val verticalListState = rememberLazyListState()
     var pdfExternalTargetPage by remember { mutableStateOf<Int?>(null) }
+    var docxExternalTargetFraction by remember { mutableStateOf<Float?>(null) }
 
     val isPdf = uiState.book?.format == BookFormat.PDF
+    val isDocx = uiState.book?.format == BookFormat.DOCX
     val pdfPageCount = uiState.document?.pdfPageCount ?: 0
     val isScannedPdf = isPdf && pdfPageCount > 0 && (uiState.document?.totalCharacterCount ?: 0L) < 100L
     val useOriginalPdfPages = isPdf && pdfPageCount > 0 && (isScannedPdf || !uiState.settings.reflowEnabled)
+    val useOriginalDocx = isDocx && !uiState.settings.docxReflowEnabled
+    var previousUseOriginalPdfPages by remember(uiState.document?.bookId) { mutableStateOf(useOriginalPdfPages) }
     var isTransitioningMode by remember { mutableStateOf(false) }
 
     val activity = remember(context) { context.findActivity() }
@@ -278,6 +284,23 @@ fun ReaderScreen(
     val opaqueChromeBg = if (isDarkPage) Color(0xFF1A1C20) else Color(0xFFF3F4F8)
     val opaqueChromeBorder = pageColors.secondaryText.copy(alpha = 0.24f)
 
+    val currentView = LocalView.current
+    DisposableEffect(isDarkPage, glassColors.isDark) {
+        val window = activity?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, currentView)
+            controller.isAppearanceLightStatusBars = !isDarkPage
+            controller.isAppearanceLightNavigationBars = !isDarkPage
+        }
+        onDispose {
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, currentView)
+                controller.isAppearanceLightStatusBars = !glassColors.isDark
+                controller.isAppearanceLightNavigationBars = !glassColors.isDark
+            }
+        }
+    }
+
     FullScreenImmersiveEffect(enabled = uiState.settings.fullScreenReading)
     ReaderOrientationEffect(orientation = uiState.settings.readerOrientation)
 
@@ -290,7 +313,9 @@ fun ReaderScreen(
     var lastTouchTick by remember { mutableIntStateOf(0) }
     ReaderScreenOnTimerEffect(
         extraMinutes = uiState.settings.screenOnExtraMinutes,
-        interactionKey = lastTouchTick + if (useOriginalPdfPages) {
+        interactionKey = lastTouchTick + if (useOriginalDocx) {
+            uiState.progressPercent
+        } else if (useOriginalPdfPages) {
             uiState.currentPdfPageIndex
         } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
             verticalListState.firstVisibleItemIndex
@@ -321,9 +346,16 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(uiState.document, pages, bookSettings.pageFlipStyle, useOriginalPdfPages) {
+    LaunchedEffect(uiState.document, pages, bookSettings.pageFlipStyle, useOriginalPdfPages, useOriginalDocx) {
         reflowZoomScale = 1f
         reflowPanOffset = Offset.Zero
+        val transitioningFromOriginalPdf = previousUseOriginalPdfPages && !useOriginalPdfPages
+        previousUseOriginalPdfPages = useOriginalPdfPages
+        if (useOriginalDocx) {
+            hasRestoredPosition = true
+            isTransitioningMode = false
+            return@LaunchedEffect
+        }
         if (useOriginalPdfPages) {
             isTransitioningMode = true
             pdfExternalTargetPage = uiState.currentPdfPageIndex.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
@@ -358,7 +390,7 @@ fun ReaderScreen(
                 }
                 hasRestoredPosition = true
             } else if (hasRestoredPosition && pages.isNotEmpty()) {
-                val exactPdfBlock = if (doc?.format == BookFormat.PDF && uiState.currentPdfPageIndex >= 0) {
+                val exactPdfBlock = if (transitioningFromOriginalPdf && doc?.format == BookFormat.PDF && uiState.currentPdfPageIndex >= 0) {
                     uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= uiState.currentPdfPageIndex }
                         .takeIf { it >= 0 }
                 } else {
@@ -388,8 +420,8 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(pagerState, pages, hasRestoredPosition, bookSettings.pageFlipStyle, useOriginalPdfPages) {
-        if (!hasRestoredPosition || useOriginalPdfPages || bookSettings.pageFlipStyle != PageFlipStyle.HORIZONTAL) {
+    LaunchedEffect(pagerState, pages, hasRestoredPosition, bookSettings.pageFlipStyle, useOriginalPdfPages, useOriginalDocx) {
+        if (!hasRestoredPosition || useOriginalPdfPages || useOriginalDocx || bookSettings.pageFlipStyle != PageFlipStyle.HORIZONTAL) {
             return@LaunchedEffect
         }
         snapshotFlow { pagerState.currentPage }
@@ -407,8 +439,8 @@ fun ReaderScreen(
             }
     }
 
-    LaunchedEffect(verticalListState, uiState.flattenedBlocks, hasRestoredPosition, bookSettings.pageFlipStyle, useOriginalPdfPages) {
-        if (!hasRestoredPosition || useOriginalPdfPages || bookSettings.pageFlipStyle != PageFlipStyle.VERTICAL) {
+    LaunchedEffect(verticalListState, uiState.flattenedBlocks, hasRestoredPosition, bookSettings.pageFlipStyle, useOriginalPdfPages, useOriginalDocx) {
+        if (!hasRestoredPosition || useOriginalPdfPages || useOriginalDocx || bookSettings.pageFlipStyle != PageFlipStyle.VERTICAL) {
             return@LaunchedEffect
         }
         snapshotFlow {
@@ -426,12 +458,13 @@ fun ReaderScreen(
         bookSettings.volumeButtonsFlip,
         bookSettings.pageFlipStyle,
         useOriginalPdfPages,
+        useOriginalDocx,
         pagerState,
         verticalListState,
         pages.size,
         uiState.flattenedBlocks.size
     ) {
-        if (!useOriginalPdfPages) {
+        if (!useOriginalPdfPages && !useOriginalDocx) {
             if (bookSettings.volumeButtonsFlip) {
                 VolumeKeyPageTurnDispatcher.onVolumePageTurn = { delta ->
                     if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
@@ -509,10 +542,16 @@ fun ReaderScreen(
                         Modifier
                     }
                 )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = viewModel::toggleChrome
+                .then(
+                    if (!useOriginalDocx) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = viewModel::toggleChrome
+                        )
+                    } else {
+                        Modifier
+                    }
                 ),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -675,7 +714,7 @@ fun ReaderScreen(
                                         }
                                     }
                                     .then(
-                                        if (!useOriginalPdfPages) {
+                                        if (!useOriginalPdfPages && !useOriginalDocx) {
                                             Modifier.twoFingerPinchZoom(
                                                 getScale = { reflowZoomScale },
                                                 allowVerticalPassThrough = bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL,
@@ -750,7 +789,25 @@ fun ReaderScreen(
                                         }
                                     )
                             ) {
-                                if (useOriginalPdfPages) {
+                                if (useOriginalDocx) {
+                                    val initialDocxFraction = remember(uiState.document?.bookId) {
+                                        val doc = uiState.document
+                                        if (doc != null && doc.totalCharacterCount > 0L) {
+                                            doc.offsetToPercentage(uiState.currentOffset).coerceIn(0f, 1f)
+                                        } else {
+                                            (uiState.progressPercent / 100f).coerceIn(0f, 1f)
+                                        }
+                                    }
+                                    DocxOriginalViewer(
+                                        filePath = uiState.book?.filePath.orEmpty(),
+                                        initialProgressFraction = initialDocxFraction,
+                                        externalTargetFraction = docxExternalTargetFraction,
+                                        onExternalTargetConsumed = { docxExternalTargetFraction = null },
+                                        onProgressChanged = viewModel::onDocxProgressFractionChanged,
+                                        onTap = viewModel::toggleChrome,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else if (useOriginalPdfPages) {
                                     val syncedPdfInitialPage = uiState.currentPdfPageIndex
                                         .coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
                                     val clipboardManager = LocalClipboardManager.current
@@ -1478,14 +1535,18 @@ fun ReaderScreen(
                 }
 
                 // Horizontal progress scrubber
-                val scrubberTotal = if (useOriginalPdfPages) {
+                val scrubberTotal = if (useOriginalDocx) {
+                    100
+                } else if (useOriginalPdfPages) {
                     pdfPageCount
                 } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
                     uiState.flattenedBlocks.size
                 } else {
                     pages.size
                 }
-                val scrubberCurrent = if (useOriginalPdfPages) {
+                val scrubberCurrent = if (useOriginalDocx) {
+                    uiState.progressPercent.coerceIn(0, 100)
+                } else if (useOriginalPdfPages) {
                     uiState.currentPdfPageIndex
                 } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
                     verticalListState.firstVisibleItemIndex
@@ -1511,7 +1572,7 @@ fun ReaderScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "${scrubberCurrent + 1}/$scrubberTotal",
+                                text = if (useOriginalDocx) "${scrubberCurrent}%" else "${scrubberCurrent + 1}/$scrubberTotal",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = pageColors.text
@@ -1519,18 +1580,24 @@ fun ReaderScreen(
                             Slider(
                                 value = scrubberCurrent.toFloat(),
                                 onValueChange = { raw ->
-                                    val target = raw.roundToInt().coerceIn(0, scrubberTotal - 1)
-                                    if (target != scrubberCurrent) {
-                                        if (useOriginalPdfPages) {
-                                            pdfExternalTargetPage = target
-                                        } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
-                                            coroutineScope.launch { verticalListState.scrollToItem(target) }
-                                        } else {
-                                            coroutineScope.launch { pagerState.scrollToPage(target) }
+                                    if (useOriginalDocx) {
+                                        val pct = raw.coerceIn(0f, 100f)
+                                        docxExternalTargetFraction = pct / 100f
+                                        viewModel.onDocxProgressFractionChanged(pct / 100f)
+                                    } else {
+                                        val target = raw.roundToInt().coerceIn(0, scrubberTotal - 1)
+                                        if (target != scrubberCurrent) {
+                                            if (useOriginalPdfPages) {
+                                                pdfExternalTargetPage = target
+                                            } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                                                coroutineScope.launch { verticalListState.scrollToItem(target) }
+                                            } else {
+                                                coroutineScope.launch { pagerState.scrollToPage(target) }
+                                            }
                                         }
                                     }
                                 },
-                                valueRange = 0f..(scrubberTotal - 1).toFloat(),
+                                valueRange = 0f..(if (useOriginalDocx) 100f else (scrubberTotal - 1).toFloat()),
                                 colors = SliderDefaults.colors(
                                     thumbColor = pageColors.accent,
                                     activeTrackColor = pageColors.accent
@@ -1808,6 +1875,9 @@ fun ReaderScreen(
             isScannedPdf = isScannedPdf,
             reflowEnabled = uiState.settings.reflowEnabled,
             onToggleReflow = viewModel::setReflowEnabled,
+            isDocx = isDocx,
+            docxReflowEnabled = uiState.settings.docxReflowEnabled,
+            onToggleDocxReflow = viewModel::setDocxReflowEnabled,
             tapToTurnPages = uiState.settings.tapToTurnPages,
             onToggleTapToTurnPages = viewModel::setTapToTurnPages,
             readerOrientation = uiState.settings.readerOrientation,

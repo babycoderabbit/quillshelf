@@ -33,6 +33,100 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+import kotlin.math.ceil
+
+internal data class PdfBlockBounds(
+    val x0: Float,
+    val y0: Float,
+    val x1: Float,
+    val y1: Float
+)
+
+internal data class ExtractedPdfBlock(
+    val bbox: PdfBlockBounds,
+    val runs: List<StyledTextRun>,
+    val isImageOrVector: Boolean = false
+)
+
+internal data class ExtractedPdfPage(
+    val pageIndex: Int,
+    val pageY0: Float,
+    val pageHeight: Float,
+    val blocks: List<ExtractedPdfBlock>
+)
+
+private val STANDALONE_PAGE_NUMBER_REGEX = Regex(
+    """^\s*[-–—|•·()\[\]]*\s*(?:page\s*)?\d{1,5}(?:\s*(?:/|of)\s*\d{1,5})?\s*[-–—|•·()\[\]]*\s*$""",
+    RegexOption.IGNORE_CASE
+)
+
+private val STANDALONE_ROMAN_REGEX = Regex(
+    """^\s*[-–—|•·()\[\]]*\s*[ivxlcdm]{1,6}\s*[-–—|•·()\[\]]*\s*$""",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun filterPageNumbersAndRunningHeaders(
+    pages: List<ExtractedPdfPage>
+): List<ExtractedPdfPage> {
+    if (pages.isEmpty()) return pages
+
+    fun isInMarginBand(block: ExtractedPdfBlock, page: ExtractedPdfPage): Boolean {
+        val h = page.pageHeight.coerceAtLeast(1f)
+        val topLimit = page.pageY0 + h * 0.10f
+        val bottomLimit = page.pageY0 + h * 0.89f
+        return block.bbox.y1 <= topLimit || block.bbox.y0 >= bottomLimit
+    }
+
+    fun blockPlainText(block: ExtractedPdfBlock): String {
+        return block.runs.joinToString("") { if (it.isParagraphBreak) " " else it.text }.trim()
+    }
+
+    fun normalizeMarginText(text: String): String {
+        return text.replace(Regex("""\d+"""), "#")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .lowercase()
+    }
+
+    val repeatingNormalized = mutableSetOf<String>()
+    if (pages.size >= 3) {
+        val threshold = minOf(3, ceil(pages.size * 0.4f).toInt()).coerceAtLeast(2)
+        val countsByKey = mutableMapOf<String, MutableSet<Int>>()
+        for (page in pages) {
+            for (block in page.blocks) {
+                if (block.isImageOrVector) continue
+                if (!isInMarginBand(block, page)) continue
+                val text = blockPlainText(block)
+                if (text.isEmpty() || text.length > 120) continue
+                val key = normalizeMarginText(text)
+                if (key.isEmpty()) continue
+                countsByKey.getOrPut(key) { mutableSetOf() }.add(page.pageIndex)
+            }
+        }
+        for ((key, pageSet) in countsByKey) {
+            if (pageSet.size >= threshold || pageSet.size.toFloat() / pages.size.toFloat() >= 0.4f) {
+                repeatingNormalized.add(key)
+            }
+        }
+    }
+
+    return pages.map { page ->
+        val kept = page.blocks.filter { block ->
+            if (block.isImageOrVector) return@filter true
+            if (!isInMarginBand(block, page)) return@filter true
+            val text = blockPlainText(block)
+            if (text.isEmpty()) return@filter true
+            if (STANDALONE_PAGE_NUMBER_REGEX.matches(text)) return@filter false
+            if (STANDALONE_ROMAN_REGEX.matches(text)) return@filter false
+            if (pages.size >= 3 && text.length <= 120) {
+                val key = normalizeMarginText(text)
+                if (key in repeatingNormalized) return@filter false
+            }
+            true
+        }
+        page.copy(blocks = kept)
+    }
+}
 
 @Singleton
 class MuPdfEngine @Inject constructor(
@@ -81,7 +175,7 @@ class MuPdfEngine @Inject constructor(
             val resolvedAuthor = metaAuthor ?: book.author
 
             val pageCount = pdfDoc.countPages()
-            val runs = mutableListOf<StyledTextRun>()
+            val extractedPages = mutableListOf<ExtractedPdfPage>()
 
             for (pageIndex in 0 until pageCount) {
                 if (pageIndex % 25 == 0) {
@@ -91,11 +185,24 @@ class MuPdfEngine @Inject constructor(
                 val pageBounds = page.bounds
                 val stext = page.toStructuredText()
                 try {
-                    extractRunsFromStructuredText(stext, pageIndex, pageBounds, runs)
+                    val pageBlocks = extractBlocksFromStructuredText(stext, pageIndex, pageBounds)
+                    extractedPages.add(
+                        ExtractedPdfPage(
+                            pageIndex = pageIndex,
+                            pageY0 = pageBounds.y0,
+                            pageHeight = (pageBounds.y1 - pageBounds.y0).coerceAtLeast(1f),
+                            blocks = pageBlocks
+                        )
+                    )
                 } finally {
                     stext.destroy()
                     page.destroy()
                 }
+            }
+
+            val filteredPages = filterPageNumbersAndRunningHeaders(extractedPages)
+            val runs = filteredPages.flatMap { page ->
+                page.blocks.flatMap { it.runs }
             }
 
             // Ensure every block keeps its non-null pdfPageIndex
@@ -182,19 +289,20 @@ class MuPdfEngine @Inject constructor(
         }
     }
 
-    private fun extractRunsFromStructuredText(
+    private fun extractBlocksFromStructuredText(
         stext: StructuredText,
         pageIndex: Int,
-        pageBounds: Rect,
-        outRuns: MutableList<StyledTextRun>
-    ) {
+        pageBounds: Rect
+    ): List<ExtractedPdfBlock> {
         val pageWidth = (pageBounds.x1 - pageBounds.x0).coerceAtLeast(1f)
         val pageHeight = (pageBounds.y1 - pageBounds.y0).coerceAtLeast(1f)
-        val baseRunIndex = outRuns.size
+        val blocks = mutableListOf<ExtractedPdfBlock>()
         val imageRects = mutableListOf<Rect>()
         val vectorClusters = mutableListOf<Pair<Int, FloatArray>>()
 
         stext.walk(object : StructuredTextWalker {
+            private val currentBlockRuns = mutableListOf<StyledTextRun>()
+            private var currentBlockBounds = PdfBlockBounds(pageBounds.x0, pageBounds.y0, pageBounds.x1, pageBounds.y1)
             private val runBuilder = StringBuilder()
             private var currentFontSize = 0f
             private var currentBold = false
@@ -203,7 +311,7 @@ class MuPdfEngine @Inject constructor(
 
             private fun flushRun() {
                 if (runBuilder.isNotEmpty()) {
-                    outRuns.add(
+                    currentBlockRuns.add(
                         StyledTextRun(
                             text = runBuilder.toString(),
                             fontSize = currentFontSize,
@@ -229,48 +337,58 @@ class MuPdfEngine @Inject constructor(
                 imageRects.add(bbox)
 
                 flushRun()
-                if (lineHadContent) {
-                    outRuns.add(
-                        StyledTextRun(
-                            text = "",
-                            pageIndex = pageIndex,
-                            isParagraphBreak = true
-                        )
-                    )
-                    lineHadContent = false
-                }
-                outRuns.add(
+                val imgRuns = listOf(
                     StyledTextRun(
                         text = "[Image]",
                         pageIndex = pageIndex,
                         imagePageIndex = pageIndex,
                         imageCropRect = listOf(leftFrac, topFrac, rightFrac, bottomFrac)
-                    )
-                )
-                outRuns.add(
+                    ),
                     StyledTextRun(
                         text = "",
                         pageIndex = pageIndex,
                         isParagraphBreak = true
                     )
                 )
+                blocks.add(
+                    ExtractedPdfBlock(
+                        bbox = PdfBlockBounds(bbox.x0, bbox.y0, bbox.x1, bbox.y1),
+                        runs = imgRuns,
+                        isImageOrVector = true
+                    )
+                )
             }
 
             override fun beginTextBlock(bbox: Rect?, flags: Int) {
+                currentBlockRuns.clear()
+                runBuilder.clear()
                 lineHadContent = false
+                currentBlockBounds = if (bbox != null) {
+                    PdfBlockBounds(bbox.x0, bbox.y0, bbox.x1, bbox.y1)
+                } else {
+                    PdfBlockBounds(pageBounds.x0, pageBounds.y0, pageBounds.x1, pageBounds.y1)
+                }
             }
 
             override fun endTextBlock() {
                 flushRun()
-                if (lineHadContent) {
-                    outRuns.add(
+                if (lineHadContent && currentBlockRuns.isNotEmpty()) {
+                    currentBlockRuns.add(
                         StyledTextRun(
                             text = "",
                             pageIndex = pageIndex,
                             isParagraphBreak = true
                         )
                     )
+                    blocks.add(
+                        ExtractedPdfBlock(
+                            bbox = currentBlockBounds,
+                            runs = currentBlockRuns.toList(),
+                            isImageOrVector = false
+                        )
+                    )
                 }
+                currentBlockRuns.clear()
             }
 
             override fun beginLine(bbox: Rect?, wmode: Int, dir: Point?) {
@@ -281,10 +399,10 @@ class MuPdfEngine @Inject constructor(
 
             override fun endLine() {
                 flushRun()
-                if (lineHadContent && outRuns.lastOrNull()?.isParagraphBreak == false) {
-                    val lastText = outRuns.last().text
+                if (lineHadContent && currentBlockRuns.lastOrNull()?.isParagraphBreak == false) {
+                    val lastText = currentBlockRuns.last().text
                     if (lastText.endsWith("-")) {
-                        outRuns.add(
+                        currentBlockRuns.add(
                             StyledTextRun(
                                 text = "",
                                 pageIndex = pageIndex,
@@ -292,7 +410,7 @@ class MuPdfEngine @Inject constructor(
                             )
                         )
                     } else if (!lastText.endsWith(" ")) {
-                        outRuns.add(
+                        currentBlockRuns.add(
                             StyledTextRun(
                                 text = " ",
                                 fontSize = currentFontSize,
@@ -360,13 +478,13 @@ class MuPdfEngine @Inject constructor(
                 }
                 if (vectorClusters.size < 40) {
                     vectorClusters.add(
-                        outRuns.size to floatArrayOf(bbox.x0, bbox.y0, bbox.x1, bbox.y1)
+                        blocks.size to floatArrayOf(bbox.x0, bbox.y0, bbox.x1, bbox.y1)
                     )
                 }
             }
         })
 
-        // Emit clustered vector illustrations (e.g. stick figures, diagrams) in reading order
+        // Emit clustered vector illustrations in reading order
         val validVectors = vectorClusters.filter { (_, box) ->
             val vw = box[2] - box[0]
             val vh = box[3] - box[1]
@@ -383,37 +501,33 @@ class MuPdfEngine @Inject constructor(
             !overlapsImage
         }
         for ((insertIdx, box) in validVectors.asReversed()) {
-            val safeIdx = insertIdx.coerceIn(baseRunIndex, outRuns.size)
+            val safeIdx = insertIdx.coerceIn(0, blocks.size)
             val leftFrac = ((box[0] - pageBounds.x0 - 4f) / pageWidth).coerceIn(0f, 1f)
             val topFrac = ((box[1] - pageBounds.y0 - 4f) / pageHeight).coerceIn(0f, 1f)
             val rightFrac = ((box[2] - pageBounds.x0 + 4f) / pageWidth).coerceIn(0f, 1f)
             val bottomFrac = ((box[3] - pageBounds.y0 + 4f) / pageHeight).coerceIn(0f, 1f)
-            outRuns.add(
+            blocks.add(
                 safeIdx,
-                StyledTextRun(
-                    text = "",
-                    pageIndex = pageIndex,
-                    isParagraphBreak = true
-                )
-            )
-            outRuns.add(
-                safeIdx,
-                StyledTextRun(
-                    text = "[Image]",
-                    pageIndex = pageIndex,
-                    imagePageIndex = pageIndex,
-                    imageCropRect = listOf(leftFrac, topFrac, rightFrac, bottomFrac)
-                )
-            )
-            outRuns.add(
-                safeIdx,
-                StyledTextRun(
-                    text = "",
-                    pageIndex = pageIndex,
-                    isParagraphBreak = true
+                ExtractedPdfBlock(
+                    bbox = PdfBlockBounds(box[0], box[1], box[2], box[3]),
+                    runs = listOf(
+                        StyledTextRun(
+                            text = "[Image]",
+                            pageIndex = pageIndex,
+                            imagePageIndex = pageIndex,
+                            imageCropRect = listOf(leftFrac, topFrac, rightFrac, bottomFrac)
+                        ),
+                        StyledTextRun(
+                            text = "",
+                            pageIndex = pageIndex,
+                            isParagraphBreak = true
+                        )
+                    ),
+                    isImageOrVector = true
                 )
             )
         }
+        return blocks
     }
 
     private fun buildChaptersFromOutline(
