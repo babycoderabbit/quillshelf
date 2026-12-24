@@ -15,7 +15,7 @@ interface DictionaryDao {
     @Query("SELECT * FROM dictionary_entries ORDER BY created_at DESC, word COLLATE NOCASE ASC")
     suspend fun getAllOnce(): List<DictionaryEntryEntity>
 
-    @Query("SELECT * FROM dictionary_entries WHERE word = :word LIMIT 1")
+    @Query("SELECT * FROM dictionary_entries WHERE LOWER(word) = LOWER(:word) LIMIT 1")
     suspend fun getByWord(word: String): DictionaryEntryEntity?
 
     @Upsert

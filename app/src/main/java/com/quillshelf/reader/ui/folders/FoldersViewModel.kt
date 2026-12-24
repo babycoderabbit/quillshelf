@@ -1,5 +1,6 @@
 package com.quillshelf.reader.ui.folders
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
@@ -47,7 +48,7 @@ class FoldersViewModel @Inject constructor(
 
     val uiState: StateFlow<FoldersUiState> = combine(
         bookRepository.observeAllBooks(),
-        readingProgressRepository.observeRecentlyRead(limit = 500),
+        readingProgressRepository.observeAllProgress(),
         readerPreferencesDataStore.settings,
         selectedFolderPath,
         expandedActionBookId
@@ -62,9 +63,9 @@ class FoldersViewModel @Inject constructor(
 
         val progressByBookId = recentProgress.associateBy { it.bookId }
         val folders = books
-            .groupBy { book -> File(book.filePath).parent?.takeIf { it.isNotBlank() } ?: "/" }
+            .groupBy { book -> parentPathFor(book.filePath) }
             .map { (path, folderBooks) ->
-                val folderName = File(path).name.ifBlank { path }
+                val folderName = displayNameForFolder(path)
                 val items = folderBooks
                     .sortedBy { it.displayTitle.lowercase() }
                     .map { book ->
@@ -122,5 +123,24 @@ class FoldersViewModel @Inject constructor(
 
     fun dismissBookActions() {
         expandedActionBookId.value = null
+    }
+
+    private fun parentPathFor(filePath: String): String {
+        if (filePath.startsWith("content://")) {
+            val decoded = runCatching { Uri.decode(filePath) }.getOrDefault(filePath)
+            val trimmed = decoded.substringBeforeLast('/', missingDelimiterValue = "")
+            return trimmed.ifBlank { decoded }
+        }
+        return File(filePath).parent?.takeIf { it.isNotBlank() } ?: "/"
+    }
+
+    private fun displayNameForFolder(path: String): String {
+        val decoded = runCatching { Uri.decode(path) }.getOrDefault(path)
+        if (path.startsWith("content://")) {
+            val afterColon = decoded.substringAfterLast(':', missingDelimiterValue = decoded)
+            val leaf = afterColon.trimEnd('/').substringAfterLast('/', missingDelimiterValue = afterColon)
+            return leaf.ifBlank { afterColon.ifBlank { decoded } }
+        }
+        return File(decoded).name.ifBlank { decoded }
     }
 }

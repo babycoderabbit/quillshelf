@@ -32,6 +32,9 @@ interface CollectionDao {
     )
     fun observeCollectionsForBook(bookId: Long): Flow<List<CollectionEntity>>
 
+    @Query("SELECT * FROM collections WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun getCollectionByNameIgnoreCase(name: String): CollectionEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCollection(collection: CollectionEntity): Long
 

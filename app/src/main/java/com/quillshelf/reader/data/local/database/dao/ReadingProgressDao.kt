@@ -12,8 +12,19 @@ interface ReadingProgressDao {
     @Query("SELECT * FROM reading_progress WHERE book_id = :bookId LIMIT 1")
     fun observeProgress(bookId: Long): Flow<ReadingProgressEntity?>
 
-    @Query("SELECT * FROM reading_progress ORDER BY last_read_timestamp DESC LIMIT :limit")
+    @Query(
+        "SELECT * FROM reading_progress " +
+            "WHERE book_id NOT IN (SELECT book_id FROM trash_records) " +
+            "ORDER BY last_read_timestamp DESC LIMIT :limit"
+    )
     fun observeRecentlyRead(limit: Int): Flow<List<ReadingProgressEntity>>
+
+    @Query(
+        "SELECT * FROM reading_progress " +
+            "WHERE book_id NOT IN (SELECT book_id FROM trash_records) " +
+            "ORDER BY last_read_timestamp DESC"
+    )
+    fun observeAllProgress(): Flow<List<ReadingProgressEntity>>
 
     @Query("SELECT COUNT(*) FROM reading_progress")
     fun observeProgressCount(): Flow<Int>

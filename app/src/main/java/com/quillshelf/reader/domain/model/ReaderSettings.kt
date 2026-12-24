@@ -75,8 +75,16 @@ data class ReaderSettings(
     val interfaceLanguage: String = "system"
 )
 
+data class DailyReadingPoint(
+    val epochDay: Long,
+    val dayLabel: String,
+    val minutes: Int,
+    val isToday: Boolean
+)
+
 data class ReadingStats(
     val streakDays: Int = 0,
     val weeklyReadingMinutes: Int = 0,
-    val dailyReadingMinutes: Int = 0
+    val dailyReadingMinutes: Int = 0,
+    val dailyHistory: List<DailyReadingPoint> = emptyList()
 )

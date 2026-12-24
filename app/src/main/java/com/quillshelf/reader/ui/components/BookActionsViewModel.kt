@@ -1,5 +1,6 @@
 package com.quillshelf.reader.ui.components
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.data.repository.BookRepository
@@ -50,6 +51,13 @@ class BookActionsViewModel @Inject constructor(
 
     private val _editingBook = MutableStateFlow<Book?>(null)
     val editingBook: StateFlow<Book?> = _editingBook.asStateFlow()
+
+    private val _collectionError = MutableStateFlow<String?>(null)
+    val collectionError: StateFlow<String?> = _collectionError.asStateFlow()
+
+    fun clearCollectionError() {
+        _collectionError.value = null
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val memberCollectionIdsForSheet: StateFlow<Set<Long>> = _collectionsSheetBookIds
@@ -141,9 +149,26 @@ class BookActionsViewModel @Inject constructor(
         val trimmed = name.trim()
         if (trimmed.isEmpty() || bookIds.isEmpty()) return
         viewModelScope.launch {
-            val collectionId = collectionRepository.createCollection(trimmed)
-            bookIds.forEach { bookId ->
-                collectionRepository.addBookToCollection(collectionId, bookId)
+            val duplicate = runCatching {
+                collectionRepository.findByNameIgnoreCase(trimmed)
+            }.getOrNull()
+            if (duplicate != null) {
+                _collectionError.value = "A collection named \"$trimmed\" already exists"
+                return@launch
+            }
+            runCatching {
+                val collectionId = collectionRepository.createCollection(trimmed)
+                bookIds.forEach { bookId ->
+                    collectionRepository.addBookToCollection(collectionId, bookId)
+                }
+            }.onSuccess {
+                _collectionError.value = null
+            }.onFailure { error ->
+                _collectionError.value = if (error is SQLiteConstraintException) {
+                    "A collection named \"$trimmed\" already exists"
+                } else {
+                    "Could not create collection: ${error.message ?: "Unknown error"}"
+                }
             }
         }
     }

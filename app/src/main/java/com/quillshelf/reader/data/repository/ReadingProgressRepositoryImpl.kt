@@ -20,6 +20,9 @@ class ReadingProgressRepositoryImpl @Inject constructor(
     override fun observeRecentlyRead(limit: Int): Flow<List<ReadingProgress>> =
         readingProgressDao.observeRecentlyRead(limit).map { list -> list.map { it.toDomain() } }
 
+    override fun observeAllProgress(): Flow<List<ReadingProgress>> =
+        readingProgressDao.observeAllProgress().map { list -> list.map { it.toDomain() } }
+
     override fun observeProgressCount(): Flow<Int> =
         readingProgressDao.observeProgressCount()
 

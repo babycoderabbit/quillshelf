@@ -11,6 +11,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -19,6 +20,8 @@ class ApkUpdateDownloader @Inject constructor(
     @ApplicationContext private val context: Context,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
+
+    private val isDownloading = AtomicBoolean(false)
 
     suspend fun cleanupCachedUpdateApks(): Int = withContext(ioDispatcher) {
         var deletedCount = 0
@@ -43,60 +46,67 @@ class ApkUpdateDownloader @Inject constructor(
         apkUrl: String,
         onProgress: (Float) -> Unit
     ) {
-        val apkFile = withContext(ioDispatcher) {
-            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            updatesDir.listFiles()?.forEach { existing ->
-                if (existing.isFile && existing.name.endsWith(".apk", ignoreCase = true)) {
-                    existing.delete()
+        if (!isDownloading.compareAndSet(false, true)) {
+            return
+        }
+        try {
+            val apkFile = withContext(ioDispatcher) {
+                val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+                updatesDir.listFiles()?.forEach { existing ->
+                    if (existing.isFile && existing.name.endsWith(".apk", ignoreCase = true)) {
+                        existing.delete()
+                    }
                 }
-            }
-            val targetFile = File(updatesDir, "Quillshelf-update.apk")
+                val targetFile = File(updatesDir, "Quillshelf-update.apk")
 
-            val connection = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "Quillshelf-Android")
-            }
-
-            try {
-                if (connection.responseCode !in 200..299) {
-                    error("Download failed with HTTP ${connection.responseCode}")
+                val connection = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "Quillshelf-Android")
                 }
-                val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
-                var downloaded = 0L
-                val buffer = ByteArray(16 * 1024)
 
-                connection.inputStream.use { input ->
-                    FileOutputStream(targetFile).use { output ->
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            if (totalBytes > 0L) {
-                                onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                try {
+                    if (connection.responseCode !in 200..299) {
+                        error("Download failed with HTTP ${connection.responseCode}")
+                    }
+                    val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
+                    var downloaded = 0L
+                    val buffer = ByteArray(16 * 1024)
+
+                    connection.inputStream.use { input ->
+                        FileOutputStream(targetFile).use { output ->
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                if (totalBytes > 0L) {
+                                    onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                                }
                             }
                         }
                     }
+                } finally {
+                    connection.disconnect()
                 }
-            } finally {
-                connection.disconnect()
+                targetFile
             }
-            targetFile
-        }
 
-        val apkUri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            apkFile
-        )
+            val apkUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
 
-        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(apkUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(installIntent)
+        } finally {
+            isDownloading.set(false)
         }
-        context.startActivity(installIntent)
     }
 }

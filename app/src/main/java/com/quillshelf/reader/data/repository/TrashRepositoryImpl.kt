@@ -7,6 +7,7 @@ import com.quillshelf.reader.data.mapper.toDomain
 import com.quillshelf.reader.data.trash.TrashFileManager
 import com.quillshelf.reader.domain.model.TrashRecord
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,17 +34,41 @@ class TrashRepositoryImpl @Inject constructor(
     }
 
     override suspend fun restoreFromTrash(bookId: Long) {
-        val record = trashDao.getTrashRecord(bookId)
-        if (record != null) {
-            trashFileManager.restoreFileFromTrash(bookId, record.originalFilePath)
+        val record = trashDao.getTrashRecord(bookId) ?: return
+        val isContentUri = record.originalFilePath.startsWith("content://")
+        val canDeleteRecord = if (isContentUri) {
+            true
+        } else {
+            val trashedFile = trashFileManager.trashedFileFor(bookId, record.originalFilePath)
+            if (trashedFile.exists()) {
+                runCatching {
+                    trashFileManager.restoreFileFromTrash(bookId, record.originalFilePath)
+                }.getOrDefault(false)
+            } else {
+                true
+            }
         }
-        trashDao.deleteTrashRecord(bookId)
+        if (canDeleteRecord) {
+            trashDao.deleteTrashRecord(bookId)
+        }
     }
 
     override suspend fun deletePermanently(bookId: Long, filePath: String) {
-        trashFileManager.deleteTrashedFile(bookId, filePath)
+        runCatching {
+            trashFileManager.deleteTrashedFile(bookId, filePath)
+        }
         trashDao.deleteTrashRecord(bookId)
         bookDao.deleteBookById(bookId)
+    }
+
+    override suspend fun emptyTrash(): Int {
+        val allRecords = trashDao.observeAllTrash().first()
+        allRecords.forEach { record ->
+            runCatching {
+                deletePermanently(record.bookId, record.originalFilePath)
+            }
+        }
+        return allRecords.size
     }
 
     override suspend fun getExpiredTrashRecords(cutoffTimestamp: Long): List<TrashRecord> =

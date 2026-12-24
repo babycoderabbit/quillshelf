@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -122,6 +124,8 @@ class SafDocumentScannerImpl @Inject constructor(
                 relativePrefix = "",
                 scanHiddenFiles = scanHiddenFiles,
                 scanExclusions = scanExclusions,
+                existingMetadata = existingMetadata,
+                existingHashes = existingHashes,
                 out = safDocs
             )
         }
@@ -141,6 +145,8 @@ class SafDocumentScannerImpl @Inject constructor(
         relativePrefix: String,
         scanHiddenFiles: Boolean,
         scanExclusions: Set<String>,
+        existingMetadata: Map<String, Pair<Long, Long>>,
+        existingHashes: Map<String, String>,
         out: MutableList<DiscoveredDocument>
     ) {
         val childrenUri = runCatching {
@@ -181,6 +187,8 @@ class SafDocumentScannerImpl @Inject constructor(
                             relativePrefix = relativePath,
                             scanHiddenFiles = scanHiddenFiles,
                             scanExclusions = scanExclusions,
+                            existingMetadata = existingMetadata,
+                            existingHashes = existingHashes,
                             out = out
                         )
                     } else {
@@ -196,14 +204,28 @@ class SafDocumentScannerImpl @Inject constructor(
                             0L
                         }
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        val docUriString = docUri.toString()
+                        val cachedMeta = existingMetadata[docUriString]
+                        val cachedHash = existingHashes[docUriString]
+                        val metadataChanged = cachedMeta == null ||
+                            cachedMeta.first != sizeBytes ||
+                            cachedMeta.second != lastModified
+                        val contentHash = if (!metadataChanged && !cachedHash.isNullOrBlank()) {
+                            cachedHash
+                        } else if (sizeBytes > 0L) {
+                            computeSafContentHash(docUri, sizeBytes) ?: cachedHash
+                        } else {
+                            cachedHash
+                        }
                         out.add(
                             DiscoveredDocument(
-                                documentUri = docUri.toString(),
+                                documentUri = docUriString,
                                 displayName = displayName,
                                 format = format,
                                 sizeBytes = sizeBytes,
                                 lastModified = lastModified,
-                                relativePath = relativePath
+                                relativePath = relativePath,
+                                contentHash = contentHash
                             )
                         )
                     }
@@ -211,6 +233,26 @@ class SafDocumentScannerImpl @Inject constructor(
             }
         }
     }
+
+    private fun computeSafContentHash(docUri: Uri, sizeBytes: Long): String? = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val maxSampleBytes = 256L * 1024L
+        val buffer = ByteArray(32 * 1024)
+        context.contentResolver.openInputStream(docUri)?.use { input ->
+            if (sizeBytes > maxSampleBytes) {
+                digest.update(ByteBuffer.allocate(8).putLong(sizeBytes).array())
+            }
+            var remaining = maxSampleBytes
+            while (remaining > 0L) {
+                val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                val read = input.read(buffer, 0, toRead)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+                remaining -= read
+            }
+            digest.digest().joinToString(separator = "") { byte -> "%02x".format(byte) }
+        }
+    }.getOrNull()
 
     internal companion object {
         private const val BATCH_SIZE = 20

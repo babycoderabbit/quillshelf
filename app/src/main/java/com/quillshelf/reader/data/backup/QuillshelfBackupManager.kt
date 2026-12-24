@@ -5,11 +5,13 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.quillshelf.reader.data.local.database.dao.AnnotationDao
 import com.quillshelf.reader.data.local.database.dao.BookDao
+import com.quillshelf.reader.data.local.database.dao.BookReaderSettingsDao
 import com.quillshelf.reader.data.local.database.dao.CollectionDao
 import com.quillshelf.reader.data.local.database.dao.DictionaryDao
 import com.quillshelf.reader.data.local.database.dao.ReadingProgressDao
 import com.quillshelf.reader.data.local.database.entity.AnnotationEntity
 import com.quillshelf.reader.data.local.database.entity.BookEntity
+import com.quillshelf.reader.data.local.database.entity.BookReaderSettingsEntity
 import com.quillshelf.reader.data.local.database.entity.CollectionBookCrossRef
 import com.quillshelf.reader.data.local.database.entity.CollectionEntity
 import com.quillshelf.reader.data.local.database.entity.DictionaryEntryEntity
@@ -37,6 +39,9 @@ class QuillshelfBackupManager @Inject constructor(
     private val readerPreferencesDataStore: ReaderPreferencesDataStore
 ) {
 
+    @Inject
+    lateinit var bookReaderSettingsDao: BookReaderSettingsDao
+
     fun autoBackupFile(): File = File(context.filesDir, AUTO_BACKUP_RELATIVE_PATH)
 
     fun hasAutoBackupFile(): Boolean {
@@ -44,13 +49,39 @@ class QuillshelfBackupManager @Inject constructor(
         return file.exists() && file.length() > 0L
     }
 
-    suspend fun shouldPromptRestoreOnLaunch(): Boolean {
-        if (!hasAutoBackupFile()) return false
-        val hasProgress = readingProgressDao.observeProgressCount().first() > 0
-        val hasAnnotations = annotationDao.observeAnnotationCount().first() > 0
-        val hasCollections = collectionDao.observeAllCollections().first().isNotEmpty()
-        val hasDictionary = dictionaryDao.getAllOnce().isNotEmpty()
-        return !hasProgress && !hasAnnotations && !hasCollections && !hasDictionary
+    suspend fun markAutoBackupPromptDismissed() {
+        readerPreferencesDataStore.markAutoBackupPromptDismissed(true)
+    }
+
+    suspend fun hasRestorableData(): Boolean {
+        if (readingProgressDao.observeProgressCount().first() > 0) return true
+        if (annotationDao.observeAnnotationCount().first() > 0) return true
+        if (collectionDao.observeAllCollections().first().isNotEmpty()) return true
+        if (dictionaryDao.getAllOnce().isNotEmpty()) return true
+        val books = bookDao.getAllBooksOnce()
+        val hasFlagsOrOverrides = books.any { book ->
+            book.isFavorite ||
+                book.toRead ||
+                book.haveRead ||
+                !book.titleOverride.isNullOrBlank() ||
+                !book.author.isNullOrBlank() ||
+                !book.series.isNullOrBlank()
+        }
+        if (hasFlagsOrOverrides) return true
+        if (::bookReaderSettingsDao.isInitialized) {
+            val hasBookSettings = books.any { book ->
+                bookReaderSettingsDao.getSettingsOnce(book.id) != null
+            }
+            if (hasBookSettings) return true
+        }
+        return false
+    }
+
+    suspend fun shouldPromptRestoreOnLaunch(): Boolean = withContext(Dispatchers.IO) {
+        if (readerPreferencesDataStore.isAutoBackupPromptDismissed.first()) return@withContext false
+        if (hasRestorableData()) return@withContext false
+        val backupJson = readAvailableAutoBackupJson() ?: return@withContext false
+        countRestorableItemsInJson(backupJson) > 0
     }
 
     suspend fun buildBackupJson(): String {
@@ -145,6 +176,60 @@ class QuillshelfBackupManager @Inject constructor(
             )
         }
 
+        val bookFlagsArray = JSONArray()
+        val bookSettingsArray = JSONArray()
+        for (book in books) {
+            val fileName = File(book.filePath).name
+            if (
+                book.isFavorite ||
+                book.toRead ||
+                book.haveRead ||
+                !book.titleOverride.isNullOrBlank() ||
+                !book.author.isNullOrBlank() ||
+                !book.series.isNullOrBlank()
+            ) {
+                bookFlagsArray.put(
+                    JSONObject().apply {
+                        put("filePath", book.filePath)
+                        if (!book.contentHash.isNullOrBlank()) {
+                            put("contentHash", book.contentHash)
+                        }
+                        put("fileName", fileName)
+                        put("fileSizeBytes", book.fileSizeBytes)
+                        put("isFavorite", book.isFavorite)
+                        put("toRead", book.toRead)
+                        put("haveRead", book.haveRead)
+                        if (book.titleOverride != null) put("titleOverride", book.titleOverride)
+                        if (book.author != null) put("author", book.author)
+                        if (book.series != null) put("series", book.series)
+                    }
+                )
+            }
+            if (::bookReaderSettingsDao.isInitialized) {
+                val settings = bookReaderSettingsDao.getSettingsOnce(book.id)
+                if (settings != null) {
+                    bookSettingsArray.put(
+                        JSONObject().apply {
+                            put("filePath", book.filePath)
+                            if (!book.contentHash.isNullOrBlank()) {
+                                put("contentHash", book.contentHash)
+                            }
+                            put("fileName", fileName)
+                            put("fileSizeBytes", book.fileSizeBytes)
+                            put("colorMode", settings.colorMode)
+                            put("pageFlipStyle", settings.pageFlipStyle)
+                            put("volumeButtonsFlip", settings.volumeButtonsFlip)
+                            put("fontSizeSp", settings.fontSizeSp.toDouble())
+                            put("fontFamily", settings.fontFamily)
+                            put("textDirection", settings.textDirection)
+                            put("pageMarginDp", settings.pageMarginDp)
+                            put("progressIndicatorMode", settings.progressIndicatorMode)
+                        }
+                    )
+                }
+            }
+        }
+
         return JSONObject().apply {
             put("schemaVersion", BACKUP_SCHEMA_VERSION)
             put("exportedAt", System.currentTimeMillis())
@@ -152,12 +237,17 @@ class QuillshelfBackupManager @Inject constructor(
             put("annotations", annotationsArray)
             put("collections", collectionsArray)
             put("dictionaryEntries", dictionaryArray)
+            put("bookFlags", bookFlagsArray)
+            put("bookReaderSettings", bookSettingsArray)
         }.toString(2)
     }
 
-    suspend fun createAutoBackup(): File = withContext(Dispatchers.IO) {
-        val json = buildBackupJson()
+    suspend fun createAutoBackup(skipIfEmpty: Boolean = false): File = withContext(Dispatchers.IO) {
         val file = autoBackupFile()
+        if (skipIfEmpty && !hasRestorableData()) {
+            return@withContext file
+        }
+        val json = buildBackupJson()
         file.parentFile?.mkdirs()
         file.writeText(json, Charsets.UTF_8)
 
@@ -168,6 +258,43 @@ class QuillshelfBackupManager @Inject constructor(
             writeBackupToFolderUri(Uri.parse(folderUriRaw), json)
         }
         file
+    }
+
+    private suspend fun readAvailableAutoBackupJson(): String? {
+        val file = autoBackupFile()
+        if (file.exists() && file.length() > 0L) {
+            runCatching { file.readText(Charsets.UTF_8) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
+        val folderUriRaw = runCatching {
+            readerPreferencesDataStore.settings.first().backupFolderUri
+        }.getOrNull()
+        if (!folderUriRaw.isNullOrBlank()) {
+            return readBackupFromFolderUri(Uri.parse(folderUriRaw))
+        }
+        return null
+    }
+
+    private fun readBackupFromFolderUri(treeUri: Uri): String? = runCatching {
+        val treeDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@runCatching null
+        val backupDoc = treeDoc.findFile(AUTO_BACKUP_FILE_NAME) ?: return@runCatching null
+        context.contentResolver.openInputStream(backupDoc.uri)?.use { stream ->
+            stream.bufferedReader(Charsets.UTF_8).readText()
+        }?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    private fun countRestorableItemsInJson(json: String): Int {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return 0
+        return listOf(
+            "readingProgress",
+            "annotations",
+            "collections",
+            "dictionaryEntries",
+            "bookFlags",
+            "bookReaderSettings"
+        ).sumOf { key -> root.optJSONArray(key)?.length() ?: 0 }
     }
 
     private fun writeBackupToFolderUri(treeUri: Uri, json: String): Boolean = runCatching {
@@ -237,6 +364,10 @@ class QuillshelfBackupManager @Inject constructor(
                 val characterOffset = obj.optLong("characterOffset", 0L)
                 val percentageComplete = obj.optDouble("percentageComplete", 0.0).toFloat()
                 val lastReadTimestamp = obj.optLong("lastReadTimestamp", System.currentTimeMillis())
+                val existingProgress = readingProgressDao.observeProgress(book.id).first()
+                if (existingProgress != null && existingProgress.lastReadTimestamp > lastReadTimestamp) {
+                    continue
+                }
                 readingProgressDao.upsertProgress(
                     ReadingProgressEntity(
                         bookId = book.id,
@@ -252,7 +383,7 @@ class QuillshelfBackupManager @Inject constructor(
 
         val annotationsArray = root.optJSONArray("annotations")
         if (annotationsArray != null) {
-            val existingByBookId = mutableMapOf<Long, List<AnnotationEntity>>()
+            val existingByBookId = mutableMapOf<Long, MutableList<AnnotationEntity>>()
             for (i in 0 until annotationsArray.length()) {
                 val obj = annotationsArray.optJSONObject(i) ?: continue
                 val book = resolveBook(
@@ -270,7 +401,7 @@ class QuillshelfBackupManager @Inject constructor(
                 val timestamp = obj.optLong("timestamp", System.currentTimeMillis())
 
                 val existing = existingByBookId.getOrPut(book.id) {
-                    annotationDao.observeAnnotationsForBook(book.id).first()
+                    annotationDao.observeAnnotationsForBook(book.id).first().toMutableList()
                 }
                 val duplicate = existing.any {
                     it.position == position &&
@@ -279,17 +410,17 @@ class QuillshelfBackupManager @Inject constructor(
                         it.timestamp == timestamp
                 }
                 if (!duplicate) {
-                    annotationDao.upsertAnnotation(
-                        AnnotationEntity(
-                            bookId = book.id,
-                            chapterId = null,
-                            highlightedText = highlightedText,
-                            note = note,
-                            position = position,
-                            color = color,
-                            timestamp = timestamp
-                        )
+                    val entity = AnnotationEntity(
+                        bookId = book.id,
+                        chapterId = null,
+                        highlightedText = highlightedText,
+                        note = note,
+                        position = position,
+                        color = color,
+                        timestamp = timestamp
                     )
+                    annotationDao.upsertAnnotation(entity)
+                    existing.add(entity)
                     restoredCount++
                 }
             }
@@ -321,6 +452,10 @@ class QuillshelfBackupManager @Inject constructor(
                     newId
                 }
 
+                val existingMemberIds = collectionDao.observeBooksInCollection(collectionId).first()
+                    .map { it.id }
+                    .toMutableSet()
+
                 val memberObjects = obj.optJSONArray("bookMembers")
                 if (memberObjects != null) {
                     for (j in 0 until memberObjects.length()) {
@@ -331,21 +466,7 @@ class QuillshelfBackupManager @Inject constructor(
                             fileName = m.optString("fileName", "").takeIf { it.isNotBlank() },
                             fileSizeBytes = m.optLong("fileSizeBytes", 0L)
                         ) ?: continue
-                        collectionDao.addBookToCollection(
-                            CollectionBookCrossRef(
-                                collectionId = collectionId,
-                                bookId = book.id,
-                                addedAt = createdAt
-                            )
-                        )
-                        restoredCount++
-                    }
-                } else {
-                    val memberPaths = obj.optJSONArray("bookFilePaths")
-                    if (memberPaths != null) {
-                        for (j in 0 until memberPaths.length()) {
-                            val path = memberPaths.optString(j, "")
-                            val book = booksByPath[path] ?: continue
+                        if (existingMemberIds.add(book.id)) {
                             collectionDao.addBookToCollection(
                                 CollectionBookCrossRef(
                                     collectionId = collectionId,
@@ -354,6 +475,24 @@ class QuillshelfBackupManager @Inject constructor(
                                 )
                             )
                             restoredCount++
+                        }
+                    }
+                } else {
+                    val memberPaths = obj.optJSONArray("bookFilePaths")
+                    if (memberPaths != null) {
+                        for (j in 0 until memberPaths.length()) {
+                            val path = memberPaths.optString(j, "")
+                            val book = booksByPath[path] ?: continue
+                            if (existingMemberIds.add(book.id)) {
+                                collectionDao.addBookToCollection(
+                                    CollectionBookCrossRef(
+                                        collectionId = collectionId,
+                                        bookId = book.id,
+                                        addedAt = createdAt
+                                    )
+                                )
+                                restoredCount++
+                            }
                         }
                     }
                 }
@@ -367,7 +506,7 @@ class QuillshelfBackupManager @Inject constructor(
                 val word = obj.optString("word", "").trim()
                 if (word.isEmpty()) continue
                 val definition = if (obj.has("definition") && !obj.isNull("definition")) {
-                    obj.getString("definition")
+                    obj.getString("definition").trim().takeIf { it.isNotEmpty() }
                 } else {
                     null
                 }
@@ -376,12 +515,95 @@ class QuillshelfBackupManager @Inject constructor(
                 dictionaryDao.upsert(
                     DictionaryEntryEntity(
                         id = existing?.id ?: 0L,
-                        word = word,
-                        definition = definition,
+                        word = existing?.word ?: word,
+                        definition = definition ?: existing?.definition,
                         createdAt = existing?.createdAt ?: createdAt
                     )
                 )
                 restoredCount++
+            }
+        }
+
+        val bookFlagsArray = root.optJSONArray("bookFlags")
+        if (bookFlagsArray != null) {
+            for (i in 0 until bookFlagsArray.length()) {
+                val obj = bookFlagsArray.optJSONObject(i) ?: continue
+                val book = resolveBook(
+                    filePath = obj.optString("filePath", ""),
+                    contentHash = obj.optString("contentHash", "").takeIf { it.isNotBlank() },
+                    fileName = obj.optString("fileName", "").takeIf { it.isNotBlank() },
+                    fileSizeBytes = obj.optLong("fileSizeBytes", 0L)
+                ) ?: continue
+                var applied = false
+                if (obj.optBoolean("isFavorite", false) && !book.isFavorite) {
+                    bookDao.setFavorite(book.id, true)
+                    applied = true
+                }
+                if (obj.optBoolean("toRead", false) && !book.toRead) {
+                    bookDao.setToRead(book.id, true)
+                    applied = true
+                }
+                if (obj.optBoolean("haveRead", false) && !book.haveRead) {
+                    bookDao.setHaveRead(book.id, true)
+                    applied = true
+                }
+                val backupTitleOverride = if (obj.has("titleOverride") && !obj.isNull("titleOverride")) {
+                    obj.getString("titleOverride").trim().takeIf { it.isNotEmpty() }
+                } else null
+                val backupAuthor = if (obj.has("author") && !obj.isNull("author")) {
+                    obj.getString("author").trim().takeIf { it.isNotEmpty() }
+                } else null
+                val backupSeries = if (obj.has("series") && !obj.isNull("series")) {
+                    obj.getString("series").trim().takeIf { it.isNotEmpty() }
+                } else null
+
+                val mergedTitle = backupTitleOverride ?: book.titleOverride
+                val mergedAuthor = backupAuthor ?: book.author
+                val mergedSeries = backupSeries ?: book.series
+                if (
+                    mergedTitle != book.titleOverride ||
+                    mergedAuthor != book.author ||
+                    mergedSeries != book.series
+                ) {
+                    bookDao.updateBookMetadata(book.id, mergedTitle, mergedAuthor, mergedSeries)
+                    applied = true
+                }
+                if (applied) {
+                    restoredCount++
+                }
+            }
+        }
+
+        if (::bookReaderSettingsDao.isInitialized) {
+            val bookSettingsArray = root.optJSONArray("bookReaderSettings")
+            if (bookSettingsArray != null) {
+                for (i in 0 until bookSettingsArray.length()) {
+                    val obj = bookSettingsArray.optJSONObject(i) ?: continue
+                    val book = resolveBook(
+                        filePath = obj.optString("filePath", ""),
+                        contentHash = obj.optString("contentHash", "").takeIf { it.isNotBlank() },
+                        fileName = obj.optString("fileName", "").takeIf { it.isNotBlank() },
+                        fileSizeBytes = obj.optLong("fileSizeBytes", 0L)
+                    ) ?: continue
+                    val existing = bookReaderSettingsDao.getSettingsOnce(book.id)
+                    bookReaderSettingsDao.upsertSettings(
+                        BookReaderSettingsEntity(
+                            bookId = book.id,
+                            colorMode = obj.optString("colorMode", existing?.colorMode ?: "DAY"),
+                            pageFlipStyle = obj.optString("pageFlipStyle", existing?.pageFlipStyle ?: "HORIZONTAL"),
+                            volumeButtonsFlip = obj.optBoolean("volumeButtonsFlip", existing?.volumeButtonsFlip ?: false),
+                            fontSizeSp = obj.optDouble("fontSizeSp", existing?.fontSizeSp?.toDouble() ?: 17.0).toFloat(),
+                            fontFamily = obj.optString("fontFamily", existing?.fontFamily ?: "SERIF"),
+                            textDirection = obj.optString("textDirection", existing?.textDirection ?: "LTR"),
+                            pageMarginDp = obj.optInt("pageMarginDp", existing?.pageMarginDp ?: 16),
+                            progressIndicatorMode = obj.optString(
+                                "progressIndicatorMode",
+                                existing?.progressIndicatorMode ?: "LINE"
+                            )
+                        )
+                    )
+                    restoredCount++
+                }
             }
         }
 
@@ -398,14 +620,12 @@ class QuillshelfBackupManager @Inject constructor(
     }
 
     suspend fun importAutoBackup(): Int = withContext(Dispatchers.IO) {
-        val file = autoBackupFile()
-        if (!file.exists() || file.length() == 0L) return@withContext 0
-        val json = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return@withContext -1
+        val json = readAvailableAutoBackupJson() ?: return@withContext 0
         importBackupFromJson(json)
     }
 
     companion object {
-        const val BACKUP_SCHEMA_VERSION = 2
+        const val BACKUP_SCHEMA_VERSION = 3
         const val AUTO_BACKUP_FILE_NAME = "quillshelf_auto_backup.json"
         const val AUTO_BACKUP_RELATIVE_PATH = "backups/quillshelf_auto_backup.json"
     }

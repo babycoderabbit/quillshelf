@@ -25,11 +25,34 @@ class DictionaryRepositoryImpl @Inject constructor(
         dictionaryDao.upsert(
             DictionaryEntryEntity(
                 id = existing?.id ?: 0L,
-                word = trimmedWord,
-                definition = sanitizedDefinition,
+                word = existing?.word ?: trimmedWord,
+                definition = sanitizedDefinition ?: existing?.definition,
                 createdAt = existing?.createdAt ?: System.currentTimeMillis()
             )
         )
+    }
+
+    override suspend fun updateWord(id: Long, word: String, definition: String?) {
+        val trimmedWord = word.trim()
+        if (trimmedWord.isEmpty()) return
+        val existingById = dictionaryDao.getAllOnce().firstOrNull { it.id == id } ?: return
+        val conflict = dictionaryDao.getByWord(trimmedWord)
+        val sanitizedDefinition = definition?.trim()?.takeIf { it.isNotEmpty() }
+        if (conflict != null && conflict.id != id) {
+            dictionaryDao.upsert(
+                conflict.copy(
+                    definition = sanitizedDefinition ?: conflict.definition ?: existingById.definition
+                )
+            )
+            dictionaryDao.deleteById(id)
+        } else {
+            dictionaryDao.upsert(
+                existingById.copy(
+                    word = trimmedWord,
+                    definition = sanitizedDefinition
+                )
+            )
+        }
     }
 
     override suspend fun deleteWord(id: Long) {

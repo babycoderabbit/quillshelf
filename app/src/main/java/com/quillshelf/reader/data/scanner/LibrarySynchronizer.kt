@@ -138,10 +138,16 @@ class LibrarySynchronizer @Inject constructor(
             existingPaths = existingByPath.keys
         )
 
-        // Preserve trashed books during the 7-day grace period; delete only books no longer on disk.
-        val toDeletePaths = existingBooks
-            .filter { it.id !in matchedExistingIds && it.id !in trashedIds }
-            .map { it.filePath }
+        // Preserve trashed books during the 7-day grace period, and never wipe the library
+        // if a scan unexpectedly returns zero documents (e.g., unreadable/unmounted storage).
+        val shouldSkipDeletions = discoveredDocs.isEmpty() && existingBooks.isNotEmpty()
+        val toDeletePaths = if (shouldSkipDeletions) {
+            emptyList()
+        } else {
+            existingBooks
+                .filter { it.id !in matchedExistingIds && it.id !in trashedIds }
+                .map { it.filePath }
+        }
 
         if (toDeletePaths.isNotEmpty()) {
             toDeletePaths.chunked(DELETE_CHUNK_SIZE).forEach { chunk ->

@@ -51,8 +51,8 @@ class QuillshelfApplication : Application(), Configuration.Provider {
                 val settings = readerPreferencesDataStore.settings.first()
                 if (settings.autoBackupEnabled) {
                     AutoBackupWorker.schedule(this@QuillshelfApplication, settings.backupFrequency)
-                    if (!backupManager.hasAutoBackupFile()) {
-                        backupManager.createAutoBackup()
+                    if (!backupManager.hasAutoBackupFile() && backupManager.hasRestorableData()) {
+                        backupManager.createAutoBackup(skipIfEmpty = true)
                     }
                 } else {
                     AutoBackupWorker.cancel(this@QuillshelfApplication)

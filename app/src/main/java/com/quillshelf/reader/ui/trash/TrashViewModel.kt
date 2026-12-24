@@ -65,4 +65,10 @@ class TrashViewModel @Inject constructor(
             trashRepository.deletePermanently(bookId, originalFilePath)
         }
     }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            trashRepository.emptyTrash()
+        }
+    }
 }

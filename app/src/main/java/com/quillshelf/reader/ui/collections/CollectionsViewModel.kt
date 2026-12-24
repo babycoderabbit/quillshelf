@@ -1,5 +1,6 @@
 package com.quillshelf.reader.ui.collections
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -50,6 +52,12 @@ class CollectionsViewModel @Inject constructor(
 
     private val selectedCollectionId = MutableStateFlow<Long?>(null)
     private val expandedActionBookId = MutableStateFlow<Long?>(null)
+    private val _collectionError = MutableStateFlow<String?>(null)
+    val collectionError: StateFlow<String?> = _collectionError.asStateFlow()
+
+    fun clearCollectionError() {
+        _collectionError.value = null
+    }
 
     private val collectionsWithBooksFlow: Flow<List<CollectionWithBookCount>> =
         collectionRepository.observeAllCollections().flatMapLatest { collections ->
@@ -72,7 +80,7 @@ class CollectionsViewModel @Inject constructor(
     val uiState: StateFlow<CollectionsUiState> = combine(
         collectionsWithBooksFlow,
         bookRepository.observeAllBooks(),
-        readingProgressRepository.observeRecentlyRead(limit = 500),
+        readingProgressRepository.observeAllProgress(),
         readerPreferencesDataStore.settings,
         selectedCollectionId,
         expandedActionBookId
@@ -143,9 +151,26 @@ class CollectionsViewModel @Inject constructor(
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val collectionId = collectionRepository.createCollection(trimmed)
-            selectedBookIds.forEach { bookId ->
-                collectionRepository.addBookToCollection(collectionId, bookId)
+            val duplicate = runCatching {
+                collectionRepository.findByNameIgnoreCase(trimmed)
+            }.getOrNull()
+            if (duplicate != null) {
+                _collectionError.value = "A collection named \"$trimmed\" already exists"
+                return@launch
+            }
+            runCatching {
+                val collectionId = collectionRepository.createCollection(trimmed)
+                selectedBookIds.forEach { bookId ->
+                    collectionRepository.addBookToCollection(collectionId, bookId)
+                }
+            }.onSuccess {
+                _collectionError.value = null
+            }.onFailure { error ->
+                _collectionError.value = if (error is SQLiteConstraintException) {
+                    "A collection named \"$trimmed\" already exists"
+                } else {
+                    "Could not create collection: ${error.message ?: "Unknown error"}"
+                }
             }
         }
     }
@@ -154,7 +179,24 @@ class CollectionsViewModel @Inject constructor(
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            collectionRepository.renameCollection(collectionId, trimmed)
+            val duplicate = runCatching {
+                collectionRepository.findByNameIgnoreCase(trimmed)
+            }.getOrNull()
+            if (duplicate != null && duplicate.id != collectionId) {
+                _collectionError.value = "A collection named \"$trimmed\" already exists"
+                return@launch
+            }
+            runCatching {
+                collectionRepository.renameCollection(collectionId, trimmed)
+            }.onSuccess {
+                _collectionError.value = null
+            }.onFailure { error ->
+                _collectionError.value = if (error is SQLiteConstraintException) {
+                    "A collection named \"$trimmed\" already exists"
+                } else {
+                    "Could not rename collection: ${error.message ?: "Unknown error"}"
+                }
+            }
         }
     }
 

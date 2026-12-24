@@ -5,21 +5,31 @@ import com.quillshelf.reader.di.IoDispatcher
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
+
+sealed class UpdateCheckResult {
+    data object UpToDate : UpdateCheckResult()
+    data class Available(val info: AppUpdateInfo) : UpdateCheckResult()
+    data class Error(val message: String) : UpdateCheckResult()
+}
 
 @Singleton
 class GitHubUpdateChecker @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
 
-    suspend fun checkForUpdate(
+    suspend fun checkForUpdateResult(
         currentVersion: String = BuildConfig.VERSION_NAME
-    ): AppUpdateInfo? = withContext(ioDispatcher) {
-        runCatching {
-            val connection = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+    ): UpdateCheckResult = withContext(ioDispatcher) {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 8_000
@@ -27,15 +37,33 @@ class GitHubUpdateChecker @Inject constructor(
                 setRequestProperty("User-Agent", "Quillshelf-Android/${BuildConfig.VERSION_NAME}")
             }
 
-            try {
-                if (connection.responseCode !in 200..299) return@runCatching null
-                val body = connection.inputStream.bufferedReader().use { it.readText() }
-                parseLatestRelease(body, currentVersion)
-            } finally {
-                connection.disconnect()
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                return@withContext UpdateCheckResult.Error("GitHub returned HTTP $code")
             }
-        }.getOrNull()
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val updateInfo = parseLatestRelease(body, currentVersion)
+            if (updateInfo != null) {
+                UpdateCheckResult.Available(updateInfo)
+            } else {
+                UpdateCheckResult.UpToDate
+            }
+        } catch (_: UnknownHostException) {
+            UpdateCheckResult.Error("No internet connection")
+        } catch (_: SocketTimeoutException) {
+            UpdateCheckResult.Error("Connection timed out")
+        } catch (e: IOException) {
+            UpdateCheckResult.Error("Network error: ${e.message ?: "Unable to reach GitHub"}")
+        } catch (e: Exception) {
+            UpdateCheckResult.Error("Update check failed: ${e.message ?: "Unknown error"}")
+        } finally {
+            connection?.disconnect()
+        }
     }
+
+    suspend fun checkForUpdate(
+        currentVersion: String = BuildConfig.VERSION_NAME
+    ): AppUpdateInfo? = (checkForUpdateResult(currentVersion) as? UpdateCheckResult.Available)?.info
 
     internal fun parseLatestRelease(
         jsonBody: String,

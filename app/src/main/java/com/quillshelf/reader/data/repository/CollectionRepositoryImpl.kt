@@ -25,6 +25,9 @@ class CollectionRepositoryImpl @Inject constructor(
     override fun observeCollectionsForBook(bookId: Long): Flow<List<BookCollection>> =
         collectionDao.observeCollectionsForBook(bookId).map { list -> list.map { it.toDomain() } }
 
+    override suspend fun findByNameIgnoreCase(name: String): BookCollection? =
+        collectionDao.getCollectionByNameIgnoreCase(name.trim())?.toDomain()
+
     override suspend fun createCollection(name: String, createdAt: Long): Long =
         collectionDao.insertCollection(
             CollectionEntity(

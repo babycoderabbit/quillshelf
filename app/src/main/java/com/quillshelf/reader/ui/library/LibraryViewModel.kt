@@ -53,7 +53,7 @@ class LibraryViewModel @Inject constructor(
 
     private val booksAndProgressFlow = combine(
         bookRepository.observeAllBooks(),
-        readingProgressRepository.observeRecentlyRead(limit = 200),
+        readingProgressRepository.observeAllProgress(),
         readerPreferencesDataStore.readingStats
     ) { books, recentProgressList, stats ->
         val progressByBookId = recentProgressList.associateBy { it.bookId }

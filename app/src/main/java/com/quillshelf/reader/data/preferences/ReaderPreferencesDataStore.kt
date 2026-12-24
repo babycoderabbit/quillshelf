@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.quillshelf.reader.domain.model.AccentPreset
 import com.quillshelf.reader.domain.model.BackupFrequency
+import com.quillshelf.reader.domain.model.DailyReadingPoint
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
@@ -21,6 +22,7 @@ import com.quillshelf.reader.domain.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
+import java.time.format.TextStyle
 import java.time.temporal.WeekFields
 import java.util.Locale
 import javax.inject.Inject
@@ -115,12 +117,44 @@ class ReaderPreferencesDataStore @Inject constructor(
         } else {
             0L
         }
+        val historyMap = parseDailyHistory(prefs[KEY_DAILY_HISTORY]).toMutableMap()
+        if (dailySeconds > 0L) {
+            historyMap[today] = maxOf(historyMap[today] ?: 0L, dailySeconds)
+        }
+        val todayDate = LocalDate.ofEpochDay(today)
+        val locale = Locale.getDefault()
+        val dailyHistory = (6 downTo 0).map { daysAgo ->
+            val date = todayDate.minusDays(daysAgo.toLong())
+            val epochDay = date.toEpochDay()
+            val seconds = historyMap[epochDay] ?: 0L
+            val dayLabel = date.dayOfWeek
+                .getDisplayName(TextStyle.NARROW, locale)
+                .takeIf { it.isNotBlank() }
+                ?: date.dayOfWeek.getDisplayName(TextStyle.SHORT, locale).take(1)
+            DailyReadingPoint(
+                epochDay = epochDay,
+                dayLabel = dayLabel,
+                minutes = (seconds / 60L).toInt(),
+                isToday = daysAgo == 0
+            )
+        }
 
         ReadingStats(
             streakDays = activeStreak,
             weeklyReadingMinutes = (weeklySeconds / 60L).toInt(),
-            dailyReadingMinutes = (dailySeconds / 60L).toInt()
+            dailyReadingMinutes = (dailySeconds / 60L).toInt(),
+            dailyHistory = dailyHistory
         )
+    }
+
+    val isAutoBackupPromptDismissed: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_DISMISSED_BACKUP_RESTORE] ?: false
+    }
+
+    suspend fun markAutoBackupPromptDismissed(dismissed: Boolean = true) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DISMISSED_BACKUP_RESTORE] = dismissed
+        }
     }
 
     suspend fun setFontSize(sizeSp: Float) {
@@ -301,9 +335,36 @@ class ReaderPreferencesDataStore @Inject constructor(
 
             val prevDailyDay = prefs[KEY_DAILY_EPOCH_DAY]
             val prevDailySeconds = if (prevDailyDay == todayEpochDay) prefs[KEY_DAILY_SECONDS] ?: 0L else 0L
+            val newDailySeconds = prevDailySeconds + durationSeconds
             prefs[KEY_DAILY_EPOCH_DAY] = todayEpochDay
-            prefs[KEY_DAILY_SECONDS] = prevDailySeconds + durationSeconds
+            prefs[KEY_DAILY_SECONDS] = newDailySeconds
+
+            val history = parseDailyHistory(prefs[KEY_DAILY_HISTORY]).toMutableMap()
+            history[todayEpochDay] = newDailySeconds
+            prefs[KEY_DAILY_HISTORY] = serializeDailyHistory(history, todayEpochDay)
         }
+    }
+
+    private fun parseDailyHistory(raw: String?): Map<Long, Long> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return raw.split(',')
+            .mapNotNull { entry ->
+                val parts = entry.split(':')
+                if (parts.size != 2) return@mapNotNull null
+                val day = parts[0].trim().toLongOrNull() ?: return@mapNotNull null
+                val seconds = parts[1].trim().toLongOrNull()?.coerceAtLeast(0L) ?: return@mapNotNull null
+                day to seconds
+            }
+            .toMap()
+    }
+
+    private fun serializeDailyHistory(history: Map<Long, Long>, todayEpochDay: Long): String {
+        val minDay = todayEpochDay - 6L
+        return history
+            .filter { (day, seconds) -> day in minDay..todayEpochDay && seconds > 0L }
+            .toSortedMap()
+            .entries
+            .joinToString(",") { (day, seconds) -> "$day:$seconds" }
     }
 
     private fun parseReaderOrientation(raw: String?): ReaderOrientation =
@@ -341,5 +402,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEY_WEEKLY_SECONDS = longPreferencesKey("stats_weekly_seconds")
         val KEY_DAILY_EPOCH_DAY = longPreferencesKey("stats_daily_epoch_day")
         val KEY_DAILY_SECONDS = longPreferencesKey("stats_daily_seconds")
+        val KEY_DAILY_HISTORY = stringPreferencesKey("stats_daily_history")
+        val KEY_DISMISSED_BACKUP_RESTORE = booleanPreferencesKey("dismissed_auto_backup_restore")
     }
 }

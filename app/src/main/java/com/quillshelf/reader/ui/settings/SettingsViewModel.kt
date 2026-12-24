@@ -3,6 +3,7 @@ package com.quillshelf.reader.ui.settings
 import android.app.LocaleManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
 import android.os.LocaleList
@@ -16,9 +17,11 @@ import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.data.repository.BookRepository
 import com.quillshelf.reader.data.repository.DictionaryRepository
 import com.quillshelf.reader.data.repository.LibraryRootRepository
+import com.quillshelf.reader.data.saf.SafLibraryManager
 import com.quillshelf.reader.data.update.ApkUpdateDownloader
 import com.quillshelf.reader.data.update.AppUpdateInfo
 import com.quillshelf.reader.data.update.GitHubUpdateChecker
+import com.quillshelf.reader.data.update.UpdateCheckResult
 import com.quillshelf.reader.data.worker.AutoBackupWorker
 import com.quillshelf.reader.domain.model.AccentPreset
 import com.quillshelf.reader.domain.model.BackupFrequency
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -87,11 +91,23 @@ class SettingsViewModel @Inject constructor(
     private val isBackupInProgress = MutableStateFlow(false)
     private val backupStatusMessage = MutableStateFlow<String?>(null)
     private val translatorUrlError = MutableStateFlow<String?>(null)
+    private val permissionRefreshTrigger = MutableStateFlow(0)
+
+    private val effectivePermissionFlow = combine(
+        libraryRootRepository.libraryRootUri,
+        libraryRootRepository.hasValidPermission,
+        permissionRefreshTrigger
+    ) { rootUri, hasPermission, _ ->
+        hasPermission ||
+            (rootUri == SafLibraryManager.FULL_DEVICE_SCAN_URI &&
+                libraryRootRepository.isAllFilesAccessGranted()) ||
+            (rootUri == null && libraryRootRepository.isAllFilesAccessGranted())
+    }
 
     private val baseFlow = combine(
         readerPreferencesDataStore.settings,
         libraryRootRepository.libraryRootUri,
-        libraryRootRepository.hasValidPermission,
+        effectivePermissionFlow,
         bookRepository.observeBookCount(),
         libraryRootRepository.scanStatus
     ) { settings, rootUri, hasPermission, bookCount, scanStatus ->
@@ -239,6 +255,7 @@ class SettingsViewModel @Inject constructor(
     fun onFolderPicked(uri: Uri?) {
         if (uri == null) return
         viewModelScope.launch {
+            backupBeforeScopeSwitchIfNeeded()
             libraryRootRepository.setLibraryRoot(uri)
         }
     }
@@ -249,9 +266,25 @@ class SettingsViewModel @Inject constructor(
 
     fun isAllFilesAccessGranted(): Boolean = libraryRootRepository.isAllFilesAccessGranted()
 
+    fun refreshPermissionState() {
+        permissionRefreshTrigger.value++
+    }
+
     fun enableFullDeviceScan() {
         viewModelScope.launch {
+            backupBeforeScopeSwitchIfNeeded()
             libraryRootRepository.enableFullDeviceScan()
+        }
+    }
+
+    private suspend fun backupBeforeScopeSwitchIfNeeded() {
+        val autoBackupEnabled = runCatching {
+            readerPreferencesDataStore.settings.first().autoBackupEnabled
+        }.getOrDefault(false)
+        if (!autoBackupEnabled) return
+        val hasData = runCatching { backupManager.hasRestorableData() }.getOrDefault(false)
+        if (hasData) {
+            runCatching { backupManager.createAutoBackup(skipIfEmpty = true) }
         }
     }
 
@@ -273,14 +306,36 @@ class SettingsViewModel @Inject constructor(
 
     fun setBackupFolderUri(uri: Uri?) {
         viewModelScope.launch {
+            val previousUriRaw = readerPreferencesDataStore.settings.first().backupFolderUri
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             if (uri != null) {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                runCatching {
+                val taken = runCatching {
                     context.contentResolver.takePersistableUriPermission(uri, flags)
+                }
+                if (taken.isFailure) {
+                    backupStatusMessage.value =
+                        "Could not persist backup folder permission: ${taken.exceptionOrNull()?.message ?: "Permission denied"}"
+                    return@launch
+                }
+                if (!previousUriRaw.isNullOrBlank() && previousUriRaw != uri.toString()) {
+                    runCatching {
+                        context.contentResolver.releasePersistableUriPermission(
+                            Uri.parse(previousUriRaw),
+                            flags
+                        )
+                    }
                 }
                 readerPreferencesDataStore.setBackupFolderUri(uri.toString())
                 backupStatusMessage.value = "Backup folder updated"
             } else {
+                if (!previousUriRaw.isNullOrBlank()) {
+                    runCatching {
+                        context.contentResolver.releasePersistableUriPermission(
+                            Uri.parse(previousUriRaw),
+                            flags
+                        )
+                    }
+                }
                 readerPreferencesDataStore.setBackupFolderUri(null)
                 backupStatusMessage.value = "Using app private storage for backups"
             }
@@ -428,6 +483,15 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun updateDictionaryWord(id: Long, word: String, definition: String?) {
+        val trimmedWord = word.trim()
+        if (trimmedWord.isEmpty()) return
+        val cleanDefinition = definition?.trim()?.takeIf { it.isNotEmpty() }
+        viewModelScope.launch {
+            dictionaryRepository.updateWord(id, trimmedWord, cleanDefinition)
+        }
+    }
+
     fun deleteDictionaryWord(id: Long) {
         viewModelScope.launch {
             dictionaryRepository.deleteWord(id)
@@ -459,7 +523,9 @@ class SettingsViewModel @Inject constructor(
     fun setInterfaceLanguage(languageCode: String) {
         viewModelScope.launch {
             readerPreferencesDataStore.setInterfaceLanguage(languageCode)
-            if (languageCode != "system") {
+            if (languageCode == "system") {
+                Locale.setDefault(Resources.getSystem().configuration.locales[0])
+            } else {
                 Locale.setDefault(Locale.forLanguageTag(languageCode))
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -480,13 +546,20 @@ class SettingsViewModel @Inject constructor(
             isCheckingUpdates.value = true
             updateError.value = null
             updateStatusMessage.value = "Checking GitHub Releases..."
-            val update = updateChecker.checkForUpdate()
+            val result = updateChecker.checkForUpdateResult()
             isCheckingUpdates.value = false
-            if (update != null) {
-                availableUpdate.value = update
-                updateStatusMessage.value = "Update ${update.tagName} available"
-            } else {
-                updateStatusMessage.value = "You're on the latest version (v${BuildConfig.VERSION_NAME})"
+            when (result) {
+                is UpdateCheckResult.Available -> {
+                    availableUpdate.value = result.info
+                    updateStatusMessage.value = "Update ${result.info.tagName} available"
+                }
+                UpdateCheckResult.UpToDate -> {
+                    updateStatusMessage.value = "You're on the latest version (v${BuildConfig.VERSION_NAME})"
+                }
+                is UpdateCheckResult.Error -> {
+                    updateError.value = result.message
+                    updateStatusMessage.value = result.message
+                }
             }
         }
     }

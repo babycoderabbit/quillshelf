@@ -147,17 +147,34 @@ object BookFileSharer {
         val targetDir = DocumentFile.fromTreeUri(context, treeUri) ?: return 0
         var copiedCount = 0
         books.forEach { book ->
-            val source = File(book.filePath)
-            if (!source.exists() || !source.isFile) return@forEach
             val mime = mimeTypeForFormat(book.format)
-            val destFile = targetDir.createFile(mime, source.name) ?: return@forEach
-            val ok = runCatching {
-                context.contentResolver.openOutputStream(destFile.uri)?.use { out ->
-                    source.inputStream().use { input ->
-                        input.copyTo(out)
-                    }
-                } ?: false
-            }.isSuccess
+            val ok = if (book.filePath.startsWith("content://")) {
+                runCatching {
+                    val sourceUri = Uri.parse(book.filePath)
+                    val sourceDoc = DocumentFile.fromSingleUri(context, sourceUri)
+                    val fileName = sourceDoc?.name?.takeIf { it.isNotBlank() }
+                        ?: "${book.displayTitle}.${book.format.name.lowercase()}"
+                    val destFile = targetDir.createFile(mime, fileName) ?: return@runCatching false
+                    context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                        context.contentResolver.openOutputStream(destFile.uri)?.use { out ->
+                            input.copyTo(out)
+                            true
+                        } ?: false
+                    } ?: false
+                }.getOrDefault(false)
+            } else {
+                val source = File(book.filePath)
+                if (!source.exists() || !source.isFile) return@forEach
+                val destFile = targetDir.createFile(mime, source.name) ?: return@forEach
+                runCatching {
+                    context.contentResolver.openOutputStream(destFile.uri)?.use { out ->
+                        source.inputStream().use { input ->
+                            input.copyTo(out)
+                            true
+                        }
+                    } ?: false
+                }.getOrDefault(false)
+            }
             if (ok) copiedCount++
         }
         return copiedCount
