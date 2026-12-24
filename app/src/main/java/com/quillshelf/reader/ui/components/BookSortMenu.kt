@@ -7,8 +7,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -64,7 +64,7 @@ fun BookSortDropdownButton(
 
     Box(modifier = modifier) {
         LiquidGlassCircleButton(
-            icon = Icons.Rounded.Sort,
+            icon = Icons.AutoMirrored.Rounded.Sort,
             contentDescription = "Sort books",
             onClick = { expanded = true }
         )

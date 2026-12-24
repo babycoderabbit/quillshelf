@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,8 +34,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.AlertDialog
@@ -41,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -119,6 +123,8 @@ private val SCREEN_ON_EXTRA_OPTIONS = listOf(0, 5, 10, 15, 30)
 
 @Composable
 fun SettingsScreen(
+    fromReader: Boolean = false,
+    onBack: () -> Unit = {},
     onOpenDictionary: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -196,18 +202,39 @@ fun SettingsScreen(
                     start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
                     end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
                     top = statusBarTop + 16.dp,
-                    bottom = navBarBottom + 96.dp
+                    bottom = navBarBottom + 112.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item {
-                    Text(
-                        text = LocalAppStrings.current.settingsTitle,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        color = glassColors.textPrimary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (fromReader) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = strings.back,
+                                    tint = glassColors.textPrimary
+                                )
+                            }
+                        }
+                        Text(
+                            text = strings.settingsTitle,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            color = glassColors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 if (isExpanded) {
@@ -295,7 +322,7 @@ fun SettingsScreen(
                     }
                     item {
                         CollapsibleSettingsSection(
-                            title = "File Scan",
+                            title = strings.sectionFileScan,
                             summary = "${uiState.indexedBookCount} books indexed",
                             expanded = expandedSectionKey == "scan",
                             onToggle = { toggleSection("scan") }
@@ -315,7 +342,7 @@ fun SettingsScreen(
                     }
                     item {
                         CollapsibleSettingsSection(
-                            title = "Backup & Restore",
+                            title = strings.sectionBackupRestore,
                             summary = if (uiState.settings.autoBackupEnabled) {
                                 "Auto-backup • ${uiState.settings.backupFrequency.label}"
                             } else {
@@ -359,7 +386,7 @@ fun SettingsScreen(
                     }
                     item {
                         CollapsibleSettingsSection(
-                            title = "Translator, Dictionary & Web",
+                            title = strings.sectionLookup,
                             summary = "${uiState.dictionaryWordCount} saved words",
                             expanded = expandedSectionKey == "lookup",
                             onToggle = { toggleSection("lookup") }
@@ -373,7 +400,7 @@ fun SettingsScreen(
                     }
                     item {
                         CollapsibleSettingsSection(
-                            title = "Full-Screen Mode",
+                            title = strings.sectionFullScreen,
                             summary = if (uiState.settings.fullScreenReading) "System bars hidden while reading" else "Standard system bars",
                             expanded = expandedSectionKey == "fullscreen",
                             onToggle = { toggleSection("fullscreen") }
@@ -383,7 +410,7 @@ fun SettingsScreen(
                     }
                     item {
                         CollapsibleSettingsSection(
-                            title = "Multi-Document Mode",
+                            title = strings.sectionMultiDocument,
                             summary = if (uiState.settings.multiDocumentMode) "In-app switcher enabled" else "Off",
                             expanded = expandedSectionKey == "multidoc",
                             onToggle = { toggleSection("multidoc") }
@@ -393,7 +420,7 @@ fun SettingsScreen(
                     }
                     item {
                         CollapsibleSettingsSection(
-                            title = "Screen-On Timer",
+                            title = strings.sectionScreenOn,
                             summary = "+${uiState.settings.screenOnExtraMinutes} min while reading",
                             expanded = expandedSectionKey == "screenon",
                             onToggle = { toggleSection("screenon") }
@@ -403,7 +430,7 @@ fun SettingsScreen(
                     }
                     item {
                         CollapsibleSettingsSection(
-                            title = "Other & Statistics",
+                            title = strings.sectionOther,
                             summary = "Language, stats, about",
                             expanded = expandedSectionKey == "other",
                             onToggle = { toggleSection("other") }
@@ -417,7 +444,7 @@ fun SettingsScreen(
                     }
                     item {
                         CollapsibleSettingsSection(
-                            title = "App Updates",
+                            title = strings.appUpdates,
                             summary = "v${uiState.appVersion}",
                             expanded = expandedSectionKey == "updates",
                             onToggle = { toggleSection("updates") }
@@ -430,14 +457,6 @@ fun SettingsScreen(
                     }
                 }
             }
-            // Keep status bar area legible so scrolling cards never collide with clock/battery icons
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(statusBarTop)
-                    .background(glassColors.background.copy(alpha = 0.94f))
-            )
         }
 
         if (showExclusionsDialog) {
@@ -689,26 +708,33 @@ private fun AppearanceSettingsPanel(
                         val isSelected = uiState.settings.accentPreset == preset
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
-                                .background(swatchColor)
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(2.5.dp, glassColors.textPrimary, CircleShape)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
                                 .clickable { viewModel.setAccentPreset(preset) },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "${preset.label} selected",
-                                    tint = if (glassColors.isDark) Color(0xFF111317) else Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchColor)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(2.5.dp, glassColors.textPrimary, CircleShape)
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "${preset.label} selected",
+                                        tint = if (glassColors.isDark) Color(0xFF111317) else Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -905,6 +931,7 @@ private fun FileScanSettingsPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onOpenExclusions)
                     .padding(vertical = 4.dp),
@@ -928,7 +955,7 @@ private fun FileScanSettingsPanel(
                     )
                 }
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = "Manage scan exclusions",
                     tint = glassColors.textSecondary,
                     modifier = Modifier.size(20.dp)
@@ -1015,6 +1042,7 @@ private fun BackupRestoreSettingsPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onPickBackupFolder)
                     .padding(vertical = 4.dp),
@@ -1036,19 +1064,24 @@ private fun BackupRestoreSettingsPanel(
                     )
                 }
                 if (!uiState.settings.backupFolderUri.isNullOrBlank()) {
-                    Text(
-                        text = "Reset",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = glassColors.primaryAccent,
-                        fontWeight = FontWeight.SemiBold,
+                    Box(
                         modifier = Modifier
+                            .heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onClearBackupFolder)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glassColors.primaryAccent,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = "Choose backup folder",
                         tint = glassColors.textSecondary,
                         modifier = Modifier.size(20.dp)
@@ -1125,7 +1158,7 @@ private fun ReadingFeaturesPanel(
 
             SettingsSwitchRow(
                 title = "Read book on start",
-                subtitle = "Automatically open your last read book when launching QuillShelf",
+                subtitle = "Automatically open your last read book when launching Quillshelf",
                 checked = uiState.settings.readBookOnStart,
                 onCheckedChange = viewModel::setReadBookOnStart
             )
@@ -1425,6 +1458,7 @@ private fun TranslatorDictionarySettingsPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onOpenDictionary)
                     .padding(vertical = 4.dp),
@@ -1444,7 +1478,7 @@ private fun TranslatorDictionarySettingsPanel(
                     )
                 }
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = "Open App Dictionary",
                     tint = glassColors.textSecondary,
                     modifier = Modifier.size(20.dp)
@@ -1631,6 +1665,9 @@ private fun OtherSettingsPanel(
                                 )
                             }
                         }
+                        repeat(3 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -1656,6 +1693,7 @@ private fun OtherSettingsPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onOpenAbout)
                     .padding(vertical = 4.dp),
@@ -1669,13 +1707,13 @@ private fun OtherSettingsPanel(
                         color = glassColors.textPrimary
                     )
                     Text(
-                        text = "QuillShelf v${uiState.appVersion} • Open-source licenses",
+                        text = "Quillshelf v${uiState.appVersion} • Open-source licenses",
                         style = MaterialTheme.typography.labelSmall,
                         color = glassColors.textSecondary
                     )
                 }
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = "About the app",
                     tint = glassColors.textSecondary,
                     modifier = Modifier.size(20.dp)
@@ -1698,7 +1736,7 @@ private fun AppUpdatesPanel(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "App Updates",
+                text = LocalAppStrings.current.appUpdates,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = glassColors.textPrimary
@@ -1707,6 +1745,7 @@ private fun AppUpdatesPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(enabled = !uiState.isCheckingUpdates, onClick = onCheckForUpdates)
                     .padding(vertical = 4.dp),
@@ -1715,7 +1754,7 @@ private fun AppUpdatesPanel(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Check for Updates",
+                        text = LocalAppStrings.current.checkForUpdates,
                         style = MaterialTheme.typography.bodyMedium,
                         color = glassColors.textPrimary
                     )
@@ -1726,7 +1765,7 @@ private fun AppUpdatesPanel(
                     )
                 }
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = "Check for updates",
                     tint = glassColors.textSecondary,
                     modifier = Modifier.size(20.dp)

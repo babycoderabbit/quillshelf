@@ -168,13 +168,6 @@ fun LiquidGlassPanel(
     ) {
         val backdropModifier = Modifier
             .matchParentSize()
-            .let { base ->
-                if (useFrostedGlass && isApi31Plus) {
-                    base.blur(blurRadius)
-                } else {
-                    base
-                }
-            }
             .graphicsLayer {
                 this.shape = shape
                 this.clip = true
@@ -318,19 +311,34 @@ fun <T> LiquidGlassSegmentedControl(
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
-    val activePillColor = if (glassColors.isDark) {
-        Color.White.copy(alpha = 0.16f)
+    val troughColor = if (glassColors.isDark) {
+        Color.White.copy(alpha = 0.08f)
     } else {
-        Color.White.copy(alpha = 0.78f)
+        Color.Black.copy(alpha = 0.06f)
+    }
+    val troughBorderColor = if (glassColors.isDark) {
+        Color.White.copy(alpha = 0.10f)
+    } else {
+        Color.Black.copy(alpha = 0.08f)
+    }
+    val activePillColor = if (glassColors.isDark) {
+        Color.White.copy(alpha = 0.18f)
+    } else {
+        Color.White
+    }
+    val activePillBorderColor = if (glassColors.isDark) {
+        Color.White.copy(alpha = 0.20f)
+    } else {
+        Color.Black.copy(alpha = 0.12f)
     }
 
-    LiquidGlassPanel(
-        modifier = modifier.fillMaxWidth(),
-        shape = CircleShape,
-        tintAlpha = 0.64f,
-        blurRadius = 18.dp,
-        shadowElevation = 2.dp,
-        contentPadding = PaddingValues(4.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(troughColor)
+            .border(width = 0.75.dp, color = troughBorderColor, shape = CircleShape)
+            .padding(4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -343,7 +351,19 @@ fun <T> LiquidGlassSegmentedControl(
                     modifier = Modifier
                         .weight(1f)
                         .clip(CircleShape)
-                        .background(if (isSelected) activePillColor else Color.Transparent)
+                        .then(
+                            if (isSelected) {
+                                Modifier
+                                    .background(activePillColor)
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = activePillBorderColor,
+                                        shape = CircleShape
+                                    )
+                            } else {
+                                Modifier
+                            }
+                        )
                         .clickable { onOptionSelected(option) }
                         .padding(vertical = 8.dp, horizontal = 10.dp),
                     contentAlignment = Alignment.Center

@@ -1,11 +1,5 @@
 package com.quillshelf.reader.ui.components
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,13 +14,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +49,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.quillshelf.reader.domain.model.BookCollection
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 
@@ -90,18 +86,17 @@ fun BookCollectionsBottomSheet(
         allCollections.filter { it.id in memberCollectionIds }
     }
 
-    BackHandler(enabled = visible) {
-        onDismiss()
-    }
+    if (!visible) return
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
-        modifier = modifier.fillMaxSize()
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.45f))
                 .clickable(
@@ -111,33 +106,29 @@ fun BookCollectionsBottomSheet(
                 ),
             contentAlignment = Alignment.BottomCenter
         ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = slideInVertically(initialOffsetY = { it }),
-                exit = slideOutVertically(targetOffsetY = { it })
+            LiquidGlassPanel(
+                modifier = Modifier
+                    .widthIn(max = 580.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.75f)
+                    .imePadding()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
+                tintAlpha = 0.92f,
+                blurRadius = 26.dp,
+                shadowElevation = 20.dp,
+                contentPadding = PaddingValues(0.dp)
             ) {
-                LiquidGlassPanel(
+                Column(
                     modifier = Modifier
-                        .widthIn(max = 580.dp)
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.75f)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        ),
-                    shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
-                    tintAlpha = 0.92f,
-                    blurRadius = 26.dp,
-                    shadowElevation = 20.dp,
-                    contentPadding = PaddingValues(0.dp)
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 18.dp)
-                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -186,14 +177,14 @@ fun BookCollectionsBottomSheet(
                                 icon = Icons.Rounded.Close,
                                 contentDescription = "Close Collections",
                                 onClick = onDismiss,
-                                size = 36.dp,
+                                size = 44.dp,
                                 tint = glassColors.textPrimary
                             )
                         }
 
                         LazyColumn(
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1f, fill = false)
                                 .fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             contentPadding = PaddingValues(bottom = 16.dp)
@@ -421,4 +412,3 @@ fun BookCollectionsBottomSheet(
             }
         }
     }
-}

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -186,8 +187,12 @@ fun LibraryScreen(
             }
         }
 
+        val inProgressIds = remember(displayedBooks) {
+            displayedBooks.filter { it.progress != null }.mapTo(HashSet()) { it.book.id }
+        }
         val actionsController = rememberBookActionsController(
-            visibleBooks = displayedBooks.map { it.book }
+            visibleBooks = displayedBooks.map { it.book },
+            inProgressBookIds = inProgressIds
         )
 
         BookCollectionView(
@@ -296,13 +301,40 @@ fun LibraryScreen(
                         actionLabel = if (isFullDeviceMode) "Rescan Device" else "Rescan Folder",
                         onAction = viewModel::onRescanRequested
                     )
-                } else {
+                } else if (uiState.searchQuery.isNotBlank()) {
                     EmptyLibraryGlassCard(
                         title = "No matching books",
                         subtitle = "Try a different search term or clear the filter.",
                         actionLabel = "Clear Search",
                         onAction = viewModel::closeSearch
                     )
+                } else {
+                    when (selectedSubTab) {
+                        LibrarySubTab.READING -> EmptyLibraryGlassCard(
+                            title = "No books in progress",
+                            subtitle = "Open any book to start reading and it will appear here.",
+                            actionLabel = "View All Books",
+                            onAction = { selectedSubTab = LibrarySubTab.ALL }
+                        )
+                        LibrarySubTab.TO_READ -> EmptyLibraryGlassCard(
+                            title = "Your To Read list is empty",
+                            subtitle = "Long-press any book to queue it for later.",
+                            actionLabel = "View All Books",
+                            onAction = { selectedSubTab = LibrarySubTab.ALL }
+                        )
+                        LibrarySubTab.FINISHED -> EmptyLibraryGlassCard(
+                            title = "No finished books yet",
+                            subtitle = "Books you finish or mark as Have Read will appear here.",
+                            actionLabel = "View All Books",
+                            onAction = { selectedSubTab = LibrarySubTab.ALL }
+                        )
+                        else -> EmptyLibraryGlassCard(
+                            title = "No matching books",
+                            subtitle = "Try a different search term or clear the filter.",
+                            actionLabel = "Clear Search",
+                            onAction = viewModel::closeSearch
+                        )
+                    }
                 }
             }
         )
@@ -333,6 +365,7 @@ private fun LibraryHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -343,13 +376,15 @@ private fun LibraryHeader(
                 size = 40.dp,
                 tint = glassColors.textPrimary
             )
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = appStrings.libraryTitle,
                     style = MaterialTheme.typography.headlineMedium,
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
-                    color = glassColors.textPrimary
+                    color = glassColors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 val statusText = when (scanStatus) {
                     ScanStatus.Scanning -> "Indexing library..."
@@ -419,14 +454,15 @@ private fun DailyGoalRingButton(
 ) {
     val glassColors = LocalGlassColors.current
     val progress = (dailyMinutes / 30f).coerceIn(0f, 1f)
+    val label = if (dailyMinutes >= 60) "${dailyMinutes / 60}h" else "${dailyMinutes}m"
     Box(
         modifier = Modifier
-            .size(42.dp)
+            .size(44.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(38.dp)) {
+        Canvas(modifier = Modifier.size(40.dp)) {
             val strokePx = 3.5.dp.toPx()
             drawArc(
                 color = glassColors.textSecondary.copy(alpha = 0.18f),
@@ -444,10 +480,12 @@ private fun DailyGoalRingButton(
             )
         }
         Text(
-            text = "${dailyMinutes}m",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = glassColors.textPrimary
+            color = glassColors.textPrimary,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -458,6 +496,7 @@ private fun LibrarySubTabsRow(
     onSelectTab: (LibrarySubTab) -> Unit
 ) {
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -467,6 +506,13 @@ private fun LibrarySubTabsRow(
         ) {
             LibrarySubTab.entries.forEach { tab ->
                 val isSelected = tab == selectedTab
+                val tabLabel = when (tab) {
+                    LibrarySubTab.ALL -> appStrings.tabAll
+                    LibrarySubTab.READING -> appStrings.tabReading
+                    LibrarySubTab.TO_READ -> appStrings.tabToRead
+                    LibrarySubTab.FINISHED -> appStrings.tabFinished
+                    LibrarySubTab.COLLECTIONS -> appStrings.drawerCollections
+                }
                 Column(
                     modifier = Modifier
                         .clickable { onSelectTab(tab) }
@@ -474,10 +520,12 @@ private fun LibrarySubTabsRow(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = tab.label,
+                        text = tabLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) glassColors.primaryAccent else glassColors.textSecondary
+                        color = if (isSelected) glassColors.primaryAccent else glassColors.textSecondary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(
@@ -502,6 +550,7 @@ private fun LibraryUtilityRow(
     onToggleLayoutMode: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -510,14 +559,16 @@ private fun LibraryUtilityRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "$count · recently read",
+            text = "$count · ${appStrings.booksUnit}",
             style = MaterialTheme.typography.labelMedium,
-            color = glassColors.textSecondary
+            color = glassColors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val isList = layoutMode == LibraryLayoutMode.LIST
             Text(
-                text = "list",
+                text = appStrings.viewList,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (isList) FontWeight.Bold else FontWeight.Normal,
                 textDecoration = if (isList) TextDecoration.Underline else TextDecoration.None,
@@ -525,7 +576,7 @@ private fun LibraryUtilityRow(
                 modifier = Modifier.clickable { if (!isList) onToggleLayoutMode() }
             )
             Text(
-                text = "gallery",
+                text = appStrings.viewGallery,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (!isList) FontWeight.Bold else FontWeight.Normal,
                 textDecoration = if (!isList) TextDecoration.Underline else TextDecoration.None,
@@ -576,14 +627,15 @@ private fun PinnedReadingNowStrip(
                 }
                 LiquidGlassPanel(
                     modifier = Modifier
-                        .size(width = 216.dp, height = 86.dp)
+                        .width(216.dp)
+                        .heightIn(min = 86.dp)
                         .clickable { onBookClick(item.book.id) },
                     shape = RoundedCornerShape(16.dp),
                     tintAlpha = 0.72f,
                     contentPadding = PaddingValues(10.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -620,10 +672,8 @@ private fun PinnedReadingNowStrip(
                         }
 
                         Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            verticalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = item.book.displayTitle,

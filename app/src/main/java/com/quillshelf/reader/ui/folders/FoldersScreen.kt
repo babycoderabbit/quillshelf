@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +46,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.rememberBookActionsController
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -56,6 +58,7 @@ fun FoldersScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val horizontalPadding = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp
 
@@ -101,7 +104,7 @@ fun FoldersScreen(
                         )
                         Column {
                             Text(
-                                text = "Folders",
+                                text = appStrings.drawerFolders,
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = glassColors.textPrimary
@@ -216,8 +219,12 @@ fun FoldersScreen(
             }
             }
         } else {
+            val inProgressIds = remember(selectedFolder.books) {
+                selectedFolder.books.filter { it.progress != null }.mapTo(HashSet()) { it.book.id }
+            }
             val actionsController = rememberBookActionsController(
-                visibleBooks = selectedFolder.books.map { it.book }
+                visibleBooks = selectedFolder.books.map { it.book },
+                inProgressBookIds = inProgressIds
             )
 
             BookCollectionView(

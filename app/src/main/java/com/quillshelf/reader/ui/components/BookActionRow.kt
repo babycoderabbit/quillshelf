@@ -188,7 +188,7 @@ private fun ActionToggleIcon(
     val glassColors = LocalGlassColors.current
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(44.dp)
             .clip(CircleShape)
             .background(
                 if (isActive) activeTint.copy(alpha = 0.16f) else Color.Transparent

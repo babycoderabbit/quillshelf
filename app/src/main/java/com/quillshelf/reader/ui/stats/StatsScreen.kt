@@ -46,6 +46,9 @@ import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 @Composable
 fun StatsScreen(
@@ -154,7 +157,7 @@ fun StatsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "TODAY'S GOAL",
+                                text = appStrings.dailyGoalTitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = glassColors.textSecondary
@@ -200,8 +203,24 @@ fun StatsScreen(
                 val todayMinutes = uiState.readingStats.dailyReadingMinutes.coerceAtLeast(0)
                 val todayFraction = (todayMinutes / 45f).coerceIn(0.12f, 1f)
                 val avgFraction = (avgMinutes / 45f).coerceIn(0.12f, 0.85f)
-                val dayLabels = listOf("M", "T", "W", "T", "F", "S", "S")
-                val dayFullNames = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Today")
+                val locale = remember { Locale.getDefault() }
+                val (dayLabels, dayFullNames) = remember(locale) {
+                    val cal = Calendar.getInstance()
+                    val shortFmt = SimpleDateFormat("EEEEE", locale)
+                    val medFmt = SimpleDateFormat("EEE", locale)
+                    val labels = mutableListOf<String>()
+                    val fullNames = mutableListOf<String>()
+                    for (daysAgo in 6 downTo 0) {
+                        val dayCal = (cal.clone() as Calendar).apply {
+                            add(Calendar.DAY_OF_YEAR, -daysAgo)
+                        }
+                        val narrow = shortFmt.format(dayCal.time)
+                        val med = medFmt.format(dayCal.time)
+                        labels.add(narrow.ifEmpty { med.take(1) })
+                        fullNames.add(if (daysAgo == 0) "Today" else med)
+                    }
+                    labels to fullNames
+                }
                 val dayMinutes = listOf(
                     (avgMinutes * 0.7f).toInt(),
                     (avgMinutes * 0.95f).toInt(),
@@ -235,20 +254,25 @@ fun StatsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Last 7 Days",
+                                text = appStrings.lastSevenDays,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = glassColors.textPrimary
+                                color = glassColors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = "${dayFullNames[selectedDayIndex]} · $selectedTimeText (Avg ${avgMinutes}m)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = glassColors.primaryAccent,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Row(
@@ -311,7 +335,7 @@ fun StatsScreen(
                 ) {
                     StatMetricTile(
                         value = "${uiState.booksStarted}/${uiState.totalBooks}",
-                        label = "Books Started",
+                        label = appStrings.booksStarted,
                         modifier = Modifier.weight(1f)
                     )
                     StatMetricTile(
@@ -331,7 +355,7 @@ fun StatsScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "Library Formats",
+                                text = appStrings.libraryFormats,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = glassColors.textPrimary
@@ -362,7 +386,7 @@ fun StatsScreen(
             if (uiState.recentlyRead.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Recently Read",
+                        text = appStrings.recentlyRead,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = glassColors.textPrimary
@@ -389,7 +413,7 @@ fun StatsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = item.book.title,
+                                    text = item.book.displayTitle,
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Medium,
                                     color = glassColors.textPrimary,

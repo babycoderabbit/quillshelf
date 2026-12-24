@@ -1,6 +1,5 @@
 package com.quillshelf.reader.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,9 +10,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.quillshelf.reader.domain.model.Book
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 
@@ -50,41 +54,47 @@ fun EditBookMetadataDialog(
     var authorInput by remember(book.id) { mutableStateOf(book.author.orEmpty()) }
     var seriesInput by remember(book.id) { mutableStateOf(book.series.orEmpty()) }
 
-    BackHandler(enabled = true) {
-        onDismiss()
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            ),
-        contentAlignment = Alignment.Center
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        LiquidGlassPanel(
-            modifier = Modifier
-                .padding(20.dp)
-                .widthIn(max = 460.dp)
-                .fillMaxWidth()
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .imePadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {}
+                    onClick = onDismiss
                 ),
-            shape = RoundedCornerShape(28.dp),
-            tintAlpha = 0.75f,
-            blurRadius = 26.dp,
-            shadowElevation = 20.dp,
-            contentPadding = PaddingValues(20.dp)
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            LiquidGlassPanel(
+                modifier = Modifier
+                    .padding(20.dp)
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(28.dp),
+                tintAlpha = 0.75f,
+                blurRadius = 26.dp,
+                shadowElevation = 20.dp,
+                contentPadding = PaddingValues(20.dp)
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                 Text(
                     text = "Edit Book Details",
                     style = MaterialTheme.typography.titleLarge,
@@ -156,5 +166,6 @@ fun EditBookMetadataDialog(
                 }
             }
         }
+    }
     }
 }

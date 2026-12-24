@@ -1,5 +1,6 @@
 package com.quillshelf.reader.ui.library
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,11 +31,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -68,6 +66,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.components.sortBooks
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -96,7 +95,7 @@ fun SectionTopBar(
                 icon = Icons.Rounded.Menu,
                 contentDescription = "Open navigation drawer",
                 onClick = onOpenDrawer,
-                size = 36.dp,
+                size = 44.dp,
                 tint = glassColors.textPrimary
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -151,8 +150,13 @@ fun ReadingNowScreen(
     }
 
     LiquidGlassBackdrop {
+        val appStrings = LocalAppStrings.current
+        val inProgressIds = remember(readingNowBooks) {
+            readingNowBooks.filter { it.progress != null }.mapTo(HashSet()) { it.book.id }
+        }
         val actionsController = rememberBookActionsController(
-            visibleBooks = readingNowBooks.map { it.book }
+            visibleBooks = readingNowBooks.map { it.book },
+            inProgressBookIds = inProgressIds
         )
 
         BookCollectionView(
@@ -174,7 +178,7 @@ fun ReadingNowScreen(
                     actionsController.SelectionTopBar()
                 } else {
                     SectionTopBar(
-                        title = "Reading Now",
+                        title = appStrings.drawerReadingNow,
                         subtitle = "${readingNowBooks.size} in progress",
                         layoutMode = uiState.layoutMode,
                         onOpenDrawer = onOpenDrawer,
@@ -253,8 +257,13 @@ fun BooksAndDocumentsScreen(
         }
     }
 
+    val appStrings = LocalAppStrings.current
+    val inProgressIds = remember(formatFilteredBooks) {
+        formatFilteredBooks.filter { it.progress != null }.mapTo(HashSet()) { it.book.id }
+    }
     val actionsController = rememberBookActionsController(
-        visibleBooks = formatFilteredBooks.map { it.book }
+        visibleBooks = formatFilteredBooks.map { it.book },
+        inProgressBookIds = inProgressIds
     )
 
     val headerBlock: @Composable () -> Unit = {
@@ -263,7 +272,7 @@ fun BooksAndDocumentsScreen(
                 actionsController.SelectionTopBar()
             } else {
                 SectionTopBar(
-                    title = "Books & Documents",
+                    title = appStrings.drawerBooksAndDocuments,
                     subtitle = "${formatFilteredBooks.size} indexed",
                     layoutMode = uiState.layoutMode,
                     onOpenDrawer = onOpenDrawer,
@@ -379,8 +388,13 @@ fun FavoritesScreen(
     }
 
     LiquidGlassBackdrop {
+        val appStrings = LocalAppStrings.current
+        val inProgressIds = remember(favoriteBooks) {
+            favoriteBooks.filter { it.progress != null }.mapTo(HashSet()) { it.book.id }
+        }
         val actionsController = rememberBookActionsController(
-            visibleBooks = favoriteBooks.map { it.book }
+            visibleBooks = favoriteBooks.map { it.book },
+            inProgressBookIds = inProgressIds
         )
 
         BookCollectionView(
@@ -402,7 +416,7 @@ fun FavoritesScreen(
                     actionsController.SelectionTopBar()
                 } else {
                     SectionTopBar(
-                        title = "Favorites",
+                        title = appStrings.drawerFavorites,
                         subtitle = "${favoriteBooks.size} favorite books",
                         layoutMode = uiState.layoutMode,
                         onOpenDrawer = onOpenDrawer,
@@ -446,8 +460,13 @@ fun ToReadScreen(
     }
 
     LiquidGlassBackdrop {
+        val appStrings = LocalAppStrings.current
+        val inProgressIds = remember(toReadBooks) {
+            toReadBooks.filter { it.progress != null }.mapTo(HashSet()) { it.book.id }
+        }
         val actionsController = rememberBookActionsController(
-            visibleBooks = toReadBooks.map { it.book }
+            visibleBooks = toReadBooks.map { it.book },
+            inProgressBookIds = inProgressIds
         )
 
         BookCollectionView(
@@ -469,7 +488,7 @@ fun ToReadScreen(
                     actionsController.SelectionTopBar()
                 } else {
                     SectionTopBar(
-                        title = "To Read",
+                        title = appStrings.drawerToRead,
                         subtitle = "${toReadBooks.size} queued",
                         layoutMode = uiState.layoutMode,
                         onOpenDrawer = onOpenDrawer,
@@ -513,8 +532,13 @@ fun HaveReadScreen(
     }
 
     LiquidGlassBackdrop {
+        val appStrings = LocalAppStrings.current
+        val inProgressIds = remember(haveReadBooks) {
+            haveReadBooks.filter { it.progress != null }.mapTo(HashSet()) { it.book.id }
+        }
         val actionsController = rememberBookActionsController(
-            visibleBooks = haveReadBooks.map { it.book }
+            visibleBooks = haveReadBooks.map { it.book },
+            inProgressBookIds = inProgressIds
         )
 
         BookCollectionView(
@@ -536,7 +560,7 @@ fun HaveReadScreen(
                     actionsController.SelectionTopBar()
                 } else {
                     SectionTopBar(
-                        title = "Have Read",
+                        title = appStrings.drawerHaveRead,
                         subtitle = "${haveReadBooks.size} completed",
                         layoutMode = uiState.layoutMode,
                         onOpenDrawer = onOpenDrawer,
@@ -577,14 +601,25 @@ fun DownloadsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val downloadBooks = remember(uiState.books) {
         uiState.books.filter { item ->
-            item.book.filePath.contains("/Download/", ignoreCase = true) ||
-                item.book.filePath.contains("/Downloads/", ignoreCase = true)
+            val lower = item.book.filePath.lowercase()
+            val decoded = runCatching { Uri.decode(lower) }.getOrDefault(lower)
+            decoded.contains("/download/") ||
+                decoded.contains("/downloads/") ||
+                decoded.contains(":download/") ||
+                decoded.contains(":downloads/") ||
+                lower.contains("%3adownload%2f") ||
+                lower.contains("%3adownloads%2f")
         }
     }
 
     LiquidGlassBackdrop {
+        val appStrings = LocalAppStrings.current
+        val inProgressIds = remember(downloadBooks) {
+            downloadBooks.filter { it.progress != null }.mapTo(HashSet()) { it.book.id }
+        }
         val actionsController = rememberBookActionsController(
-            visibleBooks = downloadBooks.map { it.book }
+            visibleBooks = downloadBooks.map { it.book },
+            inProgressBookIds = inProgressIds
         )
 
         BookCollectionView(
@@ -606,7 +641,7 @@ fun DownloadsScreen(
                     actionsController.SelectionTopBar()
                 } else {
                     SectionTopBar(
-                        title = "Downloads",
+                        title = appStrings.drawerDownloads,
                         subtitle = "${downloadBooks.size} in Downloads",
                         layoutMode = uiState.layoutMode,
                         onOpenDrawer = onOpenDrawer,
@@ -834,80 +869,6 @@ private fun FormatFilterChip(
                 modifier = Modifier.size(14.dp)
             )
         }
-    }
-}
-
-@Composable
-private fun HaveReadBookActionRow(
-    isHaveRead: Boolean,
-    onOpen: () -> Unit,
-    onToggleHaveRead: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val glassColors = LocalGlassColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(glassColors.primaryAccent.copy(alpha = 0.14f))
-                    .clickable(onClick = onOpen)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoStories,
-                    contentDescription = "Open book",
-                    tint = glassColors.primaryAccent,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = "Open",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = glassColors.primaryAccent
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(glassColors.secondaryTint.copy(alpha = 0.16f))
-                    .clickable(onClick = onToggleHaveRead)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = if (isHaveRead) Icons.Rounded.RadioButtonUnchecked else Icons.Rounded.CheckCircle,
-                    contentDescription = if (isHaveRead) "Unmark Have Read" else "Mark Have Read",
-                    tint = glassColors.secondaryTint,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = if (isHaveRead) "Unmark" else "Have Read",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = glassColors.secondaryTint
-                )
-            }
-        }
-
-        Icon(
-            imageVector = Icons.Rounded.Close,
-            contentDescription = "Dismiss actions",
-            tint = glassColors.textSecondary,
-            modifier = Modifier
-                .size(24.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onDismiss)
-                .padding(4.dp)
-        )
     }
 }
 

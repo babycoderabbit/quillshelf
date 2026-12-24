@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -56,6 +57,7 @@ fun TrashScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val horizontalPadding = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp
     var itemToDelete by remember { mutableStateOf<TrashedBookItem?>(null) }
@@ -96,16 +98,16 @@ fun TrashScreen(
                     )
                     Column {
                         Text(
-                            text = "Trash",
+                            text = appStrings.drawerTrash,
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                             color = glassColors.textPrimary
                         )
                         Text(
                             text = if (uiState.items.isEmpty()) {
-                                "7-day recovery window"
+                                appStrings.trashRecoveryWindow
                             } else {
-                                "${uiState.items.size} items · 7-day recovery window"
+                                "${uiState.items.size} items · ${appStrings.trashRecoveryWindow}"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = glassColors.textSecondary
@@ -127,7 +129,7 @@ fun TrashScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Trash is empty",
+                                text = appStrings.trashEmpty,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = glassColors.textPrimary
@@ -145,10 +147,10 @@ fun TrashScreen(
                     items = uiState.items,
                     key = { it.book.id }
                 ) { item ->
-                    val remainingLabel = if (item.daysRemaining == 1L) {
-                        "1 day remaining"
-                    } else {
-                        "${item.daysRemaining} days remaining"
+                    val remainingLabel = when {
+                        item.daysRemaining <= 0L -> appStrings.pendingDeletion
+                        item.daysRemaining == 1L -> "1 day remaining"
+                        else -> "${item.daysRemaining} days remaining"
                     }
 
                     LiquidGlassPanel(
@@ -204,7 +206,7 @@ fun TrashScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Restore")
+                                    Text(appStrings.restore)
                                 }
 
                                 Button(
@@ -221,7 +223,7 @@ fun TrashScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Delete Now")
+                                    Text(appStrings.deleteNow)
                                 }
                             }
                         }
