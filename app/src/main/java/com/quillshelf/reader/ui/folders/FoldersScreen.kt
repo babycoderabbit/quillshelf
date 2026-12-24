@@ -99,7 +99,7 @@ fun FoldersScreen(
                             icon = Icons.Rounded.Menu,
                             contentDescription = "Open navigation drawer",
                             onClick = onOpenDrawer,
-                            size = 40.dp,
+                            size = 44.dp,
                             tint = glassColors.textPrimary
                         )
                         Column {
@@ -261,7 +261,7 @@ fun FoldersScreen(
                                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = "Back to folders",
                                     onClick = viewModel::clearSelectedFolder,
-                                    size = 40.dp,
+                                    size = 44.dp,
                                     tint = glassColors.textPrimary
                                 )
                                 Column(modifier = Modifier.weight(1f)) {

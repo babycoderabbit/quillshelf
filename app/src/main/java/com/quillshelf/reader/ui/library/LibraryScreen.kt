@@ -80,6 +80,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.data.saf.SafLibraryManager
+import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.domain.model.ScanStatus
 import com.quillshelf.reader.ui.components.BookActionsOverlays
@@ -373,7 +374,7 @@ private fun LibraryHeader(
                 icon = Icons.Rounded.Menu,
                 contentDescription = "Open navigation drawer",
                 onClick = onOpenDrawer,
-                size = 40.dp,
+                size = 44.dp,
                 tint = glassColors.textPrimary
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -414,7 +415,7 @@ private fun LibraryHeader(
                     icon = Icons.Rounded.FolderOpen,
                     contentDescription = "Allow All Files Access",
                     onClick = onGrantFullAccess,
-                    size = 40.dp,
+                    size = 44.dp,
                     tint = glassColors.primaryAccent
                 )
             } else {
@@ -438,7 +439,7 @@ private fun LibraryHeader(
                         icon = Icons.Rounded.Refresh,
                         contentDescription = if (isScanning) "Scanning device" else "Rescan Device",
                         onClick = { if (!isScanning) onRescan() },
-                        size = 40.dp,
+                        size = 44.dp,
                         tint = glassColors.primaryAccent
                     )
                 }
@@ -644,11 +645,11 @@ private fun PinnedReadingNowStrip(
                                 .size(width = 44.dp, height = 62.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            glassColors.primaryAccent.copy(alpha = 0.85f),
-                                            glassColors.primaryAccent
-                                        )
+                                    coverGradientForFormat(
+                                        format = item.book.format,
+                                        primary = glassColors.primaryAccent,
+                                        secondary = glassColors.secondaryTint,
+                                        isDark = glassColors.isDark
                                     )
                                 ),
                             contentAlignment = Alignment.Center
@@ -768,4 +769,21 @@ private fun EmptyLibraryGlassCard(
             }
         }
     }
+}
+
+private fun coverGradientForFormat(
+    format: BookFormat,
+    primary: Color,
+    secondary: Color,
+    isDark: Boolean
+): Brush {
+    val (start, end) = when (format) {
+        BookFormat.PDF -> (if (isDark) Color(0xFF2B4C7E) else primary) to Color(0xFF1F3659)
+        BookFormat.EPUB -> (if (isDark) Color(0xFF3E6B56) else secondary) to Color(0xFF335746)
+        BookFormat.MOBI -> Color(0xFF5D6A8A) to Color(0xFF2E384D)
+        BookFormat.MD -> Color(0xFF4F6D7A) to Color(0xFF293B45)
+        BookFormat.TXT -> Color(0xFF6B7280) to Color(0xFF374151)
+        BookFormat.DOCX -> Color(0xFF3B669C) to Color(0xFF223C5E)
+    }
+    return Brush.linearGradient(listOf(start, end))
 }

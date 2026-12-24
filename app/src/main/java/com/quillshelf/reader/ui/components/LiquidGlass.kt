@@ -286,7 +286,7 @@ fun LiquidGlassSearchBar(
                 onClick = {
                     if (query.isNotEmpty()) onQueryChange("") else onClose()
                 },
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(44.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,

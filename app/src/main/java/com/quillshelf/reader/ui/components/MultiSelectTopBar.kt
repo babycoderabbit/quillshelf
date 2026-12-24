@@ -84,7 +84,7 @@ fun MultiSelectTopBar(
                     icon = Icons.Rounded.Close,
                     contentDescription = "Exit selection mode",
                     onClick = onClearSelection,
-                    size = 38.dp,
+                    size = 44.dp,
                     tint = glassColors.textPrimary
                 )
                 Text(
@@ -103,7 +103,7 @@ fun MultiSelectTopBar(
                     icon = Icons.Rounded.LibraryBooks,
                     contentDescription = "Collections",
                     onClick = onOpenCollections,
-                    size = 38.dp,
+                    size = 44.dp,
                     tint = glassColors.primaryAccent
                 )
 
@@ -111,7 +111,7 @@ fun MultiSelectTopBar(
                     icon = Icons.Rounded.Share,
                     contentDescription = "Share selected books",
                     onClick = onShareSelected,
-                    size = 38.dp,
+                    size = 44.dp,
                     tint = glassColors.primaryAccent
                 )
 
@@ -120,7 +120,7 @@ fun MultiSelectTopBar(
                         icon = Icons.Rounded.MoreVert,
                         contentDescription = "More selection actions",
                         onClick = { menuExpanded = true },
-                        size = 38.dp,
+                        size = 44.dp,
                         tint = glassColors.textPrimary
                     )
 
@@ -281,7 +281,7 @@ fun FloatingMultiSelectBar(
                         icon = Icons.Rounded.Close,
                         contentDescription = "Exit selection mode",
                         onClick = onClearSelection,
-                        size = 36.dp,
+                        size = 44.dp,
                         tint = glassColors.textPrimary
                     )
                     Text(
@@ -300,7 +300,7 @@ fun FloatingMultiSelectBar(
                         icon = Icons.Rounded.LibraryBooks,
                         contentDescription = "Collections",
                         onClick = onOpenCollections,
-                        size = 38.dp,
+                        size = 44.dp,
                         tint = glassColors.primaryAccent
                     )
 
@@ -308,7 +308,7 @@ fun FloatingMultiSelectBar(
                         icon = Icons.Rounded.Share,
                         contentDescription = "Share selected books",
                         onClick = onShareSelected,
-                        size = 38.dp,
+                        size = 44.dp,
                         tint = glassColors.primaryAccent
                     )
 
@@ -317,7 +317,7 @@ fun FloatingMultiSelectBar(
                             icon = Icons.Rounded.MoreVert,
                             contentDescription = "More selection actions",
                             onClick = { menuExpanded = true },
-                            size = 38.dp,
+                            size = 44.dp,
                             tint = glassColors.textPrimary
                         )
 

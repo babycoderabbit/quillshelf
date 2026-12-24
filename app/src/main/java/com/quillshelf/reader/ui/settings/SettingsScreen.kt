@@ -1774,7 +1774,11 @@ private fun AppUpdatesPanel(
                     Text(
                         text = uiState.updateStatusMessage ?: "Current version: v${uiState.appVersion}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = glassColors.textSecondary
+                        color = if (uiState.updateError != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            glassColors.textSecondary
+                        }
                     )
                 }
                 Icon(

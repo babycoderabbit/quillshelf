@@ -31,7 +31,7 @@ class AutoBackupWorker @AssistedInject constructor(
         return runCatching {
             val settings = readerPreferencesDataStore.settings.first()
             if (settings.autoBackupEnabled) {
-                backupManager.createAutoBackup()
+                backupManager.createAutoBackup(skipIfEmpty = true)
             }
             Result.success()
         }.getOrElse {

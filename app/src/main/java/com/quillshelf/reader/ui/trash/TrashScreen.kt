@@ -99,7 +99,7 @@ fun TrashScreen(
                             icon = Icons.Rounded.Menu,
                             contentDescription = "Open navigation drawer",
                             onClick = onOpenDrawer,
-                            size = 40.dp,
+                            size = 44.dp,
                             tint = glassColors.textPrimary
                         )
                         Column(modifier = Modifier.weight(1f)) {

@@ -141,7 +141,7 @@ fun CollectionsScreen(
                                 icon = Icons.Rounded.Menu,
                                 contentDescription = "Open navigation drawer",
                                 onClick = onOpenDrawer,
-                                size = 40.dp,
+                                size = 44.dp,
                                 tint = glassColors.textPrimary
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -337,7 +337,7 @@ fun CollectionsScreen(
                                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = "Back to collections",
                                     onClick = viewModel::clearSelectedCollection,
-                                    size = 40.dp,
+                                    size = 44.dp,
                                     tint = glassColors.textPrimary
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -537,7 +537,7 @@ private fun CreateCollectionGlassDialog(
                         icon = Icons.Rounded.Close,
                         contentDescription = "Close dialog",
                         onClick = onDismiss,
-                        size = 34.dp,
+                        size = 44.dp,
                         tint = glassColors.textPrimary
                     )
                 }

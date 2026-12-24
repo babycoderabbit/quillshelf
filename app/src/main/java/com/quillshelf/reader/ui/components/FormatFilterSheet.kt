@@ -152,7 +152,7 @@ fun FormatFilterSheet(
                                 icon = Icons.Rounded.Close,
                                 contentDescription = "Close format filter",
                                 onClick = onDismiss,
-                                size = 36.dp,
+                                size = 44.dp,
                                 tint = glassColors.textPrimary
                             )
                         }
