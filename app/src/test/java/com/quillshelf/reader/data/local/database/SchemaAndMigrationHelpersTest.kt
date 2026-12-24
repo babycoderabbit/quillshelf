@@ -76,4 +76,31 @@ class SchemaAndMigrationHelpersTest {
             f3.delete()
         }
     }
+
+    @Test
+    fun `ContentHashCalculator fast partial hash handles large files deterministically`() {
+        val f1: File = createTempFile("large1", ".pdf").toFile()
+        val f2: File = createTempFile("large2", ".pdf").toFile()
+        val f3: File = createTempFile("large3", ".pdf").toFile()
+        try {
+            val base = ByteArray(400 * 1024) { (it % 251).toByte() }
+            val modifiedEnd = base.copyOf().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() }
+
+            f1.writeBytes(base)
+            f2.writeBytes(base)
+            f3.writeBytes(modifiedEnd)
+
+            val h1 = ContentHashCalculator.computeSha256(f1)
+            val h2 = ContentHashCalculator.computeSha256(f2)
+            val h3 = ContentHashCalculator.computeSha256(f3)
+
+            assertEquals(h1, h2)
+            assertNotEquals(h1, h3)
+            assertEquals(64, h1?.length)
+        } finally {
+            f1.delete()
+            f2.delete()
+            f3.delete()
+        }
+    }
 }

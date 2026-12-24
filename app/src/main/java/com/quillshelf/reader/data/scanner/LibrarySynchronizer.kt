@@ -27,82 +27,122 @@ class LibrarySynchronizer @Inject constructor(
         treeUriString: String,
         nowMillis: Long = System.currentTimeMillis()
     ): SyncResult {
-        val discoveredDocs = safDocumentScanner.scanTree(treeUriString)
         val existingBooks = bookDao.getAllBooksOnce()
         val trashedIds = trashDao.getTrashedBookIds().toSet()
 
-        val existingByPath = existingBooks.associateBy { it.filePath }
+        val existingByPath = existingBooks.associateBy { it.filePath }.toMutableMap()
         val existingByHash = existingBooks
             .filter { !it.contentHash.isNullOrBlank() }
             .associateBy { it.contentHash!! }
+            .toMutableMap()
+        val existingMetadata = existingBooks.associate { it.filePath to (it.fileSizeBytes to it.lastModified) }
+        val existingHashes = existingBooks
+            .mapNotNull { book -> book.contentHash?.takeIf { it.isNotBlank() }?.let { book.filePath to it } }
+            .toMap()
 
-        val deduplicatedDocs = deduplicateDiscoveredDocs(
-            docs = discoveredDocs,
-            existingPaths = existingByPath.keys
-        )
-
-        val toInsert = mutableListOf<BookEntity>()
-        val toUpdate = mutableListOf<BookEntity>()
         val matchedExistingIds = HashSet<Long>()
+        val seenBatchHashes = HashSet<String>()
+        val seenBatchPaths = HashSet<String>()
+        var addedCount = 0
+        var updatedCount = 0
 
-        for (doc in deduplicatedDocs) {
-            val existingByExactPath = existingByPath[doc.documentUri]
-            val existingByContentHash = doc.contentHash?.let { existingByHash[it] }
-            val existing = existingByExactPath ?: existingByContentHash
+        suspend fun persistBatch(batch: List<DiscoveredDocument>) {
+            val batchToInsert = mutableListOf<BookEntity>()
+            val batchToUpdate = mutableListOf<BookEntity>()
 
-            if (existing == null) {
-                toInsert.add(
-                    BookEntity(
-                        title = BookFormat.extractTitleFromFileName(doc.displayName),
-                        author = null,
-                        filePath = doc.documentUri,
-                        format = doc.format,
-                        coverImagePath = null,
-                        dateAdded = nowMillis,
-                        fileSizeBytes = doc.sizeBytes,
-                        lastModified = doc.lastModified,
-                        contentHash = doc.contentHash
+            for (doc in batch) {
+                val hashKey = doc.contentHash?.takeIf { it.isNotBlank() }
+                if (!seenBatchPaths.add(doc.documentUri)) continue
+                if (hashKey != null && !seenBatchHashes.add(hashKey)) continue
+
+                val existingByExactPath = existingByPath[doc.documentUri]
+                val existingByContentHash = hashKey?.let { existingByHash[it] }
+                val existing = existingByExactPath ?: existingByContentHash
+
+                if (existing == null) {
+                    batchToInsert.add(
+                        BookEntity(
+                            title = BookFormat.extractTitleFromFileName(doc.displayName),
+                            author = null,
+                            filePath = doc.documentUri,
+                            format = doc.format,
+                            coverImagePath = null,
+                            dateAdded = nowMillis,
+                            fileSizeBytes = doc.sizeBytes,
+                            lastModified = doc.lastModified,
+                            contentHash = doc.contentHash
+                        )
                     )
-                )
-            } else {
-                matchedExistingIds.add(existing.id)
-                val targetPath = if (existingByExactPath != null) {
-                    existing.filePath
                 } else {
-                    doc.documentUri
-                }
-                val newHash = doc.contentHash ?: existing.contentHash
-                if (
-                    existing.filePath != targetPath ||
-                    existing.lastModified != doc.lastModified ||
-                    existing.fileSizeBytes != doc.sizeBytes ||
-                    existing.format != doc.format ||
-                    existing.contentHash != newHash
-                ) {
-                    toUpdate.add(
-                        existing.copy(
+                    matchedExistingIds.add(existing.id)
+                    val targetPath = if (existingByExactPath != null) {
+                        existing.filePath
+                    } else {
+                        doc.documentUri
+                    }
+                    val newHash = doc.contentHash ?: existing.contentHash
+                    if (
+                        existing.filePath != targetPath ||
+                        existing.lastModified != doc.lastModified ||
+                        existing.fileSizeBytes != doc.sizeBytes ||
+                        existing.format != doc.format ||
+                        existing.contentHash != newHash
+                    ) {
+                        val updated = existing.copy(
                             filePath = targetPath,
                             format = doc.format,
                             fileSizeBytes = doc.sizeBytes,
                             lastModified = doc.lastModified,
                             contentHash = newHash
                         )
-                    )
+                        batchToUpdate.add(updated)
+                        existingByPath[existing.filePath] = updated
+                        existingByPath[targetPath] = updated
+                        if (!newHash.isNullOrBlank()) {
+                            existingByHash[newHash] = updated
+                        }
+                    }
                 }
+            }
+
+            if (batchToInsert.isNotEmpty()) {
+                val insertedIds = bookDao.insertBooks(batchToInsert)
+                addedCount += batchToInsert.size
+                batchToInsert.forEachIndexed { index, entity ->
+                    val id = insertedIds.getOrNull(index) ?: -1L
+                    val persisted = if (id > 0L) entity.copy(id = id) else entity
+                    existingByPath[persisted.filePath] = persisted
+                    if (!persisted.contentHash.isNullOrBlank()) {
+                        existingByHash[persisted.contentHash] = persisted
+                    }
+                    if (id > 0L) {
+                        matchedExistingIds.add(id)
+                    }
+                }
+            }
+            if (batchToUpdate.isNotEmpty()) {
+                bookDao.updateBooks(batchToUpdate)
+                updatedCount += batchToUpdate.size
             }
         }
 
-        // Preserve trashed books during the 7-day grace period
+        val discoveredDocs = safDocumentScanner.scanTreeProgressive(
+            treeUriString = treeUriString,
+            existingMetadata = existingMetadata,
+            existingHashes = existingHashes,
+            onBatchDiscovered = { batch -> persistBatch(batch) }
+        )
+
+        val deduplicatedDocs = deduplicateDiscoveredDocs(
+            docs = discoveredDocs,
+            existingPaths = existingByPath.keys
+        )
+
+        // Preserve trashed books during the 7-day grace period; delete only books no longer on disk.
         val toDeletePaths = existingBooks
             .filter { it.id !in matchedExistingIds && it.id !in trashedIds }
             .map { it.filePath }
 
-        if (toInsert.isNotEmpty()) {
-            bookDao.insertBooks(toInsert)
-        }
-        if (toUpdate.isNotEmpty()) {
-            bookDao.updateBooks(toUpdate)
-        }
         if (toDeletePaths.isNotEmpty()) {
             toDeletePaths.chunked(DELETE_CHUNK_SIZE).forEach { chunk ->
                 bookDao.deleteByFilePaths(chunk)
@@ -110,8 +150,8 @@ class LibrarySynchronizer @Inject constructor(
         }
 
         return SyncResult(
-            addedCount = toInsert.size,
-            updatedCount = toUpdate.size,
+            addedCount = addedCount,
+            updatedCount = updatedCount,
             removedCount = toDeletePaths.size,
             totalCount = deduplicatedDocs.size
         )

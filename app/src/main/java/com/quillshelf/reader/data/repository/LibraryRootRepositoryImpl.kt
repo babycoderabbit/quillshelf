@@ -29,7 +29,8 @@ class LibraryRootRepositoryImpl @Inject constructor(
 
     override val hasValidPermission: Flow<Boolean> =
         preferencesDataStore.libraryRootUri.map { uri ->
-            safLibraryManager.hasValidReadPermission(uri)
+            safLibraryManager.hasValidReadPermission(uri) ||
+                (uri == null && safLibraryManager.isAllFilesAccessGranted())
         }
 
     override val scanStatus: Flow<ScanStatus> = scanScheduler.observeScanStatus()
@@ -59,7 +60,12 @@ class LibraryRootRepositoryImpl @Inject constructor(
             safLibraryManager.releasePersistableReadPermission(previousUri)
         }
         preferencesDataStore.setLibraryRootUri(SafLibraryManager.FULL_DEVICE_SCAN_URI)
-        scanScheduler.enqueueImmediateScan()
+        // Use KEEP so rapid ON_RESUME / permission callbacks never cancel an active scan.
+        scanScheduler.enqueueBackgroundScanIfIdle()
+        val autoStartScan = readerPreferencesDataStore.settings.first().autoStartScan
+        if (autoStartScan) {
+            scanScheduler.schedulePeriodicBackgroundScan()
+        }
     }
 
     override fun triggerManualScan() {

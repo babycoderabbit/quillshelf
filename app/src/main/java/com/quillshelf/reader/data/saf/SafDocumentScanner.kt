@@ -13,11 +13,25 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
 interface SafDocumentScanner {
     suspend fun scanTree(treeUriString: String): List<DiscoveredDocument>
+
+    suspend fun scanTreeProgressive(
+        treeUriString: String,
+        existingMetadata: Map<String, Pair<Long, Long>> = emptyMap(),
+        existingHashes: Map<String, String> = emptyMap(),
+        onBatchDiscovered: suspend (List<DiscoveredDocument>) -> Unit
+    ): List<DiscoveredDocument> {
+        val all = scanTree(treeUriString)
+        if (all.isNotEmpty()) {
+            onBatchDiscovered(all)
+        }
+        return all
+    }
 }
 
 @Singleton
@@ -28,45 +42,98 @@ class SafDocumentScannerImpl @Inject constructor(
 ) : SafDocumentScanner {
 
     override suspend fun scanTree(treeUriString: String): List<DiscoveredDocument> =
-        withContext(ioDispatcher) {
-            val settings = readerPreferencesDataStore.settings.first()
-            val scanHiddenFiles = settings.scanHiddenFiles
-            val scanExclusions = settings.scanExclusions
+        scanTreeProgressive(treeUriString = treeUriString, onBatchDiscovered = {})
 
-            if (treeUriString == SafLibraryManager.FULL_DEVICE_SCAN_URI) {
-                val storageManager = context.getSystemService(StorageManager::class.java)
-                val volumeDirs = storageManager?.storageVolumes
-                    ?.mapNotNull { it.directory }
-                    ?.filter { it.exists() && it.canRead() }
+    override suspend fun scanTreeProgressive(
+        treeUriString: String,
+        existingMetadata: Map<String, Pair<Long, Long>>,
+        existingHashes: Map<String, String>,
+        onBatchDiscovered: suspend (List<DiscoveredDocument>) -> Unit
+    ): List<DiscoveredDocument> = withContext(ioDispatcher) {
+        val settings = readerPreferencesDataStore.settings.first()
+        val scanHiddenFiles = settings.scanHiddenFiles
+        val scanExclusions = settings.scanExclusions
+
+        val allDiscovered = mutableListOf<DiscoveredDocument>()
+        val pendingBatch = mutableListOf<DiscoveredDocument>()
+
+        suspend fun emitDoc(doc: DiscoveredDocument) {
+            allDiscovered.add(doc)
+            pendingBatch.add(doc)
+            if (pendingBatch.size >= BATCH_SIZE) {
+                val batchCopy = pendingBatch.toList()
+                pendingBatch.clear()
+                onBatchDiscovered(batchCopy)
+            }
+        }
+
+        if (treeUriString == SafLibraryManager.FULL_DEVICE_SCAN_URI) {
+            val storageManager = runCatching {
+                context.getSystemService(StorageManager::class.java)
+            }.getOrNull()
+            val volumeDirs = runCatching {
+                storageManager?.storageVolumes
+                    ?.mapNotNull { volume -> runCatching { volume.directory }.getOrNull() }
+                    ?.filter { dir -> runCatching { dir.exists() && dir.canRead() }.getOrDefault(false) }
                     .orEmpty()
-                val roots = volumeDirs.ifEmpty {
-                    listOf(Environment.getExternalStorageDirectory())
+            }.getOrDefault(emptyList())
+
+            val fallbackRoot = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+            val roots = volumeDirs.ifEmpty { listOfNotNull(fallbackRoot) }
+            val seenFiles = HashSet<String>()
+            val visitedDirs = HashSet<String>()
+
+            for (rootDir in roots) {
+                val rootDocs = runCatching {
+                    scanFileDirectory(
+                        rootDir = rootDir,
+                        scanHiddenFiles = scanHiddenFiles,
+                        scanExclusions = scanExclusions,
+                        existingMetadata = existingMetadata,
+                        existingHashes = existingHashes,
+                        visitedDirs = visitedDirs,
+                        seenFiles = seenFiles,
+                        skipDefaultMediaFolders = true
+                    )
+                }.getOrDefault(emptyList())
+
+                for (doc in rootDocs) {
+                    emitDoc(doc)
                 }
-                val seenUris = HashSet<String>()
-                val allDiscovered = mutableListOf<DiscoveredDocument>()
-                for (rootDir in roots) {
-                    for (doc in scanFileDirectory(rootDir, scanHiddenFiles, scanExclusions)) {
-                        if (seenUris.add(doc.documentUri)) {
-                            allDiscovered.add(doc)
-                        }
-                    }
-                }
-                return@withContext allDiscovered
             }
 
-            val treeUri = Uri.parse(treeUriString)
-            val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
-            val discovered = mutableListOf<DiscoveredDocument>()
+            if (pendingBatch.isNotEmpty()) {
+                onBatchDiscovered(pendingBatch.toList())
+                pendingBatch.clear()
+            }
+            return@withContext allDiscovered
+        }
+
+        val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull()
+            ?: return@withContext emptyList()
+        val rootDocumentId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return@withContext emptyList()
+
+        val safDocs = mutableListOf<DiscoveredDocument>()
+        runCatching {
             scanSafDirectory(
                 treeUri = treeUri,
                 parentDocumentId = rootDocumentId,
                 relativePrefix = "",
                 scanHiddenFiles = scanHiddenFiles,
                 scanExclusions = scanExclusions,
-                out = discovered
+                out = safDocs
             )
-            discovered
         }
+        for (doc in safDocs) {
+            emitDoc(doc)
+        }
+        if (pendingBatch.isNotEmpty()) {
+            onBatchDiscovered(pendingBatch.toList())
+            pendingBatch.clear()
+        }
+        allDiscovered
+    }
 
     private fun scanSafDirectory(
         treeUri: Uri,
@@ -76,75 +143,78 @@ class SafDocumentScannerImpl @Inject constructor(
         scanExclusions: Set<String>,
         out: MutableList<DiscoveredDocument>
     ) {
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            treeUri,
-            parentDocumentId
-        )
+        val childrenUri = runCatching {
+            DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+        }.getOrNull() ?: return
 
-        context.contentResolver.query(
-            childrenUri,
-            DOCUMENT_PROJECTION,
-            null,
-            null,
-            null
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
-            val modifiedCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        runCatching {
+            context.contentResolver.query(
+                childrenUri,
+                DOCUMENT_PROJECTION,
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                val modifiedCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
-            while (cursor.moveToNext()) {
-                val docId = if (idCol >= 0) cursor.getString(idCol) else continue
-                val displayName = if (nameCol >= 0) cursor.getString(nameCol) else continue
-                if (!scanHiddenFiles && displayName.startsWith(".")) continue
+                while (cursor.moveToNext()) {
+                    val docId = if (idCol >= 0) cursor.getString(idCol) else continue
+                    val displayName = if (nameCol >= 0) cursor.getString(nameCol) else continue
+                    if (!scanHiddenFiles && displayName.startsWith(".")) continue
 
-                val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) else ""
-                val relativePath = if (relativePrefix.isEmpty()) {
-                    displayName
-                } else {
-                    "$relativePrefix/$displayName"
-                }
-                if (isPathExcluded(relativePath, scanExclusions)) continue
-
-                if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    scanSafDirectory(
-                        treeUri = treeUri,
-                        parentDocumentId = docId,
-                        relativePrefix = relativePath,
-                        scanHiddenFiles = scanHiddenFiles,
-                        scanExclusions = scanExclusions,
-                        out = out
-                    )
-                } else {
-                    val format = BookFormat.fromFileName(displayName) ?: continue
-                    val sizeBytes = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) {
-                        cursor.getLong(sizeCol)
+                    val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) else ""
+                    val relativePath = if (relativePrefix.isEmpty()) {
+                        displayName
                     } else {
-                        0L
+                        "$relativePrefix/$displayName"
                     }
-                    val lastModified = if (modifiedCol >= 0 && !cursor.isNull(modifiedCol)) {
-                        cursor.getLong(modifiedCol)
-                    } else {
-                        0L
-                    }
-                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    out.add(
-                        DiscoveredDocument(
-                            documentUri = docUri.toString(),
-                            displayName = displayName,
-                            format = format,
-                            sizeBytes = sizeBytes,
-                            lastModified = lastModified,
-                            relativePath = relativePath
+                    if (isPathExcluded(relativePath, scanExclusions)) continue
+
+                    if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        scanSafDirectory(
+                            treeUri = treeUri,
+                            parentDocumentId = docId,
+                            relativePrefix = relativePath,
+                            scanHiddenFiles = scanHiddenFiles,
+                            scanExclusions = scanExclusions,
+                            out = out
                         )
-                    )
+                    } else {
+                        val format = BookFormat.fromFileName(displayName) ?: continue
+                        val sizeBytes = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) {
+                            cursor.getLong(sizeCol)
+                        } else {
+                            0L
+                        }
+                        val lastModified = if (modifiedCol >= 0 && !cursor.isNull(modifiedCol)) {
+                            cursor.getLong(modifiedCol)
+                        } else {
+                            0L
+                        }
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        out.add(
+                            DiscoveredDocument(
+                                documentUri = docUri.toString(),
+                                displayName = displayName,
+                                format = format,
+                                sizeBytes = sizeBytes,
+                                lastModified = lastModified,
+                                relativePath = relativePath
+                            )
+                        )
+                    }
                 }
             }
         }
     }
 
     internal companion object {
+        private const val BATCH_SIZE = 20
+
         val DOCUMENT_PROJECTION = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -153,20 +223,115 @@ class SafDocumentScannerImpl @Inject constructor(
             DocumentsContract.Document.COLUMN_LAST_MODIFIED
         )
 
+        private val PRIORITY_DOCUMENT_PATHS = listOf(
+            "Download",
+            "Downloads",
+            "Documents",
+            "Books",
+            "eBooks",
+            "PDF",
+            "PDFs",
+            "WhatsApp/Media/WhatsApp Documents",
+            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents",
+            "Telegram/Telegram Documents",
+            "Android/media/org.telegram.messenger/Telegram/Telegram Documents"
+        )
+
+        private val SKIPPED_MEDIA_AND_CACHE_DIRS = setOf(
+            "dcim",
+            "pictures",
+            "movies",
+            "music",
+            "alarms",
+            "ringtones",
+            "notifications",
+            "podcasts",
+            "recordings",
+            "audiobooks",
+            "screenshots",
+            "camera",
+            "miui",
+            "lost.dir",
+            "thumbnails",
+            ".thumbnails",
+            "cache",
+            "caches",
+            "whatsapp images",
+            "whatsapp video",
+            "whatsapp audio",
+            "whatsapp voice notes",
+            "whatsapp animated gifs",
+            "whatsapp stickers",
+            "whatsapp profile photos",
+            "statuses",
+            ".statuses",
+            "telegram images",
+            "telegram video",
+            "telegram audio",
+            "telegram stories",
+            "sent",
+            "databases",
+            "backups"
+        )
+
+        private val SKIPPED_SYSTEM_PREFIXES = setOf(
+            "android/data",
+            "android/obb",
+            "android/obj"
+        )
+
         fun scanFileDirectory(
             rootDir: File,
             scanHiddenFiles: Boolean = false,
-            scanExclusions: Set<String> = emptySet()
+            scanExclusions: Set<String> = emptySet(),
+            existingMetadata: Map<String, Pair<Long, Long>> = emptyMap(),
+            existingHashes: Map<String, String> = emptyMap(),
+            visitedDirs: MutableSet<String> = HashSet(),
+            seenFiles: MutableSet<String> = HashSet(),
+            skipDefaultMediaFolders: Boolean = true
         ): List<DiscoveredDocument> {
-            if (!rootDir.exists() || !rootDir.isDirectory) return emptyList()
+            val canScan = runCatching { rootDir.exists() && rootDir.isDirectory }.getOrDefault(false)
+            if (!canScan) return emptyList()
+
             val discovered = mutableListOf<DiscoveredDocument>()
+
+            // Pass 1: priority document locations first so main books surface immediately.
+            for (priorityRel in PRIORITY_DOCUMENT_PATHS) {
+                if (isPathExcluded(priorityRel, scanExclusions)) continue
+                val priorityDir = File(rootDir, priorityRel)
+                val readable = runCatching {
+                    priorityDir.exists() && priorityDir.isDirectory && priorityDir.canRead()
+                }.getOrDefault(false)
+                if (readable) {
+                    walkFileSystem(
+                        dir = priorityDir,
+                        relativePrefix = priorityRel,
+                        scanHiddenFiles = scanHiddenFiles,
+                        scanExclusions = scanExclusions,
+                        existingMetadata = existingMetadata,
+                        existingHashes = existingHashes,
+                        visitedDirs = visitedDirs,
+                        seenFiles = seenFiles,
+                        skipDefaultMediaFolders = skipDefaultMediaFolders,
+                        out = discovered
+                    )
+                }
+            }
+
+            // Pass 2: walk remaining directories while skipping images, audio, video, and caches.
             walkFileSystem(
                 dir = rootDir,
                 relativePrefix = "",
                 scanHiddenFiles = scanHiddenFiles,
                 scanExclusions = scanExclusions,
+                existingMetadata = existingMetadata,
+                existingHashes = existingHashes,
+                visitedDirs = visitedDirs,
+                seenFiles = seenFiles,
+                skipDefaultMediaFolders = skipDefaultMediaFolders,
                 out = discovered
             )
+
             return discovered
         }
 
@@ -175,42 +340,98 @@ class SafDocumentScannerImpl @Inject constructor(
             relativePrefix: String,
             scanHiddenFiles: Boolean,
             scanExclusions: Set<String>,
+            existingMetadata: Map<String, Pair<Long, Long>>,
+            existingHashes: Map<String, String>,
+            visitedDirs: MutableSet<String>,
+            seenFiles: MutableSet<String>,
+            skipDefaultMediaFolders: Boolean,
             out: MutableList<DiscoveredDocument>
         ) {
-            val children = dir.listFiles() ?: return
+            val dirCanonical = runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
+            if (!visitedDirs.add(dirCanonical)) return
+
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
             for (child in children) {
-                val name = child.name
+                val name = runCatching { child.name }.getOrNull() ?: continue
                 if (!scanHiddenFiles && name.startsWith(".")) continue
 
                 val relativePath = if (relativePrefix.isEmpty()) name else "$relativePrefix/$name"
-                val realPath = runCatching { child.canonicalPath }.getOrElse { child.absolutePath }
-                if (isPathExcluded(relativePath, scanExclusions) || isPathExcluded(realPath, scanExclusions)) {
-                    continue
-                }
-                if (child.isDirectory) {
-                    if (relativePath == "Android/data" || relativePath == "Android/obb") continue
-                    walkFileSystem(child, relativePath, scanHiddenFiles, scanExclusions, out)
-                } else if (child.isFile) {
+                val lowerRel = relativePath.lowercase(Locale.ROOT)
+                val lowerName = name.lowercase(Locale.ROOT)
+
+                val isDir = runCatching { child.isDirectory }.getOrDefault(false)
+                if (isDir) {
+                    if (lowerRel in SKIPPED_SYSTEM_PREFIXES) continue
+                    if (skipDefaultMediaFolders && lowerName in SKIPPED_MEDIA_AND_CACHE_DIRS) continue
+                    if (isPathExcluded(relativePath, scanExclusions)) continue
+                    walkFileSystem(
+                        dir = child,
+                        relativePrefix = relativePath,
+                        scanHiddenFiles = scanHiddenFiles,
+                        scanExclusions = scanExclusions,
+                        existingMetadata = existingMetadata,
+                        existingHashes = existingHashes,
+                        visitedDirs = visitedDirs,
+                        seenFiles = seenFiles,
+                        skipDefaultMediaFolders = skipDefaultMediaFolders,
+                        out = out
+                    )
+                } else {
+                    val isFile = runCatching { child.isFile }.getOrDefault(false)
+                    if (!isFile) continue
                     val format = BookFormat.fromFileName(name) ?: continue
+                    val realPath = runCatching { child.canonicalPath }.getOrElse { child.absolutePath }
+                    if (isPathExcluded(relativePath, scanExclusions) || isPathExcluded(realPath, scanExclusions)) {
+                        continue
+                    }
+                    if (!seenFiles.add(realPath)) continue
+
+                    val sizeBytes = runCatching { child.length() }.getOrDefault(0L)
+                    val lastModified = runCatching { child.lastModified() }.getOrDefault(0L)
+                    val cachedMeta = existingMetadata[realPath]
+                    val cachedHash = existingHashes[realPath]
+                    val hash = if (
+                        cachedMeta != null &&
+                        cachedMeta.first == sizeBytes &&
+                        cachedMeta.second == lastModified &&
+                        !cachedHash.isNullOrBlank()
+                    ) {
+                        cachedHash
+                    } else {
+                        ContentHashCalculator.computeSha256(child)
+                    }
+
                     out.add(
                         DiscoveredDocument(
                             documentUri = realPath,
                             displayName = name,
                             format = format,
-                            sizeBytes = child.length(),
-                            lastModified = child.lastModified(),
+                            sizeBytes = sizeBytes,
+                            lastModified = lastModified,
                             relativePath = relativePath,
-                            contentHash = ContentHashCalculator.computeSha256(child)
+                            contentHash = hash
                         )
                     )
                 }
             }
         }
 
-        private fun isPathExcluded(path: String, exclusions: Set<String>): Boolean {
+        internal fun isPathExcluded(path: String, exclusions: Set<String>): Boolean {
             if (exclusions.isEmpty()) return false
-            return exclusions.any { exclusion ->
-                exclusion.isNotBlank() && path.contains(exclusion, ignoreCase = true)
+            val normalizedPath = path.replace('\\', '/').trim('/')
+            val segments = normalizedPath.split('/').filter { it.isNotEmpty() }
+            return exclusions.any { rawPattern ->
+                val pattern = rawPattern.trim().replace('\\', '/').trim('/')
+                if (pattern.isEmpty()) {
+                    false
+                } else if (pattern.contains('/')) {
+                    normalizedPath.equals(pattern, ignoreCase = true) ||
+                        normalizedPath.startsWith("$pattern/", ignoreCase = true) ||
+                        normalizedPath.contains("/$pattern/", ignoreCase = true)
+                } else {
+                    // Match directory/file segment exactly so e.g. "temp" never hides "The Tempest.epub".
+                    segments.any { segment -> segment.equals(pattern, ignoreCase = true) }
+                }
             }
         }
     }

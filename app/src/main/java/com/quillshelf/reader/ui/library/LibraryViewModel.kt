@@ -149,8 +149,8 @@ class LibraryViewModel @Inject constructor(
 
     fun onAllFilesAccessResult() {
         permissionRefreshTrigger.value++
-        val alreadyGranted = uiState.value.hasValidPermission
-        if (libraryRootRepository.isAllFilesAccessGranted() && !alreadyGranted) {
+        val needsRootOrScan = uiState.value.libraryRootUri == null || !uiState.value.hasValidPermission
+        if (libraryRootRepository.isAllFilesAccessGranted() && needsRootOrScan) {
             viewModelScope.launch {
                 libraryRootRepository.enableFullDeviceScan()
             }
@@ -159,7 +159,8 @@ class LibraryViewModel @Inject constructor(
 
     fun refreshPermissionState() {
         permissionRefreshTrigger.value++
-        if (libraryRootRepository.isAllFilesAccessGranted() && !uiState.value.hasValidPermission) {
+        val needsRootOrScan = uiState.value.libraryRootUri == null || !uiState.value.hasValidPermission
+        if (libraryRootRepository.isAllFilesAccessGranted() && needsRootOrScan) {
             viewModelScope.launch {
                 libraryRootRepository.enableFullDeviceScan()
             }

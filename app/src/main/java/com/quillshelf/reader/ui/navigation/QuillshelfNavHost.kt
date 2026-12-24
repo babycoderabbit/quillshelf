@@ -210,9 +210,12 @@ class QuillshelfNavHostViewModel @Inject constructor(
 
     fun refreshPermissionState() {
         permissionRefreshTrigger.value++
-        if (libraryRootRepository.isAllFilesAccessGranted() && !hasStoragePermission.value) {
+        if (libraryRootRepository.isAllFilesAccessGranted()) {
             viewModelScope.launch {
-                libraryRootRepository.enableFullDeviceScan()
+                val rootUri = libraryRootRepository.libraryRootUri.firstOrNull()
+                if (rootUri.isNullOrBlank() || !hasStoragePermission.value) {
+                    libraryRootRepository.enableFullDeviceScan()
+                }
             }
         }
     }

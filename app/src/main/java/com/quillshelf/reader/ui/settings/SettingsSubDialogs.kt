@@ -3,6 +3,8 @@ package com.quillshelf.reader.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +58,7 @@ fun ScanExclusionsDialog(
     val glassColors = LocalGlassColors.current
     var newPattern by remember { mutableStateOf("") }
     val sortedExclusions = remember(exclusions) { exclusions.sorted() }
+    val presetFolders = remember { listOf("WhatsApp", "Telegram", "Screenshots", "Backups") }
 
     Dialog(onDismissRequest = onDismiss) {
         LiquidGlassPanel(
@@ -111,6 +115,35 @@ fun ScanExclusionsDialog(
                     }
                 }
 
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    presetFolders.forEach { preset ->
+                        val isExcluded = exclusions.any { it.equals(preset, ignoreCase = true) }
+                        FilterChip(
+                            selected = isExcluded,
+                            onClick = {
+                                if (isExcluded) {
+                                    exclusions.filter { it.equals(preset, ignoreCase = true) }
+                                        .forEach(onRemoveExclusion)
+                                } else {
+                                    onAddExclusion(preset)
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = preset,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                    }
+                }
+
                 if (sortedExclusions.isEmpty()) {
                     Text(
                         text = "No exclusions configured.",
@@ -148,7 +181,7 @@ fun ScanExclusionsDialog(
                                 )
                                 IconButton(
                                     onClick = { onRemoveExclusion(pattern) },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(44.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,

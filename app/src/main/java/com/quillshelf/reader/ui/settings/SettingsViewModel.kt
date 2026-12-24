@@ -47,6 +47,7 @@ data class SettingsUiState(
     val libraryRootUri: String? = null,
     val hasValidPermission: Boolean = false,
     val indexedBookCount: Int = 0,
+    val lastScanTimestamp: Long? = null,
     val scanStatus: ScanStatus = ScanStatus.Idle,
     val appVersion: String = BuildConfig.VERSION_NAME,
     val isCheckingUpdates: Boolean = false,
@@ -97,6 +98,13 @@ class SettingsViewModel @Inject constructor(
         BaseSnapshot(settings, rootUri, hasPermission, bookCount, scanStatus)
     }
 
+    private val baseWithScanTsFlow = combine(
+        baseFlow,
+        libraryRootRepository.lastScanTimestamp
+    ) { base, lastScanTs ->
+        base to lastScanTs
+    }
+
     private val updateFlow = combine(
         isCheckingUpdates,
         updateStatusMessage,
@@ -126,16 +134,17 @@ class SettingsViewModel @Inject constructor(
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
-        baseFlow,
+        baseWithScanTsFlow,
         updateFlow,
         dictionaryAndStatsFlow,
         backupAndErrorFlow
-    ) { base, upd, dictStats, backupErr ->
+    ) { (base, lastScanTs), upd, dictStats, backupErr ->
         SettingsUiState(
             settings = base.settings,
             libraryRootUri = base.rootUri,
             hasValidPermission = base.hasPermission,
             indexedBookCount = base.bookCount,
+            lastScanTimestamp = lastScanTs,
             scanStatus = base.scanStatus,
             appVersion = BuildConfig.VERSION_NAME,
             isCheckingUpdates = upd.checking,
@@ -192,12 +201,16 @@ class SettingsViewModel @Inject constructor(
     fun setAutoStartScan(enabled: Boolean) {
         viewModelScope.launch {
             readerPreferencesDataStore.setAutoStartScan(enabled)
+            libraryRootRepository.startObservingFolderChanges()
         }
     }
 
     fun setScanHiddenFiles(enabled: Boolean) {
         viewModelScope.launch {
             readerPreferencesDataStore.setScanHiddenFiles(enabled)
+            if (uiState.value.hasValidPermission) {
+                libraryRootRepository.triggerManualScan()
+            }
         }
     }
 
@@ -207,6 +220,9 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val updated = uiState.value.settings.scanExclusions + trimmed
             readerPreferencesDataStore.setScanExclusions(updated)
+            if (uiState.value.hasValidPermission) {
+                libraryRootRepository.triggerManualScan()
+            }
         }
     }
 
@@ -214,6 +230,9 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val updated = uiState.value.settings.scanExclusions - pattern
             readerPreferencesDataStore.setScanExclusions(updated)
+            if (uiState.value.hasValidPermission) {
+                libraryRootRepository.triggerManualScan()
+            }
         }
     }
 

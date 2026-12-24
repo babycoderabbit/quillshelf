@@ -1,8 +1,15 @@
 package com.quillshelf.reader.ui.library
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -58,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -70,6 +78,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quillshelf.reader.data.saf.SafLibraryManager
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.domain.model.ScanStatus
 import com.quillshelf.reader.ui.components.BookActionsOverlays
@@ -133,6 +142,30 @@ fun LibraryScreen(
         }
     }
 
+    var sawScanning by rememberSaveable { mutableStateOf(false) }
+    var lastAnnouncedScanTs by rememberSaveable { mutableStateOf(0L) }
+    LaunchedEffect(uiState.scanStatus) {
+        when (val status = uiState.scanStatus) {
+            ScanStatus.Scanning -> sawScanning = true
+            is ScanStatus.Success -> {
+                if (sawScanning && status.timestamp > lastAnnouncedScanTs) {
+                    lastAnnouncedScanTs = status.timestamp
+                    sawScanning = false
+                    val msg = if (status.addedCount > 0) {
+                        "Found ${status.addedCount} new book(s)"
+                    } else {
+                        "Library is up to date (${status.totalCount} books)"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    val isFullDeviceMode = uiState.libraryRootUri == null ||
+        uiState.libraryRootUri == SafLibraryManager.FULL_DEVICE_SCAN_URI
+
     LiquidGlassBackdrop {
         val allVisibleBooks = if (!uiState.hasValidPermission) emptyList() else uiState.filteredBooks
         var selectedSubTab by rememberSaveable { mutableStateOf(LibrarySubTab.ALL) }
@@ -185,6 +218,16 @@ fun LibraryScreen(
                             onOpenStats = onOpenStats,
                             onGrantFullAccess = { launchAllFilesAccessSettings() },
                             onRescan = viewModel::onRescanRequested
+                        )
+                    }
+                    if (uiState.scanStatus is ScanStatus.Scanning) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = LocalGlassColors.current.primaryAccent,
+                            trackColor = LocalGlassColors.current.primaryAccent.copy(alpha = 0.14f)
                         )
                     }
                     AnimatedVisibility(
@@ -245,12 +288,12 @@ fun LibraryScreen(
                 } else if (uiState.books.isEmpty()) {
                     EmptyLibraryGlassCard(
                         title = if (uiState.scanStatus is ScanStatus.Scanning) {
-                            "Scanning library folder..."
+                            if (isFullDeviceMode) "Scanning device for books..." else "Scanning library folder..."
                         } else {
                             "No supported books found"
                         },
                         subtitle = "Supported formats: .pdf, .epub, .mobi, .md, .txt, .docx",
-                        actionLabel = "Rescan Folder",
+                        actionLabel = if (isFullDeviceMode) "Rescan Device" else "Rescan Folder",
                         onAction = viewModel::onRescanRequested
                     )
                 } else {
@@ -316,7 +359,9 @@ private fun LibraryHeader(
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = glassColors.textSecondary
+                    color = glassColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -338,13 +383,30 @@ private fun LibraryHeader(
                     tint = glassColors.primaryAccent
                 )
             } else {
-                LiquidGlassCircleButton(
-                    icon = Icons.Rounded.Refresh,
-                    contentDescription = "Rescan Device",
-                    onClick = { if (scanStatus !is ScanStatus.Scanning) onRescan() },
-                    size = 40.dp,
-                    tint = glassColors.primaryAccent
+                val isScanning = scanStatus is ScanStatus.Scanning
+                val infiniteTransition = rememberInfiniteTransition(label = "scan_refresh_spin")
+                val spinDegrees by infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 900, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "scan_refresh_angle"
                 )
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        rotationZ = if (isScanning) spinDegrees else 0f
+                    }
+                ) {
+                    LiquidGlassCircleButton(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = if (isScanning) "Scanning device" else "Rescan Device",
+                        onClick = { if (!isScanning) onRescan() },
+                        size = 40.dp,
+                        tint = glassColors.primaryAccent
+                    )
+                }
             }
         }
     }

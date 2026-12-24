@@ -22,7 +22,11 @@ class LibraryScanWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val rootUri = preferencesDataStore.libraryRootUri.firstOrNull()
+        var rootUri = preferencesDataStore.libraryRootUri.firstOrNull()
+        if (rootUri.isNullOrBlank() && safLibraryManager.isAllFilesAccessGranted()) {
+            rootUri = SafLibraryManager.FULL_DEVICE_SCAN_URI
+            preferencesDataStore.setLibraryRootUri(rootUri)
+        }
         if (rootUri.isNullOrBlank() || !safLibraryManager.hasValidReadPermission(rootUri)) {
             return Result.failure(
                 workDataOf(KEY_ERROR to "Library folder permission is missing or invalid.")

@@ -36,10 +36,12 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -47,6 +49,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,6 +68,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.quillshelf.reader.data.saf.SafLibraryManager
 import com.quillshelf.reader.domain.model.AccentPreset
 import com.quillshelf.reader.domain.model.BackupFrequency
@@ -724,8 +730,35 @@ private fun FileScanSettingsPanel(
     onOpenExclusions: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
-    val isFullDevice = uiState.libraryRootUri == SafLibraryManager.FULL_DEVICE_SCAN_URI
+    val context = LocalContext.current
+    val isFullDevice = uiState.libraryRootUri == null ||
+        uiState.libraryRootUri == SafLibraryManager.FULL_DEVICE_SCAN_URI
     val selectedScope = if (isFullDevice) ScanScopeOption.FULL_DEVICE else ScanScopeOption.PICKED_FOLDER
+    var showScopeSwitchConfirm by remember { mutableStateOf(false) }
+
+    val folderDisplayLabel = remember(uiState.libraryRootUri, isFullDevice, context) {
+        val raw = uiState.libraryRootUri
+        when {
+            isFullDevice -> "Scanning all document folders on device"
+            raw.isNullOrBlank() -> "No library folder selected"
+            else -> runCatching {
+                val uri = Uri.parse(raw)
+                DocumentFile.fromTreeUri(context, uri)?.name
+                    ?: Uri.decode(uri.lastPathSegment ?: raw).substringAfterLast(':').substringAfterLast('/')
+            }.getOrDefault("Selected folder")
+        }
+    }
+
+    val lastScannedLabel = remember(uiState.lastScanTimestamp) {
+        val ts = uiState.lastScanTimestamp ?: return@remember null
+        val diffMinutes = ((System.currentTimeMillis() - ts) / 60_000L).coerceAtLeast(0L)
+        when {
+            diffMinutes < 1L -> "Just now"
+            diffMinutes < 60L -> "${diffMinutes}m ago"
+            diffMinutes < 24L * 60L -> "${diffMinutes / 60L}h ago"
+            else -> SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(ts))
+        }
+    }
 
     LiquidGlassPanel(
         modifier = Modifier.fillMaxWidth(),
@@ -742,7 +775,7 @@ private fun FileScanSettingsPanel(
 
             SettingsSwitchRow(
                 title = "Allow auto-start scan",
-                subtitle = "Automatically scan for new books on app launch",
+                subtitle = "Automatically scan on app launch and every 6 hours in the background",
                 checked = uiState.settings.autoStartScan,
                 onCheckedChange = viewModel::setAutoStartScan
             )
@@ -762,7 +795,13 @@ private fun FileScanSettingsPanel(
                     onOptionSelected = { option ->
                         when (option) {
                             ScanScopeOption.FULL_DEVICE -> onScanEntirePhone()
-                            ScanScopeOption.PICKED_FOLDER -> onChangeFolder()
+                            ScanScopeOption.PICKED_FOLDER -> {
+                                if (isFullDevice && uiState.indexedBookCount > 0) {
+                                    showScopeSwitchConfirm = true
+                                } else {
+                                    onChangeFolder()
+                                }
+                            }
                         }
                     }
                 )
@@ -772,13 +811,8 @@ private fun FileScanSettingsPanel(
                     color = if (uiState.hasValidPermission) glassColors.secondaryTint else MaterialTheme.colorScheme.error
                 )
                 Text(
-                    text = if (isFullDevice) {
-                        "Scanning all phone directories"
-                    } else {
-                        uiState.libraryRootUri ?: "No library folder selected"
-                    },
+                    text = folderDisplayLabel,
                     style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
                     color = glassColors.textSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -791,6 +825,17 @@ private fun FileScanSettingsPanel(
                         Text("Allow All Files Access")
                     }
                 }
+            }
+
+            if (uiState.scanStatus is ScanStatus.Scanning) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = glassColors.primaryAccent,
+                    trackColor = glassColors.primaryAccent.copy(alpha = 0.16f)
+                )
             }
 
             Button(
@@ -820,6 +865,40 @@ private fun FileScanSettingsPanel(
                     glassColors.textSecondary
                 }
             )
+            if (lastScannedLabel != null) {
+                Text(
+                    text = "Last scanned: $lastScannedLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glassColors.textSecondary
+                )
+            }
+
+            if (showScopeSwitchConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showScopeSwitchConfirm = false },
+                    title = { Text("Switch to one folder?") },
+                    text = {
+                        Text(
+                            "Books outside the folder you pick will be hidden from your Library list on the next scan. Your files on disk stay safe."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showScopeSwitchConfirm = false
+                                onChangeFolder()
+                            }
+                        ) {
+                            Text("Choose Folder")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showScopeSwitchConfirm = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
 
             HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
 
