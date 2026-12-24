@@ -14,8 +14,8 @@ android {
         applicationId = "com.quillshelf.reader"
         minSdk = 30
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.2.5"
+        versionCode = 19
+        versionName = "1.2.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

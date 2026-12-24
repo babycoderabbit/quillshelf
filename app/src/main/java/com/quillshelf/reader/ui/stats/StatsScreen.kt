@@ -199,46 +199,57 @@ fun StatsScreen(
             }
 
             item {
-                val avgMinutes = (uiState.readingStats.weeklyReadingMinutes / 7).coerceAtLeast(0)
+                val history = uiState.readingStats.dailyHistory
                 val todayMinutes = uiState.readingStats.dailyReadingMinutes.coerceAtLeast(0)
-                val todayFraction = (todayMinutes / 45f).coerceIn(0.12f, 1f)
-                val avgFraction = (avgMinutes / 45f).coerceIn(0.12f, 0.85f)
                 val locale = remember { Locale.getDefault() }
-                val (dayLabels, dayFullNames) = remember(locale) {
+                val fallbackMeta = remember(locale) {
                     val cal = Calendar.getInstance()
                     val shortFmt = SimpleDateFormat("EEEEE", locale)
                     val medFmt = SimpleDateFormat("EEE", locale)
-                    val labels = mutableListOf<String>()
-                    val fullNames = mutableListOf<String>()
-                    for (daysAgo in 6 downTo 0) {
+                    (6 downTo 0).map { daysAgo ->
                         val dayCal = (cal.clone() as Calendar).apply {
                             add(Calendar.DAY_OF_YEAR, -daysAgo)
                         }
                         val narrow = shortFmt.format(dayCal.time)
                         val med = medFmt.format(dayCal.time)
-                        labels.add(narrow.ifEmpty { med.take(1) })
-                        fullNames.add(if (daysAgo == 0) "Today" else med)
+                        Triple(
+                            narrow.ifEmpty { med.take(1) },
+                            if (daysAgo == 0) "Today" else med,
+                            if (daysAgo == 0) todayMinutes else 0
+                        )
                     }
-                    labels to fullNames
                 }
-                val dayMinutes = listOf(
-                    (avgMinutes * 0.7f).toInt(),
-                    (avgMinutes * 0.95f).toInt(),
-                    (avgMinutes * 0.8f).toInt(),
-                    (avgMinutes * 1.05f).toInt(),
-                    (avgMinutes * 0.9f).toInt(),
-                    (avgMinutes * 0.75f).toInt(),
-                    todayMinutes
-                )
-                val barFractions = listOf(
-                    avgFraction * 0.7f,
-                    avgFraction * 0.95f,
-                    avgFraction * 0.8f,
-                    avgFraction * 1.05f,
-                    avgFraction * 0.9f,
-                    avgFraction * 0.75f,
-                    todayFraction
-                )
+                val dayLabels = if (history.size == 7) {
+                    history.map { it.dayLabel }
+                } else {
+                    fallbackMeta.map { it.first }
+                }
+                val dayFullNames = if (history.size == 7) {
+                    val medFmt = remember(locale) { SimpleDateFormat("EEE", locale) }
+                    history.map { point ->
+                        if (point.isToday) {
+                            "Today"
+                        } else {
+                            val cal = Calendar.getInstance().apply {
+                                val delta = (java.time.LocalDate.now().toEpochDay() - point.epochDay).toInt()
+                                add(Calendar.DAY_OF_YEAR, -delta)
+                            }
+                            medFmt.format(cal.time)
+                        }
+                    }
+                } else {
+                    fallbackMeta.map { it.second }
+                }
+                val dayMinutes = if (history.size == 7) {
+                    history.map { it.minutes.coerceAtLeast(0) }
+                } else {
+                    fallbackMeta.map { it.third }
+                }
+                val avgMinutes = (dayMinutes.sum() / 7).coerceAtLeast(0)
+                val maxDayMinutes = dayMinutes.maxOrNull()?.coerceAtLeast(45) ?: 45
+                val barFractions = dayMinutes.map { mins ->
+                    if (mins <= 0) 0.08f else (mins.toFloat() / maxDayMinutes.toFloat()).coerceIn(0.14f, 1f)
+                }
                 var selectedDayIndex by remember { mutableIntStateOf(6) }
                 val selectedMinutes = dayMinutes[selectedDayIndex]
                 val selectedTimeText = if (selectedMinutes >= 60) {

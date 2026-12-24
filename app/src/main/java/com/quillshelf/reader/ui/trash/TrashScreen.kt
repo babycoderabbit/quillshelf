@@ -61,6 +61,7 @@ fun TrashScreen(
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val horizontalPadding = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp
     var itemToDelete by remember { mutableStateOf<TrashedBookItem?>(null) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     LiquidGlassBackdrop {
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -87,31 +88,51 @@ fun TrashScreen(
                         .fillMaxWidth()
                         .padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    LiquidGlassCircleButton(
-                        icon = Icons.Rounded.Menu,
-                        contentDescription = "Open navigation drawer",
-                        onClick = onOpenDrawer,
-                        size = 40.dp,
-                        tint = glassColors.textPrimary
-                    )
-                    Column {
-                        Text(
-                            text = appStrings.drawerTrash,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = glassColors.textPrimary
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        LiquidGlassCircleButton(
+                            icon = Icons.Rounded.Menu,
+                            contentDescription = "Open navigation drawer",
+                            onClick = onOpenDrawer,
+                            size = 40.dp,
+                            tint = glassColors.textPrimary
                         )
-                        Text(
-                            text = if (uiState.items.isEmpty()) {
-                                appStrings.trashRecoveryWindow
-                            } else {
-                                "${uiState.items.size} items · ${appStrings.trashRecoveryWindow}"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = glassColors.textSecondary
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = appStrings.drawerTrash,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = glassColors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (uiState.items.isEmpty()) {
+                                    appStrings.trashRecoveryWindow
+                                } else {
+                                    "${uiState.items.size} items · ${appStrings.trashRecoveryWindow}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = glassColors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (uiState.items.isNotEmpty()) {
+                        TextButton(onClick = { showEmptyTrashConfirm = true }) {
+                            Text(
+                                text = "Empty",
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -259,6 +280,35 @@ fun TrashScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { itemToDelete = null }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
+        if (showEmptyTrashConfirm) {
+            AlertDialog(
+                onDismissRequest = { showEmptyTrashConfirm = false },
+                title = { Text("Empty Trash?") },
+                text = {
+                    Text("This will permanently delete all ${uiState.items.size} trashed book(s) from your device and cannot be undone.")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.emptyTrash()
+                            showEmptyTrashConfirm = false
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text("Empty Trash")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEmptyTrashConfirm = false }) {
                         Text("Cancel")
                     }
                 }

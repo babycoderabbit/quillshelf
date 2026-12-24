@@ -228,6 +228,14 @@ fun BookActionsOverlays(
     val collectionsSheetIds by actionsViewModel.collectionsSheetBookIds.collectAsStateWithLifecycle()
     val memberCollectionIds by actionsViewModel.memberCollectionIdsForSheet.collectAsStateWithLifecycle()
     val editingBook by actionsViewModel.editingBook.collectAsStateWithLifecycle()
+    val collectionError by actionsViewModel.collectionError.collectAsStateWithLifecycle()
+    val errorContext = LocalContext.current
+
+    LaunchedEffect(collectionError) {
+        val msg = collectionError ?: return@LaunchedEffect
+        Toast.makeText(errorContext, msg, Toast.LENGTH_SHORT).show()
+        actionsViewModel.clearCollectionError()
+    }
 
     DisposableEffect(selectedIds.isNotEmpty()) {
         MultiSelectDockState.isActive = selectedIds.isNotEmpty()

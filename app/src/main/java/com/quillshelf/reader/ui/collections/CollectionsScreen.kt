@@ -83,6 +83,13 @@ fun CollectionsScreen(
     viewModel: CollectionsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val collectionError by viewModel.collectionError.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(collectionError) {
+        val msg = collectionError ?: return@LaunchedEffect
+        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        viewModel.clearCollectionError()
+    }
     val glassColors = LocalGlassColors.current
     val appStrings = LocalAppStrings.current
     val widthSizeClass = LocalWindowWidthSizeClass.current

@@ -189,6 +189,9 @@ class QuillshelfNavHostViewModel @Inject constructor(
 
     fun dismissRestorePrompt() {
         _showRestorePrompt.value = false
+        viewModelScope.launch {
+            runCatching { backupManager.markAutoBackupPromptDismissed() }
+        }
     }
 
     fun restoreAutoBackup() {

@@ -302,6 +302,8 @@ class Phase5SettingsAndBackupTest {
         override fun observeProgress(bookId: Long): Flow<ReadingProgressEntity?> = store.map { it[bookId] }
         override fun observeRecentlyRead(limit: Int): Flow<List<ReadingProgressEntity>> =
             store.map { it.values.sortedByDescending { p -> p.lastReadTimestamp }.take(limit) }
+        override fun observeAllProgress(): Flow<List<ReadingProgressEntity>> =
+            store.map { it.values.sortedByDescending { p -> p.lastReadTimestamp } }
         override fun observeProgressCount(): Flow<Int> = store.map { it.size }
         override suspend fun upsertProgress(progress: ReadingProgressEntity) {
             store.value = store.value + (progress.bookId to progress)
@@ -335,6 +337,8 @@ class Phase5SettingsAndBackupTest {
         private val crossRefs = MutableStateFlow<List<CollectionBookCrossRef>>(emptyList())
 
         override fun observeAllCollections(): Flow<List<CollectionEntity>> = collections
+        override suspend fun getCollectionByNameIgnoreCase(name: String): CollectionEntity? =
+            collections.value.firstOrNull { it.name.equals(name, ignoreCase = true) }
         override fun observeBooksInCollection(collectionId: Long): Flow<List<BookEntity>> =
             crossRefs.map { refs ->
                 refs.filter { it.collectionId == collectionId }.map { ref ->
