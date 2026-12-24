@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -44,7 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.quillshelf.reader.domain.model.DictionaryEntry
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 
@@ -62,7 +61,9 @@ fun ScanExclusionsDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         LiquidGlassPanel(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding(),
             shape = RoundedCornerShape(28.dp),
             tintAlpha = 0.75f,
             contentPadding = PaddingValues(20.dp)
@@ -155,6 +156,7 @@ fun ScanExclusionsDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = 240.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -209,156 +211,6 @@ fun ScanExclusionsDialog(
 }
 
 @Composable
-fun DictionaryListDialog(
-    words: List<DictionaryEntry>,
-    onAddWord: (word: String, definition: String?) -> Unit,
-    onDeleteWord: (Long) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val glassColors = LocalGlassColors.current
-    var newWord by remember { mutableStateOf("") }
-    var newDefinition by remember { mutableStateOf("") }
-
-    Dialog(onDismissRequest = onDismiss) {
-        LiquidGlassPanel(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            tintAlpha = 0.75f,
-            contentPadding = PaddingValues(20.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "App Dictionary (${words.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = glassColors.textPrimary
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = newWord,
-                        onValueChange = { newWord = it },
-                        placeholder = {
-                            Text(
-                                text = "Word or phrase",
-                                color = glassColors.textSecondary.copy(alpha = 0.7f)
-                            )
-                        },
-                        singleLine = true,
-                        colors = glassTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = newDefinition,
-                            onValueChange = { newDefinition = it },
-                            placeholder = {
-                                Text(
-                                    text = "Definition (optional)",
-                                    color = glassColors.textSecondary.copy(alpha = 0.7f)
-                                )
-                            },
-                            singleLine = true,
-                            colors = glassTextFieldColors(),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(
-                            onClick = {
-                                val trimmed = newWord.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    onAddWord(trimmed, newDefinition.trim().takeIf { it.isNotEmpty() })
-                                    newWord = ""
-                                    newDefinition = ""
-                                }
-                            },
-                            enabled = newWord.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent)
-                        ) {
-                            Text("Add")
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.14f))
-
-                if (words.isEmpty()) {
-                    Text(
-                        text = "Your dictionary is empty. Add words above or save them while reading.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = glassColors.textSecondary,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(words, key = { it.id }) { entry ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (glassColors.isDark) Color.White.copy(alpha = 0.06f)
-                                        else Color.Black.copy(alpha = 0.04f)
-                                    )
-                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = entry.word,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = glassColors.textPrimary
-                                    )
-                                    if (!entry.definition.isNullOrBlank()) {
-                                        Text(
-                                            text = entry.definition,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = glassColors.textSecondary,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onDeleteWord(entry.id) },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Delete ${entry.word}",
-                                        tint = glassColors.textSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    OutlinedButton(onClick = onDismiss) {
-                        Text("Close")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun AboutAppLicensesDialog(
     appVersion: String,
     onDismiss: () -> Unit
@@ -368,7 +220,9 @@ fun AboutAppLicensesDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         LiquidGlassPanel(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding(),
             shape = RoundedCornerShape(28.dp),
             tintAlpha = 0.75f,
             contentPadding = PaddingValues(20.dp)
@@ -397,6 +251,7 @@ fun AboutAppLicensesDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .heightIn(max = 280.dp)
                         .verticalScroll(scrollState),
                     verticalArrangement = Arrangement.spacedBy(10.dp)

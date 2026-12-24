@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -36,6 +38,7 @@ class BookActionsController(
     val actionsViewModel: BookActionsViewModel,
     val selectedBookIds: Set<Long>,
     private val visibleBooks: List<Book>,
+    private val inProgressBookIds: Set<Long>?,
     private val context: Context,
     private val scope: CoroutineScope,
     private val launchCopyPicker: () -> Unit
@@ -92,7 +95,9 @@ class BookActionsController(
             onMoveToTrashSelected = { actionsViewModel.moveBooksToTrash(selectedBooks) },
             onCopySelected = launchCopyPicker,
             onSelectAll = { actionsViewModel.selectAll(visibleBooks.map { it.id }) },
-            onRemoveFromReadingSelected = if (singleBook != null) {
+            onRemoveFromReadingSelected = if (
+                singleBook != null && inProgressBookIds?.contains(singleBook.id) == true
+            ) {
                 { actionsViewModel.removeFromReading(singleBook) }
             } else {
                 null
@@ -136,7 +141,11 @@ class BookActionsController(
                         onShare = { BookFileSharer.shareBooks(context, listOf(singleBook)) },
                         onMoveToTrash = { actionsViewModel.moveBooksToTrash(listOf(singleBook)) },
                         onEdit = { actionsViewModel.openEditDialog(singleBook) },
-                        onRemoveFromReading = { actionsViewModel.removeFromReading(singleBook) }
+                        onRemoveFromReading = if (inProgressBookIds?.contains(singleBook.id) == true) {
+                            { actionsViewModel.removeFromReading(singleBook) }
+                        } else {
+                            null
+                        }
                     )
                 }
             }
@@ -157,11 +166,25 @@ class BookActionsController(
 @Composable
 fun rememberBookActionsController(
     visibleBooks: List<Book>,
+    inProgressBookIds: Set<Long>? = null,
     actionsViewModel: BookActionsViewModel = hiltViewModel()
 ): BookActionsController {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val selectedIds by actionsViewModel.selectedBookIds.collectAsStateWithLifecycle()
+
+    val visibleBookIds = remember(visibleBooks) { visibleBooks.mapTo(HashSet()) { it.id } }
+    LaunchedEffect(visibleBookIds) {
+        val current = actionsViewModel.selectedBookIds.value
+        if (current.isNotEmpty() && current.any { it !in visibleBookIds }) {
+            val pruned = current.filter { it in visibleBookIds }
+            if (pruned.isEmpty()) {
+                actionsViewModel.clearSelection()
+            } else {
+                actionsViewModel.selectAll(pruned)
+            }
+        }
+    }
 
     val copyTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -182,11 +205,12 @@ fun rememberBookActionsController(
         }
     }
 
-    return remember(actionsViewModel, selectedIds, visibleBooks, context, scope, copyTreeLauncher) {
+    return remember(actionsViewModel, selectedIds, visibleBooks, inProgressBookIds, context, scope, copyTreeLauncher) {
         BookActionsController(
             actionsViewModel = actionsViewModel,
             selectedBookIds = selectedIds,
             visibleBooks = visibleBooks,
+            inProgressBookIds = inProgressBookIds,
             context = context,
             scope = scope,
             launchCopyPicker = { copyTreeLauncher.launch(null) }
@@ -204,6 +228,13 @@ fun BookActionsOverlays(
     val collectionsSheetIds by actionsViewModel.collectionsSheetBookIds.collectAsStateWithLifecycle()
     val memberCollectionIds by actionsViewModel.memberCollectionIdsForSheet.collectAsStateWithLifecycle()
     val editingBook by actionsViewModel.editingBook.collectAsStateWithLifecycle()
+
+    DisposableEffect(selectedIds.isNotEmpty()) {
+        MultiSelectDockState.isActive = selectedIds.isNotEmpty()
+        onDispose {
+            MultiSelectDockState.isActive = false
+        }
+    }
 
     BackHandler(enabled = selectedIds.isNotEmpty() && collectionsSheetIds == null && editingBook == null) {
         actionsViewModel.clearSelection()

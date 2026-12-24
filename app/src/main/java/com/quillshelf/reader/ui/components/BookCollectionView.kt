@@ -38,9 +38,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.HorizontalDivider
@@ -87,7 +85,7 @@ fun LayoutModeToggleButton(
         icon = if (isGrid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
         contentDescription = if (isGrid) "Switch to List view" else "Switch to Grid view",
         onClick = onToggle,
-        size = 40.dp,
+        size = 44.dp,
         tint = glassColors.primaryAccent,
         modifier = modifier
     )
@@ -297,8 +295,8 @@ fun BookCoverCard(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isSelected) {
@@ -307,37 +305,44 @@ fun BookCoverCard(
                             contentDescription = "Selected",
                             tint = glassColors.primaryAccent,
                             modifier = Modifier
-                                .size(22.dp)
+                                .size(18.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.90f))
+                                .background(
+                                    if (glassColors.isDark) glassColors.background.copy(alpha = 0.92f)
+                                    else Color.White.copy(alpha = 0.92f)
+                                )
                         )
                     }
                     if (book.lastError != null) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.88f))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.92f))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = "Error",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onError,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color.Black.copy(alpha = 0.28f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = book.format.name,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -513,7 +518,10 @@ fun BookListRow(
                                 .padding(3.dp)
                                 .size(18.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.90f))
+                                .background(
+                                    if (glassColors.isDark) glassColors.background.copy(alpha = 0.92f)
+                                    else Color.White.copy(alpha = 0.92f)
+                                )
                         )
                     }
                     if (book.lastError != null) {
@@ -607,68 +615,6 @@ fun BookListRow(
                     actionRowContent?.invoke(item)
                 }
             }
-        }
-    }
-}
-
-/**
- * Default Phase 2a quick-action row rendered on long-press until Phase 3 wires
- * the full book action row (Favorite, To Read, Have Read, Collection, Trash, etc.).
- */
-@Composable
-fun BookQuickActionPlaceholderRow(
-    onOpen: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val glassColors = LocalGlassColors.current
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(glassColors.primaryAccent.copy(alpha = 0.14f))
-                .clickable(onClick = onOpen)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoStories,
-                contentDescription = "Open book",
-                tint = glassColors.primaryAccent,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = "Open",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = glassColors.primaryAccent
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onDismiss)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = "Dismiss actions",
-                tint = glassColors.textSecondary,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = "Close",
-                style = MaterialTheme.typography.labelSmall,
-                color = glassColors.textSecondary
-            )
         }
     }
 }

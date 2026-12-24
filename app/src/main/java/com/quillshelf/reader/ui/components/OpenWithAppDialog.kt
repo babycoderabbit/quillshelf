@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -57,7 +58,9 @@ fun OpenWithAppDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         LiquidGlassPanel(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding(),
             shape = RoundedCornerShape(26.dp),
             tintAlpha = 0.90f,
             contentPadding = PaddingValues(18.dp)
@@ -89,6 +92,7 @@ fun OpenWithAppDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = 280.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(glassColors.textSecondary.copy(alpha = 0.06f))

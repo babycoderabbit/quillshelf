@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,6 +72,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.rememberBookActionsController
+import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -82,6 +84,7 @@ fun CollectionsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val glassColors = LocalGlassColors.current
+    val appStrings = LocalAppStrings.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val horizontalPadding = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp
 
@@ -134,37 +137,45 @@ fun CollectionsScreen(
                                 size = 40.dp,
                                 tint = glassColors.textPrimary
                             )
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Collections",
+                                    text = appStrings.drawerCollections,
                                     style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = glassColors.textPrimary
+                                    color = glassColors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "${uiState.collections.size} collections",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = glassColors.textSecondary
+                                    color = glassColors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
+
+                        Spacer(modifier = Modifier.size(8.dp))
 
                         Button(
                             onClick = { showCreateDialog = true },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = glassColors.primaryAccent
                             ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.size(6.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
                             Text(
-                                text = "Create Collection",
-                                style = MaterialTheme.typography.labelLarge
+                                text = appStrings.newItem,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -277,8 +288,12 @@ fun CollectionsScreen(
             }
             }
         } else {
+            val inProgressIds = remember(uiState.selectedCollectionBooks) {
+                uiState.selectedCollectionBooks.filter { it.progress != null }.mapTo(HashSet()) { it.book.id }
+            }
             val actionsController = rememberBookActionsController(
-                visibleBooks = uiState.selectedCollectionBooks.map { it.book }
+                visibleBooks = uiState.selectedCollectionBooks.map { it.book },
+                inProgressBookIds = inProgressIds
             )
 
             BookCollectionView(
@@ -463,12 +478,16 @@ private fun CreateCollectionGlassDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.48f))
+            .imePadding()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -552,6 +571,7 @@ private fun CreateCollectionGlassDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = 260.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(listBg),

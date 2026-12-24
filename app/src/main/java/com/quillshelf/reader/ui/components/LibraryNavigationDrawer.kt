@@ -38,8 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
@@ -59,6 +61,8 @@ fun LibraryNavigationDrawer(
 ) {
     val glassColors = LocalGlassColors.current
     val appStrings = LocalAppStrings.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val slideSign = if (isRtl) 1 else -1
     val nestedGroupBg = if (glassColors.isDark) {
         Color.White.copy(alpha = 0.06f)
     } else {
@@ -88,8 +92,8 @@ fun LibraryNavigationDrawer(
         ) {
             AnimatedVisibility(
                 visible = visible,
-                enter = slideInHorizontally(initialOffsetX = { -it }),
-                exit = slideOutHorizontally(targetOffsetX = { -it })
+                enter = slideInHorizontally(initialOffsetX = { slideSign * it }),
+                exit = slideOutHorizontally(targetOffsetX = { slideSign * it })
             ) {
                 LiquidGlassPanel(
                     modifier = Modifier
@@ -130,7 +134,7 @@ fun LibraryNavigationDrawer(
                                 icon = Icons.Rounded.Close,
                                 contentDescription = "Close navigation drawer",
                                 onClick = onDismiss,
-                                size = 36.dp,
+                                size = 44.dp,
                                 tint = glassColors.textPrimary
                             )
                         }

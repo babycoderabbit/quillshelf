@@ -1,8 +1,10 @@
 package com.quillshelf.reader.ui.navigation
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -292,8 +296,14 @@ fun QuillshelfNavHost() {
             LibraryDrawerDestination.FORMATS to books.map { it.book.format }.distinct().size,
             LibraryDrawerDestination.FOLDERS to books.map { File(it.book.filePath).parent.orEmpty() }.distinct().size,
             LibraryDrawerDestination.DOWNLOADS to books.count { item ->
-                item.book.filePath.contains("/Download/", ignoreCase = true) ||
-                    item.book.filePath.contains("/Downloads/", ignoreCase = true)
+                val lower = item.book.filePath.lowercase()
+                val decoded = runCatching { Uri.decode(lower) }.getOrDefault(lower)
+                decoded.contains("/download/") ||
+                    decoded.contains("/downloads/") ||
+                    decoded.contains(":download/") ||
+                    decoded.contains(":downloads/") ||
+                    lower.contains("%3adownload%2f") ||
+                    lower.contains("%3adownloads%2f")
             },
             LibraryDrawerDestination.TRASH to trashCount
         )
@@ -347,6 +357,9 @@ fun QuillshelfNavHost() {
         }
     }
 
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val isDrawerSwipeAllowed = currentRoute == TopLevelTab.LIBRARY.route ||
+        currentRoute?.startsWith("drawer/") == true
     val drawerZoneMinX = with(LocalDensity.current) { 32.dp.toPx() }
     val dragTriggerPx = with(LocalDensity.current) { 56.dp.toPx() }
 
@@ -354,29 +367,46 @@ fun QuillshelfNavHost() {
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (showBottomTabBar && !isDrawerOpen) {
-                    Modifier.pointerInput(Unit) {
-                        var eligibleStart = false
-                        var totalDragX = 0f
-                        var totalDragY = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                eligibleStart = offset.x >= drawerZoneMinX && offset.x <= size.width * 0.65f
-                                totalDragX = 0f
-                                totalDragY = 0f
-                            },
-                            onHorizontalDrag = { _, dragAmount ->
-                                if (eligibleStart) {
-                                    totalDragX += dragAmount
-                                    if (totalDragX >= dragTriggerPx && kotlin.math.abs(totalDragX) > kotlin.math.abs(totalDragY) * 1.4f) {
-                                        isDrawerOpen = true
-                                        eligibleStart = false
-                                    }
+                if (isDrawerSwipeAllowed && !isDrawerOpen) {
+                    Modifier.pointerInput(isRtl) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startX = down.position.x
+                            val startY = down.position.y
+                            val eligibleStart = if (isRtl) {
+                                startX <= size.width - drawerZoneMinX && startX >= size.width * 0.35f
+                            } else {
+                                startX >= drawerZoneMinX && startX <= size.width * 0.65f
+                            }
+                            if (!eligibleStart) return@awaitEachGesture
+                            var triggered = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed || change.isConsumed) break
+                                val totalDragX = change.position.x - startX
+                                val totalDragY = change.position.y - startY
+                                val towardDrawerOpen = if (isRtl) -totalDragX else totalDragX
+                                if (towardDrawerOpen >= dragTriggerPx &&
+                                    kotlin.math.abs(totalDragX) > kotlin.math.abs(totalDragY) * 1.4f
+                                ) {
+                                    isDrawerOpen = true
+                                    triggered = true
+                                    change.consume()
+                                    break
                                 }
-                            },
-                            onDragEnd = { eligibleStart = false; totalDragX = 0f; totalDragY = 0f },
-                            onDragCancel = { eligibleStart = false; totalDragX = 0f; totalDragY = 0f }
-                        )
+                                if (kotlin.math.abs(totalDragY) > dragTriggerPx * 0.75f &&
+                                    kotlin.math.abs(totalDragY) >= kotlin.math.abs(totalDragX)
+                                ) {
+                                    break
+                                }
+                            }
+                            if (triggered) {
+                                do {
+                                    val event = awaitPointerEvent()
+                                } while (event.changes.any { it.pressed })
+                            }
+                        }
                     }
                 } else {
                     Modifier
@@ -510,8 +540,11 @@ fun QuillshelfNavHost() {
                             defaultValue = false
                         }
                     )
-                ) {
+                ) { entry ->
+                    val fromReader = entry.arguments?.getBoolean("fromReader") == true
                     SettingsScreen(
+                        fromReader = fromReader,
+                        onBack = { navController.popBackStack() },
                         onOpenDictionary = {
                             navController.navigate("dictionary") {
                                 launchSingleTop = true
@@ -608,7 +641,20 @@ fun QuillshelfNavHost() {
                 }
             },
             onCloseDocument = { bookId ->
+                val remaining = openDocuments.filterNot { it.bookId == bookId }
                 navHostViewModel.closeOpenDocument(bookId)
+                if (currentReaderBookId == bookId) {
+                    val nextBook = remaining.lastOrNull()
+                    if (nextBook != null) {
+                        navController.navigate("reader/${nextBook.bookId}") {
+                            popUpTo("reader/$bookId") { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    } else {
+                        navHostViewModel.closeSwitcher()
+                        navController.popBackStack()
+                    }
+                }
             },
             onDismiss = navHostViewModel::closeSwitcher
         )

@@ -89,12 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (!openDocumentsManager.shouldSuppressLeaveHint() &&
-            mainViewModel.readerSettings.value.multiDocumentMode &&
-            openDocumentsManager.isReaderActive.value
-        ) {
-            openDocumentsManager.openSwitcher()
-        }
+        // Users open the Multi-Document Switcher explicitly via the Reader switcher button.
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

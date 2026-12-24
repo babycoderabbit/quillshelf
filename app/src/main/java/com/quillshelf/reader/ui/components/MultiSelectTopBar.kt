@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -237,11 +236,6 @@ fun FloatingMultiSelectBar(
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var menuExpanded by remember { mutableStateOf(false) }
-
-    DisposableEffect(Unit) {
-        MultiSelectDockState.isActive = true
-        onDispose { MultiSelectDockState.isActive = false }
-    }
 
     Box(
         modifier = modifier

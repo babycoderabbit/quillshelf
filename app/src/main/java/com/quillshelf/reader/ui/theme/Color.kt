@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Color
 val LightBackground = Color(0xFFFAF7F2)
 val LightGlassTint = Color(0xFFFFFFFF)
 val LightPrimaryAccent = Color(0xFF1D3557)
-val LightSecondaryTint = Color(0xFFD97736)
+val LightSecondaryTint = Color(0xFFB45309)
 val LightText = Color(0xFF1A1D23)
 val LightTextSecondary = Color(0xFF5A6270)
 
