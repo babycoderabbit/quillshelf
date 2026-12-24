@@ -830,8 +830,10 @@ object DocxHtmlRenderer {
         val relNodes = doc.getElementsByTagNameNS("*", "Relationship")
         for (i in 0 until relNodes.length) {
             val el = relNodes.item(i) as? Element ?: continue
-            val id = el.getAttribute("Id").ifEmpty { continue }
-            val target = el.getAttribute("Target").ifEmpty { continue }
+            val id = el.getAttribute("Id")
+            if (id.isEmpty()) continue
+            val target = el.getAttribute("Target")
+            if (target.isEmpty()) continue
             val mode = el.getAttribute("TargetMode")
             map[id] = RelTarget(
                 target = target,
