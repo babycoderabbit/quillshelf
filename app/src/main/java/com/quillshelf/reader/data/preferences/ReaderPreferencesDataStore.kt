@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.quillshelf.reader.domain.model.AccentPreset
+import com.quillshelf.reader.domain.model.BackupFrequency
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
@@ -74,6 +75,10 @@ class ReaderPreferencesDataStore @Inject constructor(
             scanHiddenFiles = prefs[KEY_SCAN_HIDDEN_FILES] ?: false,
             scanExclusions = prefs[KEY_SCAN_EXCLUSIONS] ?: emptySet(),
             autoBackupEnabled = prefs[KEY_AUTO_BACKUP_ENABLED] ?: true,
+            backupFolderUri = prefs[KEY_BACKUP_FOLDER_URI]?.takeIf { it.isNotBlank() },
+            backupFrequency = prefs[KEY_BACKUP_FREQUENCY]?.let { name ->
+                runCatching { BackupFrequency.valueOf(name) }.getOrNull()
+            } ?: BackupFrequency.DAILY,
             readBookOnStart = prefs[KEY_READ_BOOK_ON_START] ?: false,
             defaultFlipAnimation = prefs[KEY_DEFAULT_FLIP_ANIMATION] ?: true,
             defaultVolumeButtonsFlip = prefs[KEY_DEFAULT_VOLUME_BUTTONS_FLIP] ?: false,
@@ -175,6 +180,23 @@ class ReaderPreferencesDataStore @Inject constructor(
     suspend fun setAutoBackupEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_AUTO_BACKUP_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setBackupFolderUri(uri: String?) {
+        dataStore.edit { prefs ->
+            val cleaned = uri?.trim().orEmpty()
+            if (cleaned.isEmpty()) {
+                prefs.remove(KEY_BACKUP_FOLDER_URI)
+            } else {
+                prefs[KEY_BACKUP_FOLDER_URI] = cleaned
+            }
+        }
+    }
+
+    suspend fun setBackupFrequency(frequency: BackupFrequency) {
+        dataStore.edit { prefs ->
+            prefs[KEY_BACKUP_FREQUENCY] = frequency.name
         }
     }
 
@@ -298,6 +320,8 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEY_SCAN_HIDDEN_FILES = booleanPreferencesKey("scan_hidden_files")
         val KEY_SCAN_EXCLUSIONS = stringSetPreferencesKey("scan_exclusions")
         val KEY_AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val KEY_BACKUP_FOLDER_URI = stringPreferencesKey("backup_folder_uri")
+        val KEY_BACKUP_FREQUENCY = stringPreferencesKey("backup_frequency")
         val KEY_READ_BOOK_ON_START = booleanPreferencesKey("read_book_on_start")
         val KEY_DEFAULT_FLIP_ANIMATION = booleanPreferencesKey("default_flip_animation")
         val KEY_DEFAULT_VOLUME_BUTTONS_FLIP = booleanPreferencesKey("default_volume_buttons_flip")

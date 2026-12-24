@@ -69,7 +69,8 @@ class DocumentRepositoryImpl @Inject constructor(
     override suspend fun updateReadingPosition(
         bookId: Long,
         characterOffset: Long,
-        totalCharacterCount: Long
+        totalCharacterCount: Long,
+        pdfPageIndex: Int?
     ) {
         val clampedOffset = if (totalCharacterCount > 0L) {
             characterOffset.coerceIn(0L, totalCharacterCount)
@@ -88,7 +89,7 @@ class DocumentRepositoryImpl @Inject constructor(
         readingProgressRepository.saveProgress(
             ReadingProgress(
                 bookId = bookId,
-                textPosition = "offset:$clampedOffset",
+                textPosition = if (pdfPageIndex != null) "pdf_page:$pdfPageIndex" else "offset:$clampedOffset",
                 characterOffset = clampedOffset,
                 percentageComplete = percentage,
                 lastReadTimestamp = System.currentTimeMillis()

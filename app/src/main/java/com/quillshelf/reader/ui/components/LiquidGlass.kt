@@ -379,13 +379,16 @@ fun ComingSoonBadge(
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
+    val badgeColor = if (glassColors.isDark) glassColors.primaryAccent else glassColors.secondaryTint
+    val bgAlpha = if (glassColors.isDark) 0.16f else 0.14f
+    val borderAlpha = if (glassColors.isDark) 0.45f else 0.4f
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(glassColors.secondaryTint.copy(alpha = 0.16f))
+            .background(badgeColor.copy(alpha = bgAlpha))
             .border(
                 width = 0.5.dp,
-                color = glassColors.secondaryTint.copy(alpha = 0.4f),
+                color = badgeColor.copy(alpha = borderAlpha),
                 shape = RoundedCornerShape(999.dp)
             )
             .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -394,7 +397,7 @@ fun ComingSoonBadge(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
-            color = glassColors.secondaryTint
+            color = badgeColor
         )
     }
 }

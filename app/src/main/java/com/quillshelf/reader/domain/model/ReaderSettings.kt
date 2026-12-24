@@ -41,6 +41,12 @@ enum class AccentPreset(
     SLATE(0xFF4A5568, 0xFFB8C4D4, "Slate")
 }
 
+enum class BackupFrequency(val hours: Long, val label: String) {
+    DAILY(24L, "Daily"),
+    EVERY_3_DAYS(72L, "Every 3 days"),
+    WEEKLY(168L, "Weekly")
+}
+
 data class ReaderSettings(
     val fontSizeSp: Float = 17f,
     val reflowEnabled: Boolean = true,
@@ -52,6 +58,8 @@ data class ReaderSettings(
     val scanHiddenFiles: Boolean = false,
     val scanExclusions: Set<String> = emptySet(),
     val autoBackupEnabled: Boolean = true,
+    val backupFolderUri: String? = null,
+    val backupFrequency: BackupFrequency = BackupFrequency.DAILY,
     val readBookOnStart: Boolean = false,
     val defaultFlipAnimation: Boolean = true,
     val defaultVolumeButtonsFlip: Boolean = false,

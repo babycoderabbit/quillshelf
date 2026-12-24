@@ -1,6 +1,9 @@
 package com.quillshelf.reader
 
 import android.content.ContextWrapper
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import com.quillshelf.reader.data.backup.QuillshelfBackupManager
 import com.quillshelf.reader.data.local.database.dao.AnnotationDao
 import com.quillshelf.reader.data.local.database.dao.BookDao
@@ -13,6 +16,7 @@ import com.quillshelf.reader.data.local.database.entity.CollectionBookCrossRef
 import com.quillshelf.reader.data.local.database.entity.CollectionEntity
 import com.quillshelf.reader.data.local.database.entity.DictionaryEntryEntity
 import com.quillshelf.reader.data.local.database.entity.ReadingProgressEntity
+import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.domain.model.AnnotationColor
 import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
@@ -113,13 +117,15 @@ class Phase5SettingsAndBackupTest {
                 )
             }
 
+            val sourcePrefs = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
             val sourceManager = QuillshelfBackupManager(
                 context = testContext,
                 bookDao = sourceBookDao,
                 readingProgressDao = sourceProgressDao,
                 annotationDao = sourceAnnotationDao,
                 collectionDao = sourceCollectionDao,
-                dictionaryDao = sourceDictionaryDao
+                dictionaryDao = sourceDictionaryDao,
+                readerPreferencesDataStore = sourcePrefs
             )
 
             val json = sourceManager.buildBackupJson()
@@ -137,13 +143,15 @@ class Phase5SettingsAndBackupTest {
             val targetCollectionDao = InMemoryCollectionDao()
             val targetDictionaryDao = InMemoryDictionaryDao()
 
+            val targetPrefs = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
             val targetManager = QuillshelfBackupManager(
                 context = testContext,
                 bookDao = targetBookDao,
                 readingProgressDao = targetProgressDao,
                 annotationDao = targetAnnotationDao,
                 collectionDao = targetCollectionDao,
-                dictionaryDao = targetDictionaryDao
+                dictionaryDao = targetDictionaryDao,
+                readerPreferencesDataStore = targetPrefs
             )
 
             val restoredCount = targetManager.importBackupFromJson(json)
@@ -167,6 +175,101 @@ class Phase5SettingsAndBackupTest {
             assertEquals("ephemeral", restoredDictionary.first().word)
         } finally {
             tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupRestore_matchesCrossDeviceByHashThenNameAndSize() = runBlocking {
+        val tempDir = Files.createTempDirectory("quillshelf-backup-v2-test").toFile()
+        try {
+            val testContext = object : ContextWrapper(null) {
+                override fun getFilesDir(): File = tempDir
+            }
+            val bookByHash = BookEntity(
+                id = 1L,
+                title = "Hash Book",
+                filePath = "/storage/emulated/0/OldFolder/book_a.epub",
+                format = BookFormat.EPUB,
+                dateAdded = 1000L,
+                fileSizeBytes = 12345L,
+                contentHash = "abc123def456"
+            )
+            val bookByNameSize = BookEntity(
+                id = 2L,
+                title = "NameSize Book",
+                filePath = "/storage/emulated/0/OldFolder/book_b.pdf",
+                format = BookFormat.PDF,
+                dateAdded = 1000L,
+                fileSizeBytes = 67890L,
+                contentHash = null
+            )
+
+            val sourceProgress = InMemoryReadingProgressDao().apply {
+                upsertProgress(
+                    ReadingProgressEntity(
+                        bookId = 1L,
+                        textPosition = "chapter-5",
+                        characterOffset = 900L,
+                        percentageComplete = 0.55f,
+                        lastReadTimestamp = 2000L
+                    )
+                )
+                upsertProgress(
+                    ReadingProgressEntity(
+                        bookId = 2L,
+                        textPosition = "pdf_page:12",
+                        characterOffset = 0L,
+                        percentageComplete = 0.30f,
+                        lastReadTimestamp = 3000L
+                    )
+                )
+            }
+            val sourceManager = QuillshelfBackupManager(
+                context = testContext,
+                bookDao = InMemoryBookDao(listOf(bookByHash, bookByNameSize)),
+                readingProgressDao = sourceProgress,
+                annotationDao = InMemoryAnnotationDao(),
+                collectionDao = InMemoryCollectionDao(),
+                dictionaryDao = InMemoryDictionaryDao(),
+                readerPreferencesDataStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
+            )
+            val json = sourceManager.buildBackupJson()
+
+            val relocatedHashBook = bookByHash.copy(
+                id = 10L,
+                filePath = "/storage/emulated/0/NewDevice/renamed_copy.epub"
+            )
+            val relocatedNameSizeBook = bookByNameSize.copy(
+                id = 20L,
+                filePath = "/storage/emulated/0/NewDevice/book_b.pdf"
+            )
+            val targetProgress = InMemoryReadingProgressDao()
+            val targetManager = QuillshelfBackupManager(
+                context = testContext,
+                bookDao = InMemoryBookDao(listOf(relocatedHashBook, relocatedNameSizeBook)),
+                readingProgressDao = targetProgress,
+                annotationDao = InMemoryAnnotationDao(),
+                collectionDao = InMemoryCollectionDao(),
+                dictionaryDao = InMemoryDictionaryDao(),
+                readerPreferencesDataStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
+            )
+
+            val restored = targetManager.importBackupFromJson(json)
+            assertEquals(2, restored)
+            assertEquals("chapter-5", targetProgress.observeProgress(10L).first()?.textPosition)
+            assertEquals("pdf_page:12", targetProgress.observeProgress(20L).first()?.textPosition)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private class InMemoryPreferencesDataStore : DataStore<Preferences> {
+        private val state = MutableStateFlow(emptyPreferences())
+        override val data: Flow<Preferences> = state
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+            val updated = transform(state.value)
+            state.value = updated
+            return updated
         }
     }
 

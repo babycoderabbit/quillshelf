@@ -19,5 +19,6 @@ data class DocumentBlock(
     val startOffset: Long = 0L,
     val tableRows: List<List<String>> = emptyList(),
     val imagePageIndex: Int? = null,
-    val imageCropRect: List<Float>? = null
+    val imageCropRect: List<Float>? = null,
+    val pdfPageIndex: Int? = null
 )

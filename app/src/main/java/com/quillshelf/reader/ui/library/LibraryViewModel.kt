@@ -121,7 +121,9 @@ class LibraryViewModel @Inject constructor(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = LibraryUiState()
+        initialValue = LibraryUiState(
+            hasValidPermission = libraryRootRepository.isAllFilesAccessGranted()
+        )
     )
 
     init {
@@ -147,7 +149,8 @@ class LibraryViewModel @Inject constructor(
 
     fun onAllFilesAccessResult() {
         permissionRefreshTrigger.value++
-        if (libraryRootRepository.isAllFilesAccessGranted()) {
+        val alreadyGranted = uiState.value.hasValidPermission
+        if (libraryRootRepository.isAllFilesAccessGranted() && !alreadyGranted) {
             viewModelScope.launch {
                 libraryRootRepository.enableFullDeviceScan()
             }

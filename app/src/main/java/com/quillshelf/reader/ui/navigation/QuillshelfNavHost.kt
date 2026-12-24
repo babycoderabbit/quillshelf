@@ -79,6 +79,7 @@ import com.quillshelf.reader.ui.reader.MultiDocumentSwitcherOverlay
 import com.quillshelf.reader.ui.reader.OpenDocumentEntry
 import com.quillshelf.reader.ui.reader.OpenDocumentsManager
 import com.quillshelf.reader.ui.reader.ReaderScreen
+import com.quillshelf.reader.ui.settings.DictionaryScreen
 import com.quillshelf.reader.ui.settings.SettingsScreen
 import com.quillshelf.reader.ui.stats.StatsScreen
 import com.quillshelf.reader.ui.theme.LocalGlassColors
@@ -323,6 +324,7 @@ fun QuillshelfNavHost() {
         backStackEntry?.arguments?.getBoolean("fromReader") == true
     val showBottomTabBar = currentRoute != null &&
         !currentRoute.startsWith("reader/") &&
+        currentRoute != "dictionary" &&
         !isSettingsFromReader
 
     fun navigateTopLevelOrDrawer(route: String) {
@@ -506,7 +508,19 @@ fun QuillshelfNavHost() {
                         }
                     )
                 ) {
-                    SettingsScreen()
+                    SettingsScreen(
+                        onOpenDictionary = {
+                            navController.navigate("dictionary") {
+                                launchSingleTop = true
+                            }
+                        }
+                    )
+                }
+
+                composable("dictionary") {
+                    DictionaryScreen(
+                        onBack = { navController.popBackStack() }
+                    )
                 }
 
                 composable(

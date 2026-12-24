@@ -8,6 +8,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.quillshelf.reader.data.backup.QuillshelfBackupManager
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
+import com.quillshelf.reader.data.worker.AutoBackupWorker
 import com.quillshelf.reader.data.worker.TrashCleanupWorker
 import com.quillshelf.reader.di.ApplicationScope
 import dagger.hilt.android.HiltAndroidApp
@@ -48,8 +49,13 @@ class QuillshelfApplication : Application(), Configuration.Provider {
         applicationScope.launch {
             runCatching {
                 val settings = readerPreferencesDataStore.settings.first()
-                if (settings.autoBackupEnabled && !backupManager.hasAutoBackupFile()) {
-                    backupManager.createAutoBackup()
+                if (settings.autoBackupEnabled) {
+                    AutoBackupWorker.schedule(this@QuillshelfApplication, settings.backupFrequency)
+                    if (!backupManager.hasAutoBackupFile()) {
+                        backupManager.createAutoBackup()
+                    }
+                } else {
+                    AutoBackupWorker.cancel(this@QuillshelfApplication)
                 }
             }
         }

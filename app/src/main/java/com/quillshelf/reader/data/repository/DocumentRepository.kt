@@ -7,6 +7,7 @@ interface DocumentRepository {
     suspend fun updateReadingPosition(
         bookId: Long,
         characterOffset: Long,
-        totalCharacterCount: Long
+        totalCharacterCount: Long,
+        pdfPageIndex: Int? = null
     )
 }

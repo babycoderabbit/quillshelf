@@ -96,6 +96,10 @@ class ReaderViewModel @Inject constructor(
                 val doc = documentRepository.loadDocument(bookId)
                 val savedProgress = readingProgressRepository.observeProgress(bookId).firstOrNull()
                 val initialOffset = savedProgress?.characterOffset ?: 0L
+                val savedPdfPage = savedProgress?.textPosition
+                    ?.takeIf { it.startsWith("pdf_page:") }
+                    ?.removePrefix("pdf_page:")
+                    ?.toIntOrNull()
                 val isScannedPdf = doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF &&
                     doc.pdfPageCount > 0 &&
                     doc.totalCharacterCount < 100L
@@ -106,8 +110,9 @@ class ReaderViewModel @Inject constructor(
                         totalCharacterCount = doc.totalCharacterCount
                     )
                 }
-                Triple(doc, initialOffset, savedProgress?.percentageComplete ?: 0f)
-            }.onSuccess { (doc, savedOffset, savedPct) ->
+                Triple(doc, initialOffset, (savedProgress?.percentageComplete ?: 0f) to savedPdfPage)
+            }.onSuccess { (doc, savedOffset, pctAndPage) ->
+                val (savedPct, savedPdfPage) = pctAndPage
                 val flattened = mutableListOf<ReaderBlockItem>()
                 val chapterStarts = mutableMapOf<Int, Int>()
                 var idCounter = 0
@@ -125,20 +130,28 @@ class ReaderViewModel @Inject constructor(
                     }
                 }
 
-                val initialBlockIndex = flattened.indexOfLast {
-                    it.block.startOffset <= savedOffset
-                }.coerceAtLeast(0)
-
                 val isScannedPdf = doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF &&
                     doc.pdfPageCount > 0 &&
                     doc.totalCharacterCount < 100L
-                val initialPdfPage = if (isScannedPdf) {
-                    savedOffset.toInt().coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
-                } else if (doc.pdfPageCount > 0 && doc.totalCharacterCount > 0L) {
-                    (doc.offsetToPercentage(savedOffset) * (doc.pdfPageCount - 1)).roundToInt()
-                        .coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+                val initialPdfPage = when {
+                    savedPdfPage != null && doc.pdfPageCount > 0 ->
+                        savedPdfPage.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+                    isScannedPdf ->
+                        savedOffset.toInt().coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+                    doc.pdfPageCount > 0 && doc.totalCharacterCount > 0L -> {
+                        val matchedBlock = flattened.lastOrNull { it.block.startOffset <= savedOffset }
+                        matchedBlock?.block?.pdfPageIndex?.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+                            ?: (doc.offsetToPercentage(savedOffset) * (doc.pdfPageCount - 1)).roundToInt()
+                                .coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+                    }
+                    else -> 0
+                }
+                val initialBlockIndex = if (savedPdfPage != null && !isScannedPdf) {
+                    flattened.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= initialPdfPage }
+                        .takeIf { it >= 0 }
+                        ?: flattened.indexOfLast { it.block.startOffset <= savedOffset }.coerceAtLeast(0)
                 } else {
-                    0
+                    flattened.indexOfLast { it.block.startOffset <= savedOffset }.coerceAtLeast(0)
                 }
                 val pct = if (isScannedPdf) {
                     (savedPct * 100f).toInt().coerceIn(0, 100)
@@ -372,9 +385,15 @@ class ReaderViewModel @Inject constructor(
             }
         }
         updateOffsetState(doc, effectiveOffset)
+        val matchedPdfPage = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF && doc.pdfPageCount > 0) {
+            state.flattenedBlocks.lastOrNull { it.block.startOffset <= effectiveOffset }?.block?.pdfPageIndex
+                ?.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+        } else {
+            null
+        }
         _uiState.update {
             it.copy(
-                currentPageIndex = pageIndex,
+                currentPageIndex = matchedPdfPage ?: pageIndex,
                 totalPages = totalPages.coerceAtLeast(1)
             )
         }
@@ -385,7 +404,8 @@ class ReaderViewModel @Inject constructor(
             documentRepository.updateReadingPosition(
                 bookId = bookId,
                 characterOffset = effectiveOffset,
-                totalCharacterCount = doc.totalCharacterCount
+                totalCharacterCount = doc.totalCharacterCount,
+                pdfPageIndex = matchedPdfPage
             )
             if (isLastPage || _uiState.value.progressPercent >= 100) {
                 bookRepository.setHaveRead(bookId, true)
@@ -413,10 +433,17 @@ class ReaderViewModel @Inject constructor(
         }
         val pct = (exactFraction * 100f).roundToInt().coerceIn(0, 100)
         val isScannedPdf = doc.totalCharacterCount < 100L
+        val exactBlockOffset = if (!isScannedPdf) {
+            _uiState.value.flattenedBlocks
+                .firstOrNull { (it.block.pdfPageIndex ?: -1) >= clampedPage }
+                ?.block?.startOffset
+        } else {
+            null
+        }
         val persistOffset = if (isScannedPdf) {
             clampedPage.toLong()
         } else {
-            doc.percentageToOffset(exactFraction)
+            exactBlockOffset ?: doc.percentageToOffset(exactFraction)
         }
         val persistTotal = if (isScannedPdf) {
             (safeTotal - 1).coerceAtLeast(1).toLong()
@@ -443,7 +470,8 @@ class ReaderViewModel @Inject constructor(
             documentRepository.updateReadingPosition(
                 bookId = bookId,
                 characterOffset = persistOffset,
-                totalCharacterCount = persistTotal
+                totalCharacterCount = persistTotal,
+                pdfPageIndex = clampedPage
             )
             if (pct >= 100) {
                 bookRepository.setHaveRead(bookId, true)
@@ -649,6 +677,14 @@ class ReaderViewModel @Inject constructor(
     ) {
         val trimmedText = highlightedText.trim()
         if (trimmedText.isEmpty()) return
+        val existing = bookAnnotations.firstOrNull {
+            !it.position.startsWith("bookmark:") &&
+                it.highlightedText.equals(trimmedText, ignoreCase = true)
+        }
+        if (existing != null) {
+            updateAnnotationColor(existing, color)
+            return
+        }
         val state = _uiState.value
         val offset = state.currentOffset
         viewModelScope.launch {
@@ -665,6 +701,12 @@ class ReaderViewModel @Inject constructor(
                     timestamp = System.currentTimeMillis()
                 )
             )
+        }
+    }
+
+    fun updateAnnotationColor(annotation: Annotation, newColor: AnnotationColor) {
+        viewModelScope.launch {
+            annotationRepository.saveAnnotation(annotation.copy(color = newColor))
         }
     }
 
@@ -733,7 +775,8 @@ class ReaderViewModel @Inject constructor(
                 documentRepository.updateReadingPosition(
                     bookId = bookId,
                     characterOffset = state.currentOffset,
-                    totalCharacterCount = persistTotal
+                    totalCharacterCount = persistTotal,
+                    pdfPageIndex = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF) state.currentPageIndex else null
                 )
             }
         }

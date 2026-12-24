@@ -2,11 +2,13 @@ package com.quillshelf.reader.ui.settings
 
 import android.app.LocaleManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.LocaleList
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.ExistingPeriodicWorkPolicy
 import com.quillshelf.reader.BuildConfig
 import com.quillshelf.reader.data.backup.QuillshelfBackupManager
 import com.quillshelf.reader.data.local.database.dao.BookReaderSettingsDao
@@ -17,7 +19,9 @@ import com.quillshelf.reader.data.repository.LibraryRootRepository
 import com.quillshelf.reader.data.update.ApkUpdateDownloader
 import com.quillshelf.reader.data.update.AppUpdateInfo
 import com.quillshelf.reader.data.update.GitHubUpdateChecker
+import com.quillshelf.reader.data.worker.AutoBackupWorker
 import com.quillshelf.reader.domain.model.AccentPreset
+import com.quillshelf.reader.domain.model.BackupFrequency
 import com.quillshelf.reader.domain.model.DictionaryEntry
 import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
@@ -236,6 +240,44 @@ class SettingsViewModel @Inject constructor(
     fun setAutoBackupEnabled(enabled: Boolean) {
         viewModelScope.launch {
             readerPreferencesDataStore.setAutoBackupEnabled(enabled)
+            if (enabled) {
+                AutoBackupWorker.schedule(
+                    context = context,
+                    frequency = uiState.value.settings.backupFrequency,
+                    policy = ExistingPeriodicWorkPolicy.UPDATE
+                )
+            } else {
+                AutoBackupWorker.cancel(context)
+            }
+        }
+    }
+
+    fun setBackupFolderUri(uri: Uri?) {
+        viewModelScope.launch {
+            if (uri != null) {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, flags)
+                }
+                readerPreferencesDataStore.setBackupFolderUri(uri.toString())
+                backupStatusMessage.value = "Backup folder updated"
+            } else {
+                readerPreferencesDataStore.setBackupFolderUri(null)
+                backupStatusMessage.value = "Using app private storage for backups"
+            }
+        }
+    }
+
+    fun setBackupFrequency(frequency: BackupFrequency) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setBackupFrequency(frequency)
+            if (uiState.value.settings.autoBackupEnabled) {
+                AutoBackupWorker.schedule(
+                    context = context,
+                    frequency = frequency,
+                    policy = ExistingPeriodicWorkPolicy.UPDATE
+                )
+            }
         }
     }
 

@@ -1,9 +1,11 @@
 package com.quillshelf.reader.ui.settings
 
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.documentfile.provider.DocumentFile
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,6 +67,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.data.saf.SafLibraryManager
 import com.quillshelf.reader.domain.model.AccentPreset
+import com.quillshelf.reader.domain.model.BackupFrequency
 import com.quillshelf.reader.domain.model.PageFlipStyle
 import com.quillshelf.reader.domain.model.ProgressIndicatorMode
 import com.quillshelf.reader.domain.model.ReaderFontFamily
@@ -76,6 +79,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.LiquidGlassSegmentedControl
 import com.quillshelf.reader.ui.components.UpdateAvailableDialog
 import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
+import com.quillshelf.reader.ui.reader.getSystemScreenTimeoutMinutes
 import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
@@ -109,6 +113,7 @@ private val SCREEN_ON_EXTRA_OPTIONS = listOf(0, 5, 10, 15, 30)
 
 @Composable
 fun SettingsScreen(
+    onOpenDictionary: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -118,7 +123,6 @@ fun SettingsScreen(
     val context = LocalContext.current
 
     var showExclusionsDialog by remember { mutableStateOf(false) }
-    var showDictionaryDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
@@ -145,6 +149,14 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         viewModel.importBackupFromUri(uri)
+    }
+
+    val backupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.setBackupFolderUri(uri)
+        }
     }
 
     fun onScanEntirePhoneClick() {
@@ -228,6 +240,9 @@ fun SettingsScreen(
                                 BackupRestoreSettingsPanel(
                                     uiState = uiState,
                                     onToggleAutoBackup = viewModel::setAutoBackupEnabled,
+                                    onPickBackupFolder = { backupFolderLauncher.launch(null) },
+                                    onClearBackupFolder = { viewModel.setBackupFolderUri(null) },
+                                    onSelectBackupFrequency = viewModel::setBackupFrequency,
                                     onCreateBackup = { createBackupLauncher.launch("quillshelf_backup.json") },
                                     onImportBackup = {
                                         importBackupLauncher.launch(arrayOf("application/json", "*/*"))
@@ -236,7 +251,7 @@ fun SettingsScreen(
                                 TranslatorDictionarySettingsPanel(
                                     uiState = uiState,
                                     viewModel = viewModel,
-                                    onOpenDictionary = { showDictionaryDialog = true }
+                                    onOpenDictionary = onOpenDictionary
                                 )
                                 ScreenOnTimerSettingsPanel(uiState, viewModel)
                                 OtherSettingsPanel(
@@ -295,13 +310,20 @@ fun SettingsScreen(
                     item {
                         CollapsibleSettingsSection(
                             title = "Backup & Restore",
-                            summary = if (uiState.settings.autoBackupEnabled) "Auto-backup on" else "Manual backup",
+                            summary = if (uiState.settings.autoBackupEnabled) {
+                                "Auto-backup • ${uiState.settings.backupFrequency.label}"
+                            } else {
+                                "Manual backup"
+                            },
                             expanded = expandedSectionKey == "backup",
                             onToggle = { toggleSection("backup") }
                         ) {
                             BackupRestoreSettingsPanel(
                                 uiState = uiState,
                                 onToggleAutoBackup = viewModel::setAutoBackupEnabled,
+                                onPickBackupFolder = { backupFolderLauncher.launch(null) },
+                                onClearBackupFolder = { viewModel.setBackupFolderUri(null) },
+                                onSelectBackupFrequency = viewModel::setBackupFrequency,
                                 onCreateBackup = { createBackupLauncher.launch("quillshelf_backup.json") },
                                 onImportBackup = {
                                     importBackupLauncher.launch(arrayOf("application/json", "*/*"))
@@ -339,7 +361,7 @@ fun SettingsScreen(
                             TranslatorDictionarySettingsPanel(
                                 uiState = uiState,
                                 viewModel = viewModel,
-                                onOpenDictionary = { showDictionaryDialog = true }
+                                onOpenDictionary = onOpenDictionary
                             )
                         }
                     }
@@ -418,15 +440,6 @@ fun SettingsScreen(
                 onAddExclusion = viewModel::addScanExclusion,
                 onRemoveExclusion = viewModel::removeScanExclusion,
                 onDismiss = { showExclusionsDialog = false }
-            )
-        }
-
-        if (showDictionaryDialog) {
-            DictionaryListDialog(
-                words = uiState.dictionaryWords,
-                onAddWord = viewModel::addDictionaryWord,
-                onDeleteWord = viewModel::deleteDictionaryWord,
-                onDismiss = { showDictionaryDialog = false }
             )
         }
 
@@ -860,10 +873,28 @@ private fun FileScanSettingsPanel(
 private fun BackupRestoreSettingsPanel(
     uiState: SettingsUiState,
     onToggleAutoBackup: (Boolean) -> Unit,
+    onPickBackupFolder: () -> Unit,
+    onClearBackupFolder: () -> Unit,
+    onSelectBackupFrequency: (BackupFrequency) -> Unit,
     onCreateBackup: () -> Unit,
     onImportBackup: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
+    val context = LocalContext.current
+    val backupFolderLabel = remember(uiState.settings.backupFolderUri, context) {
+        val raw = uiState.settings.backupFolderUri
+        if (raw.isNullOrBlank()) {
+            "App private storage"
+        } else {
+            runCatching {
+                val uri = Uri.parse(raw)
+                DocumentFile.fromTreeUri(context, uri)?.name
+                    ?: uri.lastPathSegment?.substringAfterLast(':')
+                    ?: "Selected folder"
+            }.getOrDefault("Selected folder")
+        }
+    }
+
     LiquidGlassPanel(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -879,10 +910,72 @@ private fun BackupRestoreSettingsPanel(
 
             SettingsSwitchRow(
                 title = "Auto-Backup",
-                subtitle = "App-private backup of reading progress, notes, bookmarks, Collections & dictionary only",
+                subtitle = "Backs up reading progress, notes, bookmarks, Collections & dictionary only",
                 checked = uiState.settings.autoBackupEnabled,
                 onCheckedChange = onToggleAutoBackup
             )
+
+            if (uiState.settings.autoBackupEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Auto-Backup Frequency",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glassColors.textPrimary
+                    )
+                    LiquidGlassSegmentedControl(
+                        options = BackupFrequency.entries,
+                        selectedOption = uiState.settings.backupFrequency,
+                        labelProvider = { it.label },
+                        onOptionSelected = onSelectBackupFrequency
+                    )
+                }
+            }
+
+            HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onPickBackupFolder)
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Backup Folder",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glassColors.textPrimary
+                    )
+                    Text(
+                        text = backupFolderLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glassColors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!uiState.settings.backupFolderUri.isNullOrBlank()) {
+                    Text(
+                        text = "Reset",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glassColors.primaryAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onClearBackupFolder)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Choose backup folder",
+                        tint = glassColors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1346,6 +1439,15 @@ private fun ScreenOnTimerSettingsPanel(
     viewModel: SettingsViewModel
 ) {
     val glassColors = LocalGlassColors.current
+    val context = LocalContext.current
+    val systemMinutes = remember(context) { getSystemScreenTimeoutMinutes(context) }
+    val extraMinutes = uiState.settings.screenOnExtraMinutes
+    val readoutText = if (extraMinutes == 0) {
+        "Device default (${systemMinutes}m)"
+    } else {
+        "Device sleep (${systemMinutes}m) + ${extraMinutes}m = ${systemMinutes + extraMinutes}m while reading"
+    }
+
     LiquidGlassPanel(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -1359,13 +1461,19 @@ private fun ScreenOnTimerSettingsPanel(
                 color = glassColors.textPrimary
             )
             Text(
-                text = "Extra screen-on duration added on top of the device's system screen timeout while reading.",
+                text = "Extra screen-on duration added on top of the device's system screen timeout while reading. Resets whenever you touch the page.",
                 style = MaterialTheme.typography.labelSmall,
                 color = glassColors.textSecondary
             )
+            Text(
+                text = readoutText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = glassColors.primaryAccent
+            )
             LiquidGlassSegmentedControl(
                 options = SCREEN_ON_EXTRA_OPTIONS,
-                selectedOption = uiState.settings.screenOnExtraMinutes,
+                selectedOption = extraMinutes,
                 labelProvider = { "${it}m" },
                 onOptionSelected = viewModel::setScreenOnExtraMinutes
             )

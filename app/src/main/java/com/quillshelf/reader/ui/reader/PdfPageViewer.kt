@@ -41,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -71,6 +72,8 @@ import androidx.compose.ui.zIndex
 import com.quillshelf.reader.data.engine.pdf.PdfBitmapRenderer
 import com.quillshelf.reader.data.engine.pdf.PdfPageLink
 import com.quillshelf.reader.data.engine.pdf.PdfPageWord
+import com.quillshelf.reader.domain.model.Annotation
+import com.quillshelf.reader.domain.model.AnnotationColor
 import com.quillshelf.reader.domain.model.PageFlipStyle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -96,7 +99,9 @@ fun PdfPageViewer(
     onJumpBackTrack: (fromPage: Int, toPage: Int) -> Unit = { _, _ -> },
     onPageChanged: (Int) -> Unit,
     onTap: () -> Unit,
+    annotations: List<Annotation> = emptyList(),
     onHighlightText: (String) -> Unit = {},
+    onHighlightTextWithColor: ((String, AnnotationColor) -> Unit)? = null,
     onCopyText: (String) -> Unit = {},
     onAddToDictionary: (String) -> Unit = {},
     onWebSearch: (String) -> Unit = {},
@@ -125,6 +130,7 @@ fun PdfPageViewer(
     var selectionTopInRoot by remember { mutableStateOf<Float?>(null) }
     var selectionBottomInRoot by remember { mutableStateOf<Float?>(null) }
     var rootTopInRoot by remember { mutableFloatStateOf(0f) }
+    var lastLongPressMs by remember { mutableLongStateOf(0L) }
 
     val clearSelection: () -> Unit = {
         selectedPageIndex = null
@@ -221,6 +227,9 @@ fun PdfPageViewer(
                             }
                         },
                         onSingleTap = {
+                            if (System.currentTimeMillis() - lastLongPressMs < 450L) {
+                                return@twoFingerPinchZoom
+                            }
                             if (selectedWordRange != null) {
                                 clearSelection()
                             } else {
@@ -247,8 +256,10 @@ fun PdfPageViewer(
                         PdfRenderedPageItem(
                             filePath = filePath,
                             pageIndex = pageIndex,
+                            annotations = annotations,
                             selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
                             onSelectWords = { range, text ->
+                                lastLongPressMs = System.currentTimeMillis()
                                 selectedPageIndex = pageIndex
                                 selectedWordRange = range
                                 selectedWordsText = text
@@ -384,6 +395,9 @@ fun PdfPageViewer(
                             edgeOverscrollX = 0f
                         },
                         onSingleTap = { tapOffset ->
+                            if (System.currentTimeMillis() - lastLongPressMs < 450L) {
+                                return@twoFingerPinchZoom
+                            }
                             if (selectedWordRange != null) {
                                 clearSelection()
                             } else {
@@ -441,8 +455,10 @@ fun PdfPageViewer(
                         PdfRenderedPageItem(
                             filePath = filePath,
                             pageIndex = pageIndex,
+                            annotations = annotations,
                             selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
                             onSelectWords = { range, text ->
+                                lastLongPressMs = System.currentTimeMillis()
                                 selectedPageIndex = pageIndex
                                 selectedWordRange = range
                                 selectedWordsText = text
@@ -495,6 +511,15 @@ fun PdfPageViewer(
                 clearSelection()
                 onHighlightText(text)
             },
+            onHighlightWithColor = if (onHighlightTextWithColor != null) {
+                { color ->
+                    val text = selectedWordsText
+                    clearSelection()
+                    onHighlightTextWithColor(text, color)
+                }
+            } else {
+                null
+            },
             onCopy = {
                 val text = selectedWordsText
                 clearSelection()
@@ -525,6 +550,8 @@ fun PdfPageViewer(
     }
     }
 }
+
+private val NON_ALNUM_REGEX = Regex("[^a-z0-9]")
 
 private fun findWordAt(words: List<PdfPageWord>, xFrac: Float, yFrac: Float): Int? {
     val exact = words.indexOfFirst { w ->
@@ -558,6 +585,7 @@ private fun findNearestWord(words: List<PdfPageWord>, xFrac: Float, yFrac: Float
 private fun PdfRenderedPageItem(
     filePath: String,
     pageIndex: Int,
+    annotations: List<Annotation>,
     selectedWordRange: IntRange?,
     onSelectWords: (IntRange, String) -> Unit,
     onDraggingHandleChanged: (Boolean) -> Unit,
@@ -649,6 +677,12 @@ private fun PdfRenderedPageItem(
                                 if (hitIdx != null) {
                                     onSelectWords(hitIdx..hitIdx, pageWords[hitIdx].text)
                                 }
+                                // Consume remaining pointer-up events so parent onSingleTap
+                                // does not immediately dismiss the newly created selection.
+                                do {
+                                    val ev = awaitPointerEvent()
+                                    ev.changes.forEach { it.consume() }
+                                } while (ev.changes.any { it.pressed })
                             }
                         }
                     }
@@ -659,6 +693,46 @@ private fun PdfRenderedPageItem(
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier.fillMaxWidth()
                 )
+                // Draw saved highlight annotations directly over matching PDF words
+                if (annotations.isNotEmpty() && pageWords.isNotEmpty()) {
+                    val normalizedPageWords = remember(pageWords) {
+                        pageWords.map { it.text.lowercase().replace(NON_ALNUM_REGEX, "") }
+                    }
+                    annotations.forEach { annotation ->
+                        if (annotation.position.startsWith("bookmark:")) return@forEach
+                        val queryTokens = annotation.highlightedText
+                            .split(Regex("\\s+"))
+                            .map { it.lowercase().replace(NON_ALNUM_REGEX, "") }
+                            .filter { it.isNotEmpty() }
+                        if (queryTokens.isEmpty() || queryTokens.size > normalizedPageWords.size) return@forEach
+                        val matchColor = Color(annotation.color.argbHex).copy(alpha = 0.36f)
+                        for (start in 0..(normalizedPageWords.size - queryTokens.size)) {
+                            var matched = true
+                            for (offset in queryTokens.indices) {
+                                if (normalizedPageWords[start + offset] != queryTokens[offset]) {
+                                    matched = false
+                                    break
+                                }
+                            }
+                            if (matched) {
+                                for (idx in start until (start + queryTokens.size)) {
+                                    val w = pageWords[idx]
+                                    val leftPx = (w.leftFrac * pageWidthPx).roundToInt()
+                                    val topPx = (w.topFrac * pageHeightPx).roundToInt()
+                                    val wDp = with(density) { ((w.rightFrac - w.leftFrac) * pageWidthPx).coerceAtLeast(6f).toDp() }
+                                    val hDp = with(density) { ((w.bottomFrac - w.topFrac) * pageHeightPx).coerceAtLeast(10f).toDp() }
+                                    Box(
+                                        modifier = Modifier
+                                            .offset { IntOffset(leftPx, topPx) }
+                                            .size(width = wDp, height = hDp)
+                                            .background(matchColor, RoundedCornerShape(2.dp))
+                                    )
+                                }
+                                break
+                            }
+                        }
+                    }
+                }
                 if (selectedWordRange != null && pageWords.isNotEmpty()) {
                     val safeStart = selectedWordRange.first.coerceIn(0, pageWords.lastIndex)
                     val safeEnd = selectedWordRange.last.coerceIn(safeStart, pageWords.lastIndex)

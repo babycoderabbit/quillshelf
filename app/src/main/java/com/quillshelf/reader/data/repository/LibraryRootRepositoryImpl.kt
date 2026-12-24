@@ -68,11 +68,23 @@ class LibraryRootRepositoryImpl @Inject constructor(
 
     override suspend fun startObservingFolderChanges() {
         val autoStartScan = readerPreferencesDataStore.settings.first().autoStartScan
-        if (!autoStartScan) return
+        if (!autoStartScan) {
+            scanScheduler.cancelPeriodicBackgroundScan()
+            return
+        }
 
         val rootUri = preferencesDataStore.libraryRootUri.firstOrNull()
-        if (rootUri == null && safLibraryManager.isAllFilesAccessGranted()) {
-            enableFullDeviceScan()
+        if (safLibraryManager.isAllFilesAccessGranted()) {
+            if (rootUri == null) {
+                enableFullDeviceScan()
+            } else if (rootUri == SafLibraryManager.FULL_DEVICE_SCAN_URI) {
+                scanScheduler.enqueueBackgroundScanIfIdle()
+            }
+            scanScheduler.schedulePeriodicBackgroundScan()
+            if (rootUri != null && rootUri != SafLibraryManager.FULL_DEVICE_SCAN_URI) {
+                folderObserver.startObserving(rootUri)
+                scanScheduler.scheduleContentObserverScan(rootUri)
+            }
             return
         }
         if (rootUri != null &&
@@ -81,6 +93,7 @@ class LibraryRootRepositoryImpl @Inject constructor(
         ) {
             folderObserver.startObserving(rootUri)
             scanScheduler.scheduleContentObserverScan(rootUri)
+            scanScheduler.schedulePeriodicBackgroundScan()
         }
     }
 

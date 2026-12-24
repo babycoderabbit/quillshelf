@@ -2,16 +2,19 @@ package com.quillshelf.reader.data.backup
 
 import android.content.Context
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import com.quillshelf.reader.data.local.database.dao.AnnotationDao
 import com.quillshelf.reader.data.local.database.dao.BookDao
 import com.quillshelf.reader.data.local.database.dao.CollectionDao
 import com.quillshelf.reader.data.local.database.dao.DictionaryDao
 import com.quillshelf.reader.data.local.database.dao.ReadingProgressDao
 import com.quillshelf.reader.data.local.database.entity.AnnotationEntity
+import com.quillshelf.reader.data.local.database.entity.BookEntity
 import com.quillshelf.reader.data.local.database.entity.CollectionBookCrossRef
 import com.quillshelf.reader.data.local.database.entity.CollectionEntity
 import com.quillshelf.reader.data.local.database.entity.DictionaryEntryEntity
 import com.quillshelf.reader.data.local.database.entity.ReadingProgressEntity
+import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.domain.model.AnnotationColor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +33,8 @@ class QuillshelfBackupManager @Inject constructor(
     private val readingProgressDao: ReadingProgressDao,
     private val annotationDao: AnnotationDao,
     private val collectionDao: CollectionDao,
-    private val dictionaryDao: DictionaryDao
+    private val dictionaryDao: DictionaryDao,
+    private val readerPreferencesDataStore: ReaderPreferencesDataStore
 ) {
 
     fun autoBackupFile(): File = File(context.filesDir, AUTO_BACKUP_RELATIVE_PATH)
@@ -55,11 +59,17 @@ class QuillshelfBackupManager @Inject constructor(
         val progressArray = JSONArray()
         val annotationsArray = JSONArray()
         for (book in books) {
+            val fileName = File(book.filePath).name
             val progress = readingProgressDao.observeProgress(book.id).first()
             if (progress != null) {
                 progressArray.put(
                     JSONObject().apply {
                         put("filePath", book.filePath)
+                        if (!book.contentHash.isNullOrBlank()) {
+                            put("contentHash", book.contentHash)
+                        }
+                        put("fileName", fileName)
+                        put("fileSizeBytes", book.fileSizeBytes)
                         put("textPosition", progress.textPosition)
                         put("characterOffset", progress.characterOffset)
                         put("percentageComplete", progress.percentageComplete.toDouble())
@@ -73,6 +83,11 @@ class QuillshelfBackupManager @Inject constructor(
                 annotationsArray.put(
                     JSONObject().apply {
                         put("filePath", book.filePath)
+                        if (!book.contentHash.isNullOrBlank()) {
+                            put("contentHash", book.contentHash)
+                        }
+                        put("fileName", fileName)
+                        put("fileSizeBytes", book.fileSizeBytes)
                         put("highlightedText", annotation.highlightedText)
                         if (annotation.note != null) {
                             put("note", annotation.note)
@@ -92,11 +107,26 @@ class QuillshelfBackupManager @Inject constructor(
             val memberPaths = JSONArray().apply {
                 memberBooks.forEach { put(it.filePath) }
             }
+            val memberEntries = JSONArray().apply {
+                memberBooks.forEach { member ->
+                    put(
+                        JSONObject().apply {
+                            put("filePath", member.filePath)
+                            if (!member.contentHash.isNullOrBlank()) {
+                                put("contentHash", member.contentHash)
+                            }
+                            put("fileName", File(member.filePath).name)
+                            put("fileSizeBytes", member.fileSizeBytes)
+                        }
+                    )
+                }
+            }
             collectionsArray.put(
                 JSONObject().apply {
                     put("name", collection.name)
                     put("createdAt", collection.createdAt)
                     put("bookFilePaths", memberPaths)
+                    put("bookMembers", memberEntries)
                 }
             )
         }
@@ -130,8 +160,26 @@ class QuillshelfBackupManager @Inject constructor(
         val file = autoBackupFile()
         file.parentFile?.mkdirs()
         file.writeText(json, Charsets.UTF_8)
+
+        val folderUriRaw = runCatching {
+            readerPreferencesDataStore.settings.first().backupFolderUri
+        }.getOrNull()
+        if (!folderUriRaw.isNullOrBlank()) {
+            writeBackupToFolderUri(Uri.parse(folderUriRaw), json)
+        }
         file
     }
+
+    private fun writeBackupToFolderUri(treeUri: Uri, json: String): Boolean = runCatching {
+        val treeDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@runCatching false
+        if (!treeDoc.canWrite()) return@runCatching false
+        val targetDoc = treeDoc.findFile(AUTO_BACKUP_FILE_NAME)
+            ?: treeDoc.createFile("application/json", AUTO_BACKUP_FILE_NAME)
+            ?: return@runCatching false
+        context.contentResolver.openOutputStream(targetDoc.uri, "wt")?.use { out ->
+            out.write(json.toByteArray(Charsets.UTF_8))
+        } != null
+    }.getOrDefault(false)
 
     suspend fun exportBackupToUri(uri: Uri): Boolean = withContext(Dispatchers.IO) {
         runCatching {
@@ -144,15 +192,47 @@ class QuillshelfBackupManager @Inject constructor(
 
     suspend fun importBackupFromJson(json: String): Int {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return -1
-        val booksByPath = bookDao.getAllBooksOnce().associateBy { it.filePath }
+        val allBooks = bookDao.getAllBooksOnce()
+        val booksByHash = allBooks
+            .filter { !it.contentHash.isNullOrBlank() }
+            .associateBy { it.contentHash!!.lowercase() }
+        val booksByPath = allBooks.associateBy { it.filePath }
+        val booksByNameAndSize = allBooks
+            .filter { it.fileSizeBytes > 0L }
+            .associateBy { File(it.filePath).name.lowercase() to it.fileSizeBytes }
+
+        fun resolveBook(
+            filePath: String,
+            contentHash: String?,
+            fileName: String?,
+            fileSizeBytes: Long
+        ): BookEntity? {
+            if (!contentHash.isNullOrBlank()) {
+                booksByHash[contentHash.lowercase()]?.let { return it }
+            }
+            if (filePath.isNotBlank()) {
+                booksByPath[filePath]?.let { return it }
+            }
+            val effectiveName = fileName?.takeIf { it.isNotBlank() }
+                ?: filePath.takeIf { it.isNotBlank() }?.let { File(it).name }
+            if (!effectiveName.isNullOrBlank() && fileSizeBytes > 0L) {
+                booksByNameAndSize[effectiveName.lowercase() to fileSizeBytes]?.let { return it }
+            }
+            return null
+        }
+
         var restoredCount = 0
 
         val progressArray = root.optJSONArray("readingProgress")
         if (progressArray != null) {
             for (i in 0 until progressArray.length()) {
                 val obj = progressArray.optJSONObject(i) ?: continue
-                val filePath = obj.optString("filePath", "")
-                val book = booksByPath[filePath] ?: continue
+                val book = resolveBook(
+                    filePath = obj.optString("filePath", ""),
+                    contentHash = obj.optString("contentHash", "").takeIf { it.isNotBlank() },
+                    fileName = obj.optString("fileName", "").takeIf { it.isNotBlank() },
+                    fileSizeBytes = obj.optLong("fileSizeBytes", 0L)
+                ) ?: continue
                 val textPosition = obj.optString("textPosition", "")
                 val characterOffset = obj.optLong("characterOffset", 0L)
                 val percentageComplete = obj.optDouble("percentageComplete", 0.0).toFloat()
@@ -175,8 +255,12 @@ class QuillshelfBackupManager @Inject constructor(
             val existingByBookId = mutableMapOf<Long, List<AnnotationEntity>>()
             for (i in 0 until annotationsArray.length()) {
                 val obj = annotationsArray.optJSONObject(i) ?: continue
-                val filePath = obj.optString("filePath", "")
-                val book = booksByPath[filePath] ?: continue
+                val book = resolveBook(
+                    filePath = obj.optString("filePath", ""),
+                    contentHash = obj.optString("contentHash", "").takeIf { it.isNotBlank() },
+                    fileName = obj.optString("fileName", "").takeIf { it.isNotBlank() },
+                    fileSizeBytes = obj.optLong("fileSizeBytes", 0L)
+                ) ?: continue
                 val highlightedText = obj.optString("highlightedText", "")
                 val position = obj.optString("position", "")
                 val note = if (obj.has("note") && !obj.isNull("note")) obj.getString("note") else null
@@ -237,11 +321,16 @@ class QuillshelfBackupManager @Inject constructor(
                     newId
                 }
 
-                val memberPaths = obj.optJSONArray("bookFilePaths")
-                if (memberPaths != null) {
-                    for (j in 0 until memberPaths.length()) {
-                        val path = memberPaths.optString(j, "")
-                        val book = booksByPath[path] ?: continue
+                val memberObjects = obj.optJSONArray("bookMembers")
+                if (memberObjects != null) {
+                    for (j in 0 until memberObjects.length()) {
+                        val m = memberObjects.optJSONObject(j) ?: continue
+                        val book = resolveBook(
+                            filePath = m.optString("filePath", ""),
+                            contentHash = m.optString("contentHash", "").takeIf { it.isNotBlank() },
+                            fileName = m.optString("fileName", "").takeIf { it.isNotBlank() },
+                            fileSizeBytes = m.optLong("fileSizeBytes", 0L)
+                        ) ?: continue
                         collectionDao.addBookToCollection(
                             CollectionBookCrossRef(
                                 collectionId = collectionId,
@@ -250,6 +339,22 @@ class QuillshelfBackupManager @Inject constructor(
                             )
                         )
                         restoredCount++
+                    }
+                } else {
+                    val memberPaths = obj.optJSONArray("bookFilePaths")
+                    if (memberPaths != null) {
+                        for (j in 0 until memberPaths.length()) {
+                            val path = memberPaths.optString(j, "")
+                            val book = booksByPath[path] ?: continue
+                            collectionDao.addBookToCollection(
+                                CollectionBookCrossRef(
+                                    collectionId = collectionId,
+                                    bookId = book.id,
+                                    addedAt = createdAt
+                                )
+                            )
+                            restoredCount++
+                        }
                     }
                 }
             }
@@ -300,7 +405,8 @@ class QuillshelfBackupManager @Inject constructor(
     }
 
     companion object {
-        const val BACKUP_SCHEMA_VERSION = 1
+        const val BACKUP_SCHEMA_VERSION = 2
+        const val AUTO_BACKUP_FILE_NAME = "quillshelf_auto_backup.json"
         const val AUTO_BACKUP_RELATIVE_PATH = "backups/quillshelf_auto_backup.json"
     }
 }

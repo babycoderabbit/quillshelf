@@ -78,7 +78,8 @@ object ReflowEngine {
                         type = blockType,
                         text = finalText,
                         spans = adjustedSpans,
-                        startOffset = currentOffset
+                        startOffset = currentOffset,
+                        pdfPageIndex = blockPageIndex
                     ),
                     maxFontSize = maxFontSize,
                     isHeadingStyle = isHeadingStyle,
@@ -105,7 +106,8 @@ object ReflowEngine {
                             type = BlockType.TABLE,
                             text = run.text,
                             startOffset = currentOffset,
-                            tableRows = run.tableRows
+                            tableRows = run.tableRows,
+                            pdfPageIndex = run.pageIndex
                         ),
                         maxFontSize = run.fontSize,
                         isHeadingStyle = false,
@@ -125,7 +127,8 @@ object ReflowEngine {
                             text = "[Image]",
                             startOffset = currentOffset,
                             imagePageIndex = run.imagePageIndex,
-                            imageCropRect = run.imageCropRect
+                            imageCropRect = run.imageCropRect,
+                            pdfPageIndex = run.pageIndex
                         ),
                         maxFontSize = 12f,
                         isHeadingStyle = false,

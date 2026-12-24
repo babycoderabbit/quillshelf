@@ -87,16 +87,41 @@ fun FullScreenImmersiveEffect(enabled: Boolean) {
 }
 
 /**
+ * Returns the device's system screen-off timeout rounded to whole minutes (minimum 1).
+ */
+fun getSystemScreenTimeoutMinutes(context: Context): Int {
+    val ms = try {
+        Settings.System.getInt(
+            context.contentResolver,
+            Settings.System.SCREEN_OFF_TIMEOUT,
+            60_000
+        ).toLong().coerceAtLeast(60_000L)
+    } catch (_: Exception) {
+        60_000L
+    }
+    return (ms / 60_000L).toInt().coerceAtLeast(1)
+}
+
+/**
  * Keeps the screen awake for the system screen-off timeout plus [extraMinutes]
  * after each user interaction ([interactionKey] change), then clears FLAG_KEEP_SCREEN_ON.
+ * Also clears the flag on ON_PAUSE and re-arms on ON_RESUME.
  */
 @Composable
 fun ReaderScreenOnTimerEffect(extraMinutes: Int, interactionKey: Int) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val window = remember(context) { context.findActivity()?.window }
 
-    DisposableEffect(window) {
+    DisposableEffect(window, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }

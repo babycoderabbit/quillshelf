@@ -1,6 +1,7 @@
 package com.quillshelf.reader.ui.reader
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkAdd
@@ -26,6 +28,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,10 +40,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.quillshelf.reader.domain.model.AnnotationColor
 
 /**
  * Floating dark iOS/Apple-Books-style selection action bar shown when text is
  * selected in either Original PDF Pages or Reflowed Reading mode.
+ * Includes an inline highlight color picker strip so users can choose any color in 1 tap.
  */
 @Composable
 fun TextSelectionActionBar(
@@ -47,56 +55,99 @@ fun TextSelectionActionBar(
     onWebSearch: () -> Unit,
     onTranslate: () -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onHighlightWithColor: ((AnnotationColor) -> Unit)? = null
 ) {
-    Surface(
-        modifier = modifier.widthIn(max = 360.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF1F2125),
-        shadowElevation = 8.dp
+    var showColorPicker by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        if (showColorPicker && onHighlightWithColor != null) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xFF1F2125),
+                shadowElevation = 8.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AnnotationColor.entries.forEach { colorOption ->
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(colorOption.argbHex))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape)
+                                .clickable {
+                                    showColorPicker = false
+                                    onHighlightWithColor(colorOption)
+                                }
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.widthIn(max = 360.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFF1F2125),
+            shadowElevation = 8.dp
         ) {
-            SelectionActionItem(
-                icon = Icons.Rounded.BookmarkAdd,
-                label = "Highlight",
-                onClick = onHighlight
-            )
-            SelectionDivider()
-            SelectionActionItem(
-                icon = Icons.Rounded.ContentCopy,
-                label = "Copy",
-                onClick = onCopy
-            )
-            SelectionDivider()
-            SelectionActionItem(
-                icon = Icons.Rounded.MenuBook,
-                label = "Dictionary",
-                onClick = onDictionary
-            )
-            SelectionDivider()
-            SelectionActionItem(
-                icon = Icons.Rounded.Search,
-                label = "Search",
-                onClick = onWebSearch
-            )
-            SelectionDivider()
-            SelectionActionItem(
-                icon = Icons.Rounded.Translate,
-                label = "Translate",
-                onClick = onTranslate
-            )
-            SelectionDivider()
-            SelectionActionItem(
-                icon = Icons.Rounded.Close,
-                label = "Done",
-                onClick = onDismiss
-            )
+            Row(
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                SelectionActionItem(
+                    icon = Icons.Rounded.BookmarkAdd,
+                    label = "Highlight",
+                    onClick = {
+                        if (onHighlightWithColor != null) {
+                            showColorPicker = !showColorPicker
+                        } else {
+                            onHighlight()
+                        }
+                    }
+                )
+                SelectionDivider()
+                SelectionActionItem(
+                    icon = Icons.Rounded.ContentCopy,
+                    label = "Copy",
+                    onClick = onCopy
+                )
+                SelectionDivider()
+                SelectionActionItem(
+                    icon = Icons.Rounded.MenuBook,
+                    label = "Dictionary",
+                    onClick = onDictionary
+                )
+                SelectionDivider()
+                SelectionActionItem(
+                    icon = Icons.Rounded.Search,
+                    label = "Search",
+                    onClick = onWebSearch
+                )
+                SelectionDivider()
+                SelectionActionItem(
+                    icon = Icons.Rounded.Translate,
+                    label = "Translate",
+                    onClick = onTranslate
+                )
+                SelectionDivider()
+                SelectionActionItem(
+                    icon = Icons.Rounded.Close,
+                    label = "Done",
+                    onClick = onDismiss
+                )
+            }
         }
     }
 }
