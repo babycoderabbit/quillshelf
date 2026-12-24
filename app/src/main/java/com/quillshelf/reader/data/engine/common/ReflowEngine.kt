@@ -44,7 +44,6 @@ object ReflowEngine {
         var blockPageIndex = 0
         var hasContent = false
         var currentOffset = 0L
-        var sawSoftLineBreak = false
 
         fun flushParagraph() {
             if (!hasContent) return
@@ -168,14 +167,13 @@ object ReflowEngine {
                 }
             }
 
-            // De-hyphenate ONLY at soft line-wrap boundaries and never strip real compound hyphens
+            // De-hyphenate line-wrapped words at run boundaries while preserving compound prefixes.
             val normalizedText = if (preserveLineBreaks) {
                 run.text.replace("\r\n", "\n").replace('\r', '\n')
             } else {
                 run.text.replace('\r', ' ').replace('\n', ' ')
             }
             if (!preserveLineBreaks &&
-                sawSoftLineBreak &&
                 buffer.endsWith("-") &&
                 normalizedText.isNotEmpty() &&
                 normalizedText.first().isLowerCase() &&
@@ -197,7 +195,6 @@ object ReflowEngine {
                     }
                 }
             }
-            sawSoftLineBreak = false
 
             val startIdx = buffer.length
             buffer.append(normalizedText)
@@ -333,7 +330,7 @@ object ReflowEngine {
         "self", "well", "co", "non", "pre", "re", "multi", "semi", "anti", "sub",
         "post", "half", "high", "low", "full", "long", "short", "cross", "over",
         "under", "all", "up", "out", "mid", "ex", "pro", "one", "two", "three",
-        "four", "five", "de", "un", "inter", "intra", "extra", "super", "hyper",
+        "four", "five", "de", "un", "inter", "intra", "extra", "hyper",
         "micro", "macro", "meta", "auto", "bi", "tri", "mini", "neo", "pseudo"
     )
 
