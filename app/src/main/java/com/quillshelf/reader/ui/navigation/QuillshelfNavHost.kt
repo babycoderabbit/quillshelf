@@ -46,6 +46,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -233,7 +236,32 @@ fun QuillshelfNavHost() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    var liveRoute by remember { mutableStateOf(navController.currentDestination?.route) }
+    var liveFromReader by remember { mutableStateOf(false) }
+    var pendingReaderNavigation by remember { mutableStateOf(false) }
     var searchTriggerCount by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(navController) {
+        val listener = NavController.OnDestinationChangedListener { _, destination, arguments ->
+            val route = destination.route
+            liveRoute = route
+            liveFromReader = arguments?.getBoolean("fromReader") == true
+            if (route?.startsWith("reader/") != true) {
+                pendingReaderNavigation = false
+            }
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose {
+            navController.removeOnDestinationChangedListener(listener)
+        }
+    }
+
+    fun openReader(bookId: Long) {
+        pendingReaderNavigation = true
+        navController.navigate("reader/$bookId") {
+            launchSingleTop = true
+        }
+    }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var isFormatFilterOpen by remember { mutableStateOf(false) }
     var activeFormatFilter by remember { mutableStateOf<BookFormat?>(null) }
@@ -317,13 +345,12 @@ fun QuillshelfNavHost() {
         if (targetId != null && !hasHandledStartupBook) {
             hasHandledStartupBook = true
             navHostViewModel.consumeStartupBookId()
-            navController.navigate("reader/$targetId") {
-                launchSingleTop = true
-            }
+            openReader(targetId)
         }
     }
 
-    val currentReaderBookId = if (currentRoute?.startsWith("reader/") == true) {
+    val activeRoute = liveRoute ?: currentRoute
+    val currentReaderBookId = if (activeRoute?.startsWith("reader/") == true) {
         backStackEntry?.arguments?.getLong("bookId")
     } else {
         null
@@ -332,14 +359,19 @@ fun QuillshelfNavHost() {
     val drawerDestinationByRoute = remember {
         LibraryDrawerDestination.entries.associateBy { it.route }
     }
-    LaunchedEffect(currentRoute) {
-        selectedDrawerDestination = drawerDestinationByRoute[currentRoute]
+    LaunchedEffect(activeRoute) {
+        selectedDrawerDestination = drawerDestinationByRoute[activeRoute]
     }
 
-    val isSettingsFromReader = currentRoute?.startsWith(TopLevelTab.SETTINGS.route) == true &&
-        backStackEntry?.arguments?.getBoolean("fromReader") == true
-    val showBottomTabBar = currentRoute != null &&
-        !currentRoute.startsWith("reader/") &&
+    val isReaderRoute = pendingReaderNavigation ||
+        (activeRoute?.startsWith("reader/") == true) ||
+        (currentRoute?.startsWith("reader/") == true)
+    val isSettingsFromReader = (activeRoute?.startsWith(TopLevelTab.SETTINGS.route) == true && liveFromReader) ||
+        (currentRoute?.startsWith(TopLevelTab.SETTINGS.route) == true &&
+            backStackEntry?.arguments?.getBoolean("fromReader") == true)
+    val showBottomTabBar = activeRoute != null &&
+        !isReaderRoute &&
+        activeRoute != "dictionary" &&
         currentRoute != "dictionary" &&
         !isSettingsFromReader
 
@@ -430,9 +462,7 @@ fun QuillshelfNavHost() {
             ) {
                 composable(TopLevelTab.LIBRARY.route) {
                     LibraryScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        },
+                        onOpenBook = ::openReader,
                         onOpenDrawer = { isDrawerOpen = true },
                         onOpenStats = { navigateTopLevelOrDrawer(TopLevelTab.STATS.route) },
                         onOpenCollections = {
@@ -445,18 +475,14 @@ fun QuillshelfNavHost() {
 
                 composable(LibraryDrawerDestination.READING_NOW.route) {
                     ReadingNowScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        },
+                        onOpenBook = ::openReader,
                         onOpenDrawer = { isDrawerOpen = true }
                     )
                 }
 
                 composable(LibraryDrawerDestination.BOOKS_AND_DOCUMENTS.route) {
                     BooksAndDocumentsScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        },
+                        onOpenBook = ::openReader,
                         onOpenDrawer = { isDrawerOpen = true },
                         activeFormatFilter = activeFormatFilter,
                         onClearFormatFilter = { activeFormatFilter = null },
@@ -467,54 +493,42 @@ fun QuillshelfNavHost() {
 
                 composable(LibraryDrawerDestination.FAVORITES.route) {
                     FavoritesScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        },
+                        onOpenBook = ::openReader,
                         onOpenDrawer = { isDrawerOpen = true }
                     )
                 }
 
                 composable(LibraryDrawerDestination.TO_READ.route) {
                     ToReadScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        },
+                        onOpenBook = ::openReader,
                         onOpenDrawer = { isDrawerOpen = true }
                     )
                 }
 
                 composable(LibraryDrawerDestination.HAVE_READ.route) {
                     HaveReadScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        },
+                        onOpenBook = ::openReader,
                         onOpenDrawer = { isDrawerOpen = true }
                     )
                 }
 
                 composable(LibraryDrawerDestination.COLLECTIONS.route) {
                     CollectionsScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        },
+                        onOpenBook = ::openReader,
                         onOpenDrawer = { isDrawerOpen = true }
                     )
                 }
 
                 composable(LibraryDrawerDestination.FOLDERS.route) {
                     FoldersScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        },
+                        onOpenBook = ::openReader,
                         onOpenDrawer = { isDrawerOpen = true }
                     )
                 }
 
                 composable(LibraryDrawerDestination.DOWNLOADS.route) {
                     DownloadsScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        },
+                        onOpenBook = ::openReader,
                         onOpenDrawer = { isDrawerOpen = true },
                         hasStoragePermission = hasStoragePermission,
                         onGrantStoragePermission = ::launchAllFilesAccessSettings
@@ -529,9 +543,7 @@ fun QuillshelfNavHost() {
 
                 composable(TopLevelTab.STATS.route) {
                     StatsScreen(
-                        onOpenBook = { bookId ->
-                            navController.navigate("reader/$bookId")
-                        }
+                        onOpenBook = ::openReader
                     )
                 }
 
@@ -564,7 +576,11 @@ fun QuillshelfNavHost() {
 
                 composable(
                     route = "reader/{bookId}",
-                    arguments = listOf(navArgument("bookId") { type = NavType.LongType })
+                    arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
+                    enterTransition = { EnterTransition.None },
+                    exitTransition = { ExitTransition.None },
+                    popEnterTransition = { EnterTransition.None },
+                    popExitTransition = { ExitTransition.None }
                 ) {
                     ReaderScreen(
                         onBack = { navController.popBackStack() },
