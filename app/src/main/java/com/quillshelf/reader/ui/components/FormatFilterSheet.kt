@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,10 +37,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -93,7 +97,7 @@ fun FormatFilterSheet(
                     modifier = Modifier
                         .widthIn(max = 580.dp)
                         .fillMaxWidth()
-                        .heightIn(max = 520.dp)
+                        .heightIn(max = 640.dp)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -157,16 +161,21 @@ fun FormatFilterSheet(
                             )
                         }
 
+                        val listState = rememberLazyListState()
+                        val canScrollMore by remember {
+                            derivedStateOf { listState.canScrollForward }
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 16.dp)
+                                .padding(bottom = 14.dp)
                                 .clip(RoundedCornerShape(22.dp))
                                 .background(nestedGroupBg)
                         ) {
                             LazyColumn(
+                                state = listState,
                                 modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
                             ) {
                                 item(key = "ALL_FORMATS") {
                                     FormatFilterRow(
@@ -206,6 +215,22 @@ fun FormatFilterSheet(
                                     }
                                 }
                             }
+                            if (canScrollMore) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(26.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    glassColors.glassTint.copy(alpha = 0.72f)
+                                                )
+                                            )
+                                        )
+                                )
+                            }
                         }
                     }
                 }
@@ -227,7 +252,7 @@ private fun FormatFilterRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 13.dp),
+            .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
