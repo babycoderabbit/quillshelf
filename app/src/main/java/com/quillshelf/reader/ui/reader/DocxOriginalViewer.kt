@@ -26,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,7 +56,8 @@ fun DocxOriginalViewer(
     modifier: Modifier = Modifier,
     onTextSelected: ((text: String, bounds: Rect) -> Unit)? = null,
     onSelectionCleared: (() -> Unit)? = null,
-    clearSelectionSignal: Int = 0
+    clearSelectionSignal: Int = 0,
+    pageColors: ReaderPageColors? = null
 ) {
     val context = LocalContext.current
     val currentOnProgressChanged by rememberUpdatedState(onProgressChanged)
@@ -129,15 +129,20 @@ fun DocxOriginalViewer(
         }
     }
 
+    val effectiveBg = pageColors?.background ?: MaterialTheme.colorScheme.background
+    val effectiveText = pageColors?.text ?: MaterialTheme.colorScheme.onBackground
+    val effectiveSecondaryText = pageColors?.secondaryText ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val effectiveAccent = pageColors?.accent ?: MaterialTheme.colorScheme.primary
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.White),
+            .background(effectiveBg),
         contentAlignment = Alignment.Center
     ) {
         when (val state = loadState) {
             DocxLoadState.Loading -> {
-                CircularProgressIndicator()
+                CircularProgressIndicator(color = effectiveAccent)
             }
             is DocxLoadState.Error -> {
                 Column(
@@ -149,13 +154,13 @@ fun DocxOriginalViewer(
                         text = "Unable to display original layout",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF1A1A1A),
+                        color = effectiveText,
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = state.message,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF4B5563),
+                        color = effectiveSecondaryText,
                         textAlign = TextAlign.Center
                     )
                 }
