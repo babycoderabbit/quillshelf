@@ -25,7 +25,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,13 +53,19 @@ fun DocxOriginalViewer(
     onExternalTargetConsumed: () -> Unit,
     onProgressChanged: (Float) -> Unit,
     onTap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTextSelected: ((text: String, bounds: Rect) -> Unit)? = null,
+    onSelectionCleared: (() -> Unit)? = null,
+    clearSelectionSignal: Int = 0,
+    pageColors: ReaderPageColors? = null
 ) {
     val context = LocalContext.current
     val currentOnProgressChanged by rememberUpdatedState(onProgressChanged)
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnExternalTargetConsumed by rememberUpdatedState(onExternalTargetConsumed)
     val currentInitialFraction by rememberUpdatedState(initialProgressFraction)
+    val currentOnTextSelected by rememberUpdatedState(onTextSelected)
+    val currentOnSelectionCleared by rememberUpdatedState(onSelectionCleared)
 
     var loadState by remember(filePath) { mutableStateOf<DocxLoadState>(DocxLoadState.Loading) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -106,6 +112,12 @@ fun DocxOriginalViewer(
         }
     }
 
+    LaunchedEffect(clearSelectionSignal, webViewRef) {
+        if (clearSelectionSignal > 0) {
+            webViewRef?.evaluateJavascript("window.__quillshelfClearSelection && window.__quillshelfClearSelection();", null)
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             webViewRef?.apply {
@@ -117,15 +129,20 @@ fun DocxOriginalViewer(
         }
     }
 
+    val effectiveBg = pageColors?.background ?: MaterialTheme.colorScheme.background
+    val effectiveText = pageColors?.text ?: MaterialTheme.colorScheme.onBackground
+    val effectiveSecondaryText = pageColors?.secondaryText ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val effectiveAccent = pageColors?.accent ?: MaterialTheme.colorScheme.primary
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFE8EBF0)),
+            .background(effectiveBg),
         contentAlignment = Alignment.Center
     ) {
         when (val state = loadState) {
             DocxLoadState.Loading -> {
-                CircularProgressIndicator()
+                CircularProgressIndicator(color = effectiveAccent)
             }
             is DocxLoadState.Error -> {
                 Column(
@@ -137,13 +154,13 @@ fun DocxOriginalViewer(
                         text = "Unable to display original layout",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF1A1A1A),
+                        color = effectiveText,
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = state.message,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF4B5563),
+                        color = effectiveSecondaryText,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -170,6 +187,7 @@ fun DocxOriginalViewer(
                                 object {
                                     @JavascriptInterface
                                     fun onProgressChanged(fraction: Double) {
+                                        if (fraction.isNaN() || fraction.isInfinite()) return
                                         val clamped = fraction.toFloat().coerceIn(0f, 1f)
                                         post { currentOnProgressChanged(clamped) }
                                     }
@@ -177,6 +195,43 @@ fun DocxOriginalViewer(
                                     @JavascriptInterface
                                     fun onTap() {
                                         post { currentOnTap() }
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onSelectionChanged(
+                                        text: String,
+                                        left: Double,
+                                        top: Double,
+                                        right: Double,
+                                        bottom: Double,
+                                        viewportWidth: Double,
+                                        viewportHeight: Double
+                                    ) {
+                                        val trimmed = text.trim()
+                                        if (trimmed.isEmpty()) {
+                                            post { currentOnSelectionCleared?.invoke() }
+                                            return
+                                        }
+                                        post {
+                                            val w = width.toFloat().coerceAtLeast(1f)
+                                            val h = height.toFloat().coerceAtLeast(1f)
+                                            val vw = viewportWidth.toFloat().coerceAtLeast(1f)
+                                            val vh = viewportHeight.toFloat().coerceAtLeast(1f)
+                                            val scaleX = w / vw
+                                            val scaleY = h / vh
+                                            val bounds = Rect(
+                                                left = (left.toFloat() * scaleX).coerceIn(0f, w),
+                                                top = (top.toFloat() * scaleY).coerceIn(0f, h),
+                                                right = (right.toFloat() * scaleX).coerceIn(0f, w),
+                                                bottom = (bottom.toFloat() * scaleY).coerceIn(0f, h)
+                                            )
+                                            currentOnTextSelected?.invoke(trimmed, bounds)
+                                        }
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onSelectionCleared() {
+                                        post { currentOnSelectionCleared?.invoke() }
                                     }
                                 },
                                 "QuillshelfBridge"

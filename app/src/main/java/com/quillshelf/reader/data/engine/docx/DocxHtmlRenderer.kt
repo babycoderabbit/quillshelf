@@ -40,9 +40,11 @@ object DocxHtmlRenderer {
     private data class BorderDef(
         val style: String = "solid",
         val widthPt: Float = 0.75f,
-        val colorHex: String = "#999999"
+        val colorHex: String = "#999999",
+        val cssWidth: String? = null
     ) {
-        fun toCss(): String = "${formatPt(widthPt)} $style $colorHex"
+        val isNone: Boolean get() = style == "none"
+        fun toCss(): String = if (isNone) "none" else "${cssWidth ?: formatPt(widthPt)} $style $colorHex"
     }
 
     private data class RunProps(
@@ -113,13 +115,16 @@ object DocxHtmlRenderer {
         val name: String,
         val basedOn: String?,
         val pPr: ParaProps,
-        val rPr: RunProps
+        val rPr: RunProps,
+        val tblBorders: TableBorders = TableBorders(),
+        val tblHeaderShadingHex: String? = null
     )
 
     private data class StylesBundle(
         val defaultRunProps: RunProps = RunProps(),
         val defaultParaProps: ParaProps = ParaProps(),
         val defaultParaStyleId: String? = null,
+        val defaultTableStyleId: String? = null,
         val styles: Map<String, StyleDef> = emptyMap()
     )
 
@@ -141,6 +146,36 @@ object DocxHtmlRenderer {
         val right: BorderDef? = null,
         val insideH: BorderDef? = null,
         val insideV: BorderDef? = null
+    ) {
+        fun mergeOver(base: TableBorders): TableBorders = TableBorders(
+            top = top ?: base.top,
+            bottom = bottom ?: base.bottom,
+            left = left ?: base.left,
+            right = right ?: base.right,
+            insideH = insideH ?: base.insideH,
+            insideV = insideV ?: base.insideV
+        )
+    }
+
+    private data class ResolvedTableStyle(
+        val borders: TableBorders = TableBorders(),
+        val headerShadingHex: String? = null
+    )
+
+    private val DEFAULT_GRID_BORDER = BorderDef(
+        style = "solid",
+        widthPt = 0.75f,
+        colorHex = "#888",
+        cssWidth = "1px"
+    )
+
+    private val DEFAULT_GRID_TABLE_BORDERS = TableBorders(
+        top = DEFAULT_GRID_BORDER,
+        bottom = DEFAULT_GRID_BORDER,
+        left = DEFAULT_GRID_BORDER,
+        right = DEFAULT_GRID_BORDER,
+        insideH = DEFAULT_GRID_BORDER,
+        insideV = DEFAULT_GRID_BORDER
     )
 
     private data class ParsedCell(
@@ -290,7 +325,8 @@ object DocxHtmlRenderer {
         val media: Map<String, File>,
         val listCounters: MutableMap<String, Int>,
         val resolvedParaCache: MutableMap<String, ParaProps> = mutableMapOf(),
-        val resolvedRunCache: MutableMap<String, RunProps> = mutableMapOf()
+        val resolvedRunCache: MutableMap<String, RunProps> = mutableMapOf(),
+        val resolvedTableCache: MutableMap<String, ResolvedTableStyle> = mutableMapOf()
     ) {
         fun resolveParaStyle(styleId: String?): ParaProps {
             val id = styleId ?: styles.defaultParaStyleId ?: return styles.defaultParaProps
@@ -330,6 +366,34 @@ object DocxHtmlRenderer {
             val def = styles.styles[styleId] ?: return styles.defaultRunProps
             val base = def.basedOn?.let { resolveRunStyleChain(it, visited) } ?: styles.defaultRunProps
             return def.rPr.mergeOver(base)
+        }
+
+        fun resolveTableStyle(styleId: String?): ResolvedTableStyle {
+            val id = styleId ?: styles.defaultTableStyleId ?: return ResolvedTableStyle()
+            resolvedTableCache[id]?.let { return it }
+            val result = resolveTableStyleChain(id, mutableSetOf())
+            resolvedTableCache[id] = result
+            return result
+        }
+
+        private fun isGridTableStyle(styleId: String, def: StyleDef?): Boolean {
+            val normalizedId = styleId.lowercase()
+            val normalizedName = def?.name.orEmpty().lowercase()
+            return normalizedId.contains("grid") || normalizedName.contains("grid")
+        }
+
+        private fun resolveTableStyleChain(styleId: String, visited: MutableSet<String>): ResolvedTableStyle {
+            if (!visited.add(styleId)) return ResolvedTableStyle()
+            val def = styles.styles[styleId]
+            val base = def?.basedOn?.let { resolveTableStyleChain(it, visited) } ?: ResolvedTableStyle()
+            val mergedBorders = (def?.tblBorders ?: TableBorders()).mergeOver(base.borders)
+            val finalBorders = if (isGridTableStyle(styleId, def)) {
+                mergedBorders.mergeOver(DEFAULT_GRID_TABLE_BORDERS)
+            } else {
+                mergedBorders
+            }
+            val headerShading = def?.tblHeaderShadingHex ?: base.headerShadingHex
+            return ResolvedTableStyle(borders = finalBorders, headerShadingHex = headerShading)
         }
 
         fun resolveHeadingTag(styleId: String?): String? {
@@ -614,7 +678,15 @@ object DocxHtmlRenderer {
 
     private fun renderTable(tblEl: Element, ctx: RenderContext, out: StringBuilder) {
         val tblPr = tblEl.firstChildElement("tblPr")
-        val tblBorders = tblPr?.firstChildElement("tblBorders")?.let { parseTableBorders(it) } ?: TableBorders()
+        val tblStyleId = tblPr?.firstChildElement("tblStyle")?.getWordAttr("val")
+        val resolvedTblStyle = ctx.resolveTableStyle(tblStyleId)
+        val localTblBorders = tblPr?.firstChildElement("tblBorders")?.let { parseTableBorders(it) } ?: TableBorders()
+        val tblBorders = localTblBorders.mergeOver(resolvedTblStyle.borders)
+        val tblLook = tblPr?.firstChildElement("tblLook")
+        val useFirstRowStyle = tblLook?.let { el ->
+            val attr = el.getWordAttr("firstRow")
+            attr == null || attr == "1" || attr.equals("true", ignoreCase = true)
+        } ?: true
         val defaultCellMar = tblPr?.firstChildElement("tblCellMar")
         val defPadTop = twipsToPt(defaultCellMar?.firstChildElement("top")?.getWordAttr("w")) ?: 4f
         val defPadBottom = twipsToPt(defaultCellMar?.firstChildElement("bottom")?.getWordAttr("w")) ?: 4f
@@ -642,6 +714,7 @@ object DocxHtmlRenderer {
                     null
                 }
                 val shd = normalizeHexColor(tcPr?.firstChildElement("shd")?.getWordAttr("fill"))
+                    ?: if (rawRows.isEmpty() && useFirstRowStyle) resolvedTblStyle.headerShadingHex else null
                 val tcBorders = tcPr?.firstChildElement("tcBorders")?.let { parseTableBorders(it) } ?: TableBorders()
                 val vAlign = tcPr?.firstChildElement("vAlign")?.getWordAttr("val")?.lowercase()
                 val tcMar = tcPr?.firstChildElement("tcMar")
@@ -750,6 +823,7 @@ object DocxHtmlRenderer {
         var defaultRunProps = RunProps()
         var defaultParaProps = ParaProps()
         var defaultParaStyleId: String? = null
+        var defaultTableStyleId: String? = null
 
         val docDefaults = doc.getElementsByTagNameNS("*", "docDefaults").item(0) as? Element
         if (docDefaults != null) {
@@ -769,10 +843,33 @@ object DocxHtmlRenderer {
             if (isDefault && type.equals("paragraph", ignoreCase = true) && defaultParaStyleId == null) {
                 defaultParaStyleId = styleId
             }
+            if (isDefault && type.equals("table", ignoreCase = true) && defaultTableStyleId == null) {
+                defaultTableStyleId = styleId
+            }
             val name = el.firstChildElement("name")?.getWordAttr("val").orEmpty()
             val basedOn = el.firstChildElement("basedOn")?.getWordAttr("val")
             val pPr = el.firstChildElement("pPr")?.let { parseParaProps(it) } ?: ParaProps()
             val rPr = el.firstChildElement("rPr")?.let { parseRunProps(it) } ?: RunProps()
+            val tblBorders = el.firstChildElement("tblPr")
+                ?.firstChildElement("tblBorders")
+                ?.let { parseTableBorders(it) }
+                ?: el.firstChildElement("tcPr")
+                    ?.firstChildElement("tcBorders")
+                    ?.let { parseTableBorders(it) }
+                ?: TableBorders()
+            var tblHeaderShadingHex: String? = null
+            val childNodes = el.childNodes
+            for (j in 0 until childNodes.length) {
+                val child = childNodes.item(j) as? Element ?: continue
+                if (child.localNameOrTag() == "tblStylePr" &&
+                    child.getWordAttr("type").equals("firstRow", ignoreCase = true)
+                ) {
+                    tblHeaderShadingHex = normalizeHexColor(
+                        child.firstChildElement("tcPr")?.firstChildElement("shd")?.getWordAttr("fill")
+                    )
+                    break
+                }
+            }
 
             styles[styleId] = StyleDef(
                 styleId = styleId,
@@ -780,7 +877,9 @@ object DocxHtmlRenderer {
                 name = name,
                 basedOn = basedOn,
                 pPr = pPr,
-                rPr = rPr
+                rPr = rPr,
+                tblBorders = tblBorders,
+                tblHeaderShadingHex = tblHeaderShadingHex
             )
         }
 
@@ -788,6 +887,7 @@ object DocxHtmlRenderer {
             defaultRunProps = defaultRunProps,
             defaultParaProps = defaultParaProps,
             defaultParaStyleId = defaultParaStyleId,
+            defaultTableStyleId = defaultTableStyleId,
             styles = styles
         )
     }
@@ -952,7 +1052,9 @@ object DocxHtmlRenderer {
 
     private fun parseBorder(el: Element): BorderDef? {
         val rawVal = el.getWordAttr("val")?.lowercase() ?: return null
-        if (rawVal == "none" || rawVal == "nil") return null
+        if (rawVal == "none" || rawVal == "nil") {
+            return BorderDef(style = "none", widthPt = 0f, colorHex = "#000000")
+        }
         val cssStyle = when {
             rawVal.contains("dashed") || rawVal.contains("dash") -> "dashed"
             rawVal.contains("dotted") || rawVal.contains("dot") -> "dotted"
@@ -1071,7 +1173,7 @@ object DocxHtmlRenderer {
   html, body {
     margin: 0;
     padding: 0;
-    background-color: #E8EBF0;
+    background-color: $pageBgHex;
     color: #1A1A1A;
     font-family: 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif;
     font-size: 11pt;
@@ -1080,13 +1182,11 @@ object DocxHtmlRenderer {
     word-wrap: break-word;
   }
   .page-sheet {
-    max-width: 820px;
-    margin: 12px auto;
+    width: 100%;
+    margin: 0;
     background-color: $pageBgHex;
-    padding: ${formatPt(padTopPt)} ${formatPt(padRightPt)} ${formatPt(padBottomPt)} ${formatPt(padLeftPt)};
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
-    border-radius: 4px;
-    min-height: 92vh;
+    padding: ${formatPt(padTopPt.coerceIn(16f, 36f))} ${formatPt(padRightPt.coerceIn(16f, 28f))} ${formatPt(padBottomPt.coerceIn(16f, 36f))} ${formatPt(padLeftPt.coerceIn(16f, 28f))};
+    min-height: 100vh;
   }
   p { margin: 0 0 6pt 0; }
   p.empty-p { margin: 0; line-height: 0.9; font-size: 8pt; }
@@ -1096,7 +1196,8 @@ object DocxHtmlRenderer {
   h4 { font-size: 11.5pt; margin: 6pt 0 3pt 0; line-height: 1.3; }
   .list-marker { font-weight: 600; margin-right: 4pt; }
   .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 8pt 0; }
-  table { border-collapse: collapse; width: 100%; }
+  table { border-collapse: collapse; width: 100%; table-layout: auto; }
+  td, th { text-align: left; vertical-align: top; }
   td p { margin: 0 0 3pt 0; }
   td p:last-child { margin-bottom: 0; }
   img { max-width: 100%; height: auto; display: inline-block; }
@@ -1105,13 +1206,13 @@ object DocxHtmlRenderer {
     height: 1px;
     border: none;
     border-top: 2px dashed #CBD5E1;
-    margin: 22pt -8pt;
+    margin: 20pt 0;
   }
   .tab { display: inline-block; min-width: 24pt; }
   @media (max-width: 600px) {
     .page-sheet {
-      margin: 6px;
-      padding: 18pt 16pt;
+      margin: 0;
+      padding: 16pt 18pt;
     }
   }
 </style>
@@ -1123,18 +1224,89 @@ $bodyHtml
 <script>
 (function() {
   var scrollTimer = null;
+  var userScrolled = false;
+  var lastScrollY = window.scrollY || 0;
+  var selTimer = null;
+  var hasActiveSelection = false;
+  var lastSelectionRect = null;
+
   function reportScroll() {
     var docEl = document.documentElement;
     var maxScroll = Math.max(0, (docEl.scrollHeight || document.body.scrollHeight) - window.innerHeight);
-    var frac = maxScroll > 0 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 1;
+    if (maxScroll <= 1 || !userScrolled) return;
+    var frac = Math.min(1, Math.max(0, window.scrollY / maxScroll));
     if (window.QuillshelfBridge && window.QuillshelfBridge.onProgressChanged) {
       window.QuillshelfBridge.onProgressChanged(frac);
     }
   }
   window.addEventListener('scroll', function() {
+    var currentY = window.scrollY || 0;
+    if (Math.abs(currentY - lastScrollY) > 2) {
+      userScrolled = true;
+      lastScrollY = currentY;
+    }
     if (scrollTimer) clearTimeout(scrollTimer);
     scrollTimer = setTimeout(reportScroll, 90);
   }, { passive: true });
+
+  function notifySelection() {
+    var sel = window.getSelection ? window.getSelection() : null;
+    var text = sel ? String(sel).trim() : '';
+    if (text.length > 0 && sel.rangeCount > 0) {
+      var rect = sel.getRangeAt(0).getBoundingClientRect();
+      if (rect && (rect.width > 0 || rect.height > 0)) {
+        hasActiveSelection = true;
+        lastSelectionRect = rect;
+        if (window.QuillshelfBridge && window.QuillshelfBridge.onSelectionChanged) {
+          window.QuillshelfBridge.onSelectionChanged(
+            text,
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            window.innerWidth || 1,
+            window.innerHeight || 1
+          );
+        }
+        return;
+      }
+    }
+    if (hasActiveSelection) {
+      hasActiveSelection = false;
+      lastSelectionRect = null;
+      if (window.QuillshelfBridge && window.QuillshelfBridge.onSelectionCleared) {
+        window.QuillshelfBridge.onSelectionCleared();
+      }
+    }
+  }
+
+  document.addEventListener('selectionchange', function() {
+    if (selTimer) clearTimeout(selTimer);
+    selTimer = setTimeout(notifySelection, 120);
+  });
+
+  window.__quillshelfClearSelection = function() {
+    try {
+      var sel = window.getSelection ? window.getSelection() : null;
+      if (sel) sel.removeAllRanges();
+    } catch (err) {}
+    if (hasActiveSelection) {
+      hasActiveSelection = false;
+      lastSelectionRect = null;
+      if (window.QuillshelfBridge && window.QuillshelfBridge.onSelectionCleared) {
+        window.QuillshelfBridge.onSelectionCleared();
+      }
+    }
+  };
+
+  function isPointInSelectionRect(x, y) {
+    if (!lastSelectionRect) return false;
+    var pad = 12;
+    return x >= (lastSelectionRect.left - pad) &&
+      x <= (lastSelectionRect.right + pad) &&
+      y >= (lastSelectionRect.top - pad) &&
+      y <= (lastSelectionRect.bottom + pad);
+  }
 
   var startX = 0, startY = 0, startTime = 0, multiTouch = false, moved = false;
   document.addEventListener('touchstart', function(e) {
@@ -1157,7 +1329,12 @@ $bodyHtml
     var elapsed = Date.now() - startTime;
     if (elapsed > 260) return;
     var sel = window.getSelection ? String(window.getSelection()).trim() : '';
-    if (sel.length > 0) return;
+    if (sel.length > 0 || hasActiveSelection) {
+      if (!isPointInSelectionRect(startX, startY)) {
+        window.__quillshelfClearSelection();
+      }
+      return;
+    }
     var tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
     if (tag === 'a') return;
     if (window.QuillshelfBridge && window.QuillshelfBridge.onTap) {
@@ -1170,6 +1347,7 @@ $bodyHtml
     var docEl = document.documentElement;
     var maxScroll = Math.max(0, (docEl.scrollHeight || document.body.scrollHeight) - window.innerHeight);
     window.scrollTo(0, Math.round(maxScroll * clamped));
+    lastScrollY = window.scrollY || 0;
   };
 })();
 </script>
