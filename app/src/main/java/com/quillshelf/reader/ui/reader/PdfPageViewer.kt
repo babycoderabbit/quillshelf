@@ -42,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -76,6 +77,7 @@ import com.quillshelf.reader.data.engine.pdf.PdfPageWord
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.AnnotationColor
 import com.quillshelf.reader.domain.model.PageFlipStyle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -166,19 +168,31 @@ fun PdfPageViewer(
     when (pageFlipStyle) {
         PageFlipStyle.VERTICAL -> {
             val listState = rememberLazyListState(initialFirstVisibleItemIndex = clampedInitial)
-            var suppressPageCallback by remember { mutableStateOf(externalTargetPage != null) }
+            var suppressPageCallback by remember { mutableStateOf(false) }
+            var lastReportedPage by remember { mutableIntStateOf(clampedInitial) }
+            val currentOnPageChanged by rememberUpdatedState(onPageChanged)
+            val currentOnExternalTargetConsumed by rememberUpdatedState(onExternalTargetConsumed)
+            val currentSafePageCount by rememberUpdatedState(safePageCount)
 
             LaunchedEffect(externalTargetPage) {
-                if (externalTargetPage != null) {
+                val rawTarget = externalTargetPage ?: return@LaunchedEffect
+                val target = rawTarget.coerceIn(0, currentSafePageCount - 1)
+                // Consume immediately so recompositions/cancellations cannot re-trigger scrollToItem.
+                currentOnExternalTargetConsumed()
+                if (selectedPageIndex != null && selectedPageIndex != target) {
+                    clearSelection()
+                }
+                if (listState.firstVisibleItemIndex != target) {
                     suppressPageCallback = true
-                    val target = externalTargetPage.coerceIn(0, safePageCount - 1)
-                    if (selectedPageIndex != null && selectedPageIndex != target) {
-                        clearSelection()
+                    try {
+                        listState.scrollToItem(target)
+                    } finally {
+                        suppressPageCallback = false
                     }
-                    listState.scrollToItem(target)
-                    onPageChanged(target)
-                    suppressPageCallback = false
-                    onExternalTargetConsumed()
+                }
+                if (lastReportedPage != target) {
+                    lastReportedPage = target
+                    currentOnPageChanged(target)
                 }
             }
 
@@ -186,12 +200,13 @@ fun PdfPageViewer(
                 snapshotFlow { listState.firstVisibleItemIndex }
                     .distinctUntilChanged()
                     .collect { idx ->
-                        val clamped = idx.coerceIn(0, safePageCount - 1)
+                        val clamped = idx.coerceIn(0, currentSafePageCount - 1)
                         if (selectedPageIndex != null && selectedPageIndex != clamped) {
                             clearSelection()
                         }
-                        if (!suppressPageCallback) {
-                            onPageChanged(clamped)
+                        if (!suppressPageCallback && clamped != lastReportedPage) {
+                            lastReportedPage = clamped
+                            currentOnPageChanged(clamped)
                         }
                     }
             }
@@ -283,6 +298,7 @@ fun PdfPageViewer(
                         PdfRenderedPageItem(
                             filePath = filePath,
                             pageIndex = pageIndex,
+                            zoomScale = zoomScale,
                             annotations = annotations,
                             selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
                             onSelectWords = { range, text ->
@@ -299,9 +315,17 @@ fun PdfPageViewer(
                                 if (target != null && target in 0 until safePageCount) {
                                     onJumpBackTrack(listState.firstVisibleItemIndex, target)
                                     coroutineScope.launch {
-                                        listState.animateScrollToItem(target)
+                                        suppressPageCallback = true
+                                        try {
+                                            listState.animateScrollToItem(target)
+                                        } finally {
+                                            suppressPageCallback = false
+                                        }
+                                        if (lastReportedPage != target) {
+                                            lastReportedPage = target
+                                            currentOnPageChanged(target)
+                                        }
                                     }
-                                    onPageChanged(target)
                                 } else if (!link.externalUri.isNullOrBlank()) {
                                     runCatching {
                                         context.startActivity(
@@ -323,19 +347,30 @@ fun PdfPageViewer(
                 initialPage = clampedInitial,
                 pageCount = { safePageCount }
             )
-            var suppressPageCallback by remember { mutableStateOf(externalTargetPage != null) }
+            var suppressPageCallback by remember { mutableStateOf(false) }
+            var lastReportedPage by remember { mutableIntStateOf(clampedInitial) }
+            val currentOnPageChanged by rememberUpdatedState(onPageChanged)
+            val currentOnExternalTargetConsumed by rememberUpdatedState(onExternalTargetConsumed)
+            val currentSafePageCount by rememberUpdatedState(safePageCount)
 
             LaunchedEffect(externalTargetPage) {
-                if (externalTargetPage != null) {
+                val rawTarget = externalTargetPage ?: return@LaunchedEffect
+                val target = rawTarget.coerceIn(0, currentSafePageCount - 1)
+                currentOnExternalTargetConsumed()
+                if (selectedPageIndex != null && selectedPageIndex != target) {
+                    clearSelection()
+                }
+                if (pagerState.currentPage != target) {
                     suppressPageCallback = true
-                    val target = externalTargetPage.coerceIn(0, safePageCount - 1)
-                    if (selectedPageIndex != null && selectedPageIndex != target) {
-                        clearSelection()
+                    try {
+                        pagerState.scrollToPage(target)
+                    } finally {
+                        suppressPageCallback = false
                     }
-                    pagerState.scrollToPage(target)
-                    onPageChanged(target)
-                    suppressPageCallback = false
-                    onExternalTargetConsumed()
+                }
+                if (lastReportedPage != target) {
+                    lastReportedPage = target
+                    currentOnPageChanged(target)
                 }
             }
 
@@ -343,12 +378,13 @@ fun PdfPageViewer(
                 snapshotFlow { pagerState.currentPage }
                     .distinctUntilChanged()
                     .collect { idx ->
-                        val clamped = idx.coerceIn(0, safePageCount - 1)
+                        val clamped = idx.coerceIn(0, currentSafePageCount - 1)
                         if (selectedPageIndex != null && selectedPageIndex != clamped) {
                             clearSelection()
                         }
-                        if (!suppressPageCallback) {
-                            onPageChanged(clamped)
+                        if (!suppressPageCallback && clamped != lastReportedPage) {
+                            lastReportedPage = clamped
+                            currentOnPageChanged(clamped)
                         }
                     }
             }
@@ -499,6 +535,7 @@ fun PdfPageViewer(
                             PdfRenderedPageItem(
                                 filePath = filePath,
                                 pageIndex = pageIndex,
+                                zoomScale = zoomScale,
                                 annotations = annotations,
                                 selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
                                 onSelectWords = { range, text ->
@@ -515,9 +552,17 @@ fun PdfPageViewer(
                                     if (target != null && target in 0 until safePageCount) {
                                         onJumpBackTrack(pagerState.currentPage, target)
                                         coroutineScope.launch {
-                                            pagerState.animateScrollToPage(target)
+                                            suppressPageCallback = true
+                                            try {
+                                                pagerState.animateScrollToPage(target)
+                                            } finally {
+                                                suppressPageCallback = false
+                                            }
+                                            if (lastReportedPage != target) {
+                                                lastReportedPage = target
+                                                currentOnPageChanged(target)
+                                            }
                                         }
-                                        onPageChanged(target)
                                     } else if (!link.externalUri.isNullOrBlank()) {
                                         runCatching {
                                             context.startActivity(
@@ -637,6 +682,7 @@ private fun findNearestWord(words: List<PdfPageWord>, xFrac: Float, yFrac: Float
 private fun PdfRenderedPageItem(
     filePath: String,
     pageIndex: Int,
+    zoomScale: Float = 1f,
     annotations: List<Annotation>,
     selectedWordRange: IntRange?,
     onSelectWords: (IntRange, String) -> Unit,
@@ -655,8 +701,23 @@ private fun PdfRenderedPageItem(
             .background(Color.White),
         contentAlignment = Alignment.Center
     ) {
-        val targetWidthPx = with(density) {
+        val baseWidthPx = with(density) {
             (maxWidth.toPx() * 1.35f).toInt().coerceIn(600, 2000)
+        }
+        val desiredWidthPx = if (zoomScale > 1.5f) {
+            (baseWidthPx * zoomScale.coerceAtMost(2.5f)).toInt().coerceIn(baseWidthPx, 3200)
+        } else {
+            baseWidthPx
+        }
+        var targetWidthPx by remember(filePath, pageIndex, baseWidthPx) {
+            mutableIntStateOf(baseWidthPx)
+        }
+        LaunchedEffect(desiredWidthPx) {
+            if (desiredWidthPx <= targetWidthPx) {
+                return@LaunchedEffect
+            }
+            delay(180L)
+            targetWidthPx = desiredWidthPx
         }
         val bitmap by produceState<Bitmap?>(
             initialValue = null,
@@ -664,12 +725,15 @@ private fun PdfRenderedPageItem(
             key2 = pageIndex,
             key3 = targetWidthPx
         ) {
-            value = PdfBitmapRenderer.renderPage(
+            val rendered = PdfBitmapRenderer.renderPage(
                 context = context,
                 filePath = filePath,
                 pageIndex = pageIndex,
                 targetWidthPx = targetWidthPx
             )
+            if (rendered != null) {
+                value = rendered
+            }
         }
         val pageLinks by produceState<List<PdfPageLink>>(
             initialValue = emptyList(),

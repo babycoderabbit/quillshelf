@@ -22,8 +22,12 @@ import com.quillshelf.reader.data.engine.common.StyledTextRun
 import com.quillshelf.reader.di.IoDispatcher
 import com.quillshelf.reader.domain.model.Book
 import com.quillshelf.reader.domain.model.BookFormat
+import com.quillshelf.reader.domain.model.document.BlockType
 import com.quillshelf.reader.domain.model.document.Document
+import com.quillshelf.reader.domain.model.document.DocumentBlock
 import com.quillshelf.reader.domain.model.document.DocumentChapter
+import com.quillshelf.reader.domain.model.document.TextSpan
+import com.quillshelf.reader.domain.model.document.TextStyleType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
@@ -64,6 +68,400 @@ private val STANDALONE_ROMAN_REGEX = Regex(
     """^\s*[-–—|•·()\[\]]*\s*[ivxlcdm]{1,6}\s*[-–—|•·()\[\]]*\s*$""",
     RegexOption.IGNORE_CASE
 )
+
+// Matches 4+ repeated leader symbols (dots, ellipsis, middle dot, underscore) or 3+ spaced dots.
+// Leaves normal 3-dot prose ellipses ("Wait... then") untouched.
+private val TOC_DOT_LEADER_REGEX = Regex(
+    """(?:[.\u2026·•_]\s*){4,}|(?:\.\s+){2,}\."""
+)
+
+private val TOC_LEADING_DOTS_PAGE_TITLE_REGEX = Regex(
+    """^\s*(?:[.\u2026·•_]\s*){3,}(\d{1,5}|[ivxlcdm]{1,6})\s+(.+?)\s*$""",
+    RegexOption.IGNORE_CASE
+)
+
+private val TOC_MID_ENTRY_SPLIT_REGEX = Regex(
+    """\s*(?:(?:[.\u2026·•_]\s*){4,}|(?:\.\s+){2,}\.)\s*(\d{1,5}|[ivxlcdm]{1,6})\b(?=\s+\S)""",
+    RegexOption.IGNORE_CASE
+)
+
+private val TOC_TRAILING_ENTRY_REGEX = Regex(
+    """\s*(?:(?:[.\u2026·•_]\s*){4,}|(?:\.\s+){2,}\.)\s*(\d{1,5}|[ivxlcdm]{1,6})\s*$""",
+    RegexOption.IGNORE_CASE
+)
+
+private val LETTER_SPACED_SINGLE_WORD_REGEX = Regex(
+    """(?<![A-Za-z])(?:[A-Z]\s){3,}[A-Z](?![A-Za-z])"""
+)
+
+private val LETTER_SPACED_SEGMENT_REGEX = Regex(
+    """^[A-Z0-9&:/\-–—'](?:\s+[A-Z0-9&:/\-–—'])+$"""
+)
+
+private val TABLE_DELIMITER_ROW_REGEX = Regex("""^[\s|:\-]+$""")
+private val MULTI_SPACE_SPLIT_REGEX = Regex("""\s{2,}""")
+
+private val CALLOUT_PREFIX_REGEX = Regex(
+    """^\s*(?:[ℹ⚠💡📌▸★]\s*)?(Note|Tip|Warning|Caution|Important|Example|Key Takeaway|Summary|Definition|Hint|Reminder|Did You Know\?|Case Study|Exercise|Practice|Checkpoint|Rule|Theorem|Lemma|Corollary)\s*:\s*""",
+    RegexOption.IGNORE_CASE
+)
+
+private val CALLOUT_SYMBOL_REGEX = Regex("""^\s*([ℹ⚠💡📌▸★])\s+""")
+
+/**
+ * Joins letter-spaced uppercase headings such as:
+ * - "C O U R S E   M A T E R I A L" -> "COURSE MATERIAL"
+ * - "P R E F A C E" -> "PREFACE"
+ * - "C H A P T E R  1 :  I N T R O" -> "CHAPTER 1: INTRO"
+ */
+internal fun joinLetterSpacedHeadings(text: String): String {
+    if (text.length < 7) return text
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return text
+
+    // Fast path: if split by 2+ spaces/tabs yields segments of single spaced uppercase chars,
+    // preserve the word boundaries cleanly.
+    val segments = trimmed.split(MULTI_SPACE_SPLIT_REGEX)
+    if (segments.size >= 2 && segments.any { LETTER_SPACED_SEGMENT_REGEX.matches(it) }) {
+        val singleLetterSegments = segments.count { seg ->
+            seg.length == 1 && seg[0].isUpperCase()
+        }
+        val spacedSegments = segments.count { seg ->
+            LETTER_SPACED_SEGMENT_REGEX.matches(seg)
+        }
+        if (spacedSegments >= 1 && (spacedSegments + singleLetterSegments) >= segments.size / 2) {
+            return segments.joinToString(" ") { seg ->
+                if (LETTER_SPACED_SEGMENT_REGEX.matches(seg)) {
+                    seg.replace(Regex("""\s+"""), "")
+                } else {
+                    seg
+                }
+            }.replace(Regex("""\s+([:;,.!?])"""), "$1").trim()
+        }
+    }
+
+    // General path: collapse contiguous runs of >= 4 single uppercase letters separated by single spaces.
+    return LETTER_SPACED_SINGLE_WORD_REGEX.replace(trimmed) { match ->
+        match.value.replace(Regex("""\s+"""), "")
+    }.replace(Regex("""\s+([:;,.!?])"""), "$1")
+}
+
+internal fun isLetterSpacedHeadingCandidate(rawText: String, joinedText: String): Boolean {
+    if (joinedText == rawText.trim()) return false
+    if (joinedText.length < 3 || joinedText.length > 100) return false
+    val letters = joinedText.filter { it.isLetter() }
+    if (letters.length < 3) return false
+    val upperRatio = letters.count { it.isUpperCase() }.toFloat() / letters.length.toFloat()
+    val last = joinedText.last()
+    return upperRatio >= 0.8f && last !in setOf('.', '?', '!')
+}
+
+/**
+ * Cleans Table of Contents dot-leader walls (e.g., "......... 2 Chapter 1" or
+ * "Chapter 1 ........ 2 Chapter 2 ........ 15") into tidy structured lines.
+ */
+internal fun cleanTocDotLeaders(text: String): List<String> {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    if (!TOC_DOT_LEADER_REGEX.containsMatchIn(trimmed)) return listOf(trimmed)
+
+    // Handle leading dot-leader wall followed by page number and title (e.g. "......... 2 Chapter 1")
+    val leadingMatch = TOC_LEADING_DOTS_PAGE_TITLE_REGEX.matchEntire(trimmed)
+    if (leadingMatch != null) {
+        val pageNum = leadingMatch.groupValues[1]
+        val title = leadingMatch.groupValues[2].trim()
+        return if (title.isNotEmpty()) {
+            listOf("p. $pageNum — $title")
+        } else {
+            listOf("p. $pageNum")
+        }
+    }
+
+    var cleaned = trimmed
+    cleaned = TOC_MID_ENTRY_SPLIT_REGEX.replace(cleaned) { m -> " — p. ${m.groupValues[1]}\n" }
+    cleaned = TOC_TRAILING_ENTRY_REGEX.replace(cleaned) { m -> " — p. ${m.groupValues[1]}" }
+    cleaned = TOC_DOT_LEADER_REGEX.replace(cleaned, " ")
+
+    return cleaned.split('\n')
+        .map { line -> line.replace(Regex("""\s+"""), " ").trim().trim('-', '–', '—', '.') }
+        .filter { line -> line.isNotEmpty() && line.any { it.isLetterOrDigit() } }
+}
+
+/**
+ * Detects multi-row delimited tables inside text (pipe, tab, or multi-space aligned).
+ */
+internal fun detectTextTableRows(text: String): List<List<String>>? {
+    val rawLines = text.lines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !TABLE_DELIMITER_ROW_REGEX.matches(it) }
+    if (rawLines.size < 2) return null
+
+    fun splitRow(line: String): List<String>? {
+        val cells = when {
+            line.contains('|') -> line.trim('|').split('|').map { it.trim() }
+            line.contains('\t') -> line.split('\t').map { it.trim() }
+            line.contains("  ") -> line.split(MULTI_SPACE_SPLIT_REGEX).map { it.trim() }
+            else -> return null
+        }.filter { it.isNotEmpty() || line.contains('|') || line.contains('\t') }
+        return if (cells.size >= 2) cells else null
+    }
+
+    val parsed = rawLines.mapNotNull { splitRow(it) }
+    if (parsed.size < 2 || parsed.size < rawLines.size - 1) return null
+
+    val colCounts = parsed.map { it.size }
+    val minCols = colCounts.minOrNull() ?: return null
+    val maxCols = colCounts.maxOrNull() ?: return null
+    if (minCols < 2 || maxCols - minCols > 1) return null
+
+    val avgCellLen = parsed.flatten().map { it.length }.average()
+    if (avgCellLen > 120.0) return null
+
+    return parsed.map { row ->
+        if (row.size < maxCols) row + List(maxCols - row.size) { "" } else row
+    }
+}
+
+/**
+ * Returns the end offset of a detected callout label prefix (e.g., "Note:", "Warning:", "Tip:")
+ * or 0 if the text is not a callout box.
+ */
+internal fun detectCalloutPrefixLength(text: String): Int {
+    val labelMatch = CALLOUT_PREFIX_REGEX.find(text)
+    if (labelMatch != null) return labelMatch.range.last + 1
+    val symMatch = CALLOUT_SYMBOL_REGEX.find(text)
+    if (symMatch != null) return symMatch.range.last + 1
+    return 0
+}
+
+/**
+ * Groups consecutive same-baseline ExtractedPdfBlocks on a page into structured TABLE blocks
+ * when they form a consistent multi-row, multi-column grid.
+ */
+internal fun detectSpatialTables(pages: List<ExtractedPdfPage>): List<ExtractedPdfPage> {
+    if (pages.isEmpty()) return pages
+
+    fun blockText(block: ExtractedPdfBlock): String {
+        return block.runs.joinToString("") { if (it.isParagraphBreak) " " else it.text }
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    return pages.map { page ->
+        val blocks = page.blocks
+        if (blocks.size < 4) return@map page
+
+        val output = mutableListOf<ExtractedPdfBlock>()
+        var i = 0
+        while (i < blocks.size) {
+            if (blocks[i].isImageOrVector) {
+                output.add(blocks[i])
+                i++
+                continue
+            }
+
+            // Collect consecutive baseline-aligned rows starting at i.
+            val rows = mutableListOf<List<ExtractedPdfBlock>>()
+            var cursor = i
+            while (cursor < blocks.size && !blocks[cursor].isImageOrVector) {
+                val anchor = blocks[cursor]
+                val rowHeight = (anchor.bbox.y1 - anchor.bbox.y0).coerceAtLeast(8f)
+                val tolerance = maxOf(6f, rowHeight * 0.45f)
+                val row = mutableListOf(anchor)
+                var j = cursor + 1
+                while (j < blocks.size && !blocks[j].isImageOrVector) {
+                    val candidate = blocks[j]
+                    if (abs(candidate.bbox.y0 - anchor.bbox.y0) <= tolerance) {
+                        row.add(candidate)
+                        j++
+                    } else {
+                        break
+                    }
+                }
+                if (row.size >= 2) {
+                    rows.add(row.sortedBy { it.bbox.x0 })
+                    cursor = j
+                } else {
+                    break
+                }
+            }
+
+            if (rows.size >= 2) {
+                val textRows = rows.map { row -> row.map { blockText(it) } }
+                val minCols = textRows.minOf { it.size }
+                val maxCols = textRows.maxOf { it.size }
+                val avgCellLen = textRows.flatten().map { it.length }.average()
+                val nonEmptyCells = textRows.flatten().count { it.isNotEmpty() }
+
+                if (minCols >= 2 && maxCols - minCols <= 1 && avgCellLen <= 120.0 && nonEmptyCells >= 4) {
+                    val normalizedRows = textRows.map { row ->
+                        if (row.size < maxCols) row + List(maxCols - row.size) { "" } else row
+                    }
+                    val flatText = normalizedRows.joinToString("\n") { it.joinToString(" | ") }
+                    val allCells = rows.flatten()
+                    val bounds = PdfBlockBounds(
+                        x0 = allCells.minOf { it.bbox.x0 },
+                        y0 = allCells.minOf { it.bbox.y0 },
+                        x1 = allCells.maxOf { it.bbox.x1 },
+                        y1 = allCells.maxOf { it.bbox.y1 }
+                    )
+                    output.add(
+                        ExtractedPdfBlock(
+                            bbox = bounds,
+                            runs = listOf(
+                                StyledTextRun(
+                                    text = flatText,
+                                    fontSize = allCells.first().runs.firstOrNull { !it.isParagraphBreak }?.fontSize ?: 11f,
+                                    pageIndex = page.pageIndex,
+                                    tableRows = normalizedRows
+                                ),
+                                StyledTextRun(
+                                    text = "",
+                                    pageIndex = page.pageIndex,
+                                    isParagraphBreak = true
+                                )
+                            )
+                        )
+                    )
+                    i = cursor
+                    continue
+                }
+            }
+
+            output.add(blocks[i])
+            i++
+        }
+
+        page.copy(blocks = output)
+    }
+}
+
+/**
+ * Post-processes reflowed PDF blocks to:
+ * 1) Join letter-spaced uppercase headings and promote heading candidates.
+ * 2) Clean TOC dot-leader walls into tidy structured lines.
+ * 3) Preserve delimited multi-row tables as BlockType.TABLE.
+ * 4) Preserve callout boxes as BlockType.BLOCKQUOTE with bold label prefixes.
+ */
+internal fun postProcessPdfReflowBlocks(blocks: List<ReflowBlockResult>): List<ReflowBlockResult> {
+    if (blocks.isEmpty()) return blocks
+    val result = mutableListOf<ReflowBlockResult>()
+
+    for (item in blocks) {
+        val block = item.block
+        if (block.type == BlockType.TABLE || block.type == BlockType.IMAGE) {
+            result.add(item)
+            continue
+        }
+
+        val rawText = block.text
+        // 1. Delimited multi-row table preservation
+        val tableRows = detectTextTableRows(rawText)
+        if (tableRows != null) {
+            val flatText = tableRows.joinToString("\n") { it.joinToString(" | ") }
+            result.add(
+                item.copy(
+                    block = block.copy(
+                        type = BlockType.TABLE,
+                        text = flatText,
+                        spans = emptyList(),
+                        tableRows = tableRows
+                    ),
+                    isHeadingStyle = false,
+                    headingLevel = null
+                )
+            )
+            continue
+        }
+
+        // 2. TOC dot-leader wall cleanup
+        if (TOC_DOT_LEADER_REGEX.containsMatchIn(rawText)) {
+            val cleanedEntries = cleanTocDotLeaders(rawText)
+            for (entry in cleanedEntries) {
+                val joinedEntry = joinLetterSpacedHeadings(entry)
+                result.add(
+                    item.copy(
+                        block = block.copy(
+                            type = BlockType.LIST_ITEM,
+                            text = joinedEntry,
+                            spans = emptyList()
+                        ),
+                        isHeadingStyle = false,
+                        headingLevel = null
+                    )
+                )
+            }
+            continue
+        }
+
+        // 3. Letter-spaced uppercase heading joining
+        val joinedText = joinLetterSpacedHeadings(rawText)
+        val promoteToHeading = block.type == BlockType.PARAGRAPH &&
+            isLetterSpacedHeadingCandidate(rawText, joinedText)
+
+        // 4. Callout box detection
+        val calloutPrefixLen = if (!promoteToHeading && block.type == BlockType.PARAGRAPH) {
+            detectCalloutPrefixLength(joinedText)
+        } else {
+            0
+        }
+
+        when {
+            promoteToHeading -> {
+                result.add(
+                    item.copy(
+                        block = block.copy(
+                            type = BlockType.HEADING_2,
+                            text = joinedText,
+                            spans = listOf(TextSpan(0, joinedText.length, TextStyleType.BOLD))
+                        ),
+                        isHeadingStyle = true,
+                        headingLevel = 2
+                    )
+                )
+            }
+            calloutPrefixLen > 0 -> {
+                val labelEnd = calloutPrefixLen.coerceAtMost(joinedText.length)
+                val updatedSpans = buildList {
+                    if (labelEnd > 0) {
+                        add(TextSpan(0, labelEnd, TextStyleType.BOLD))
+                    }
+                    if (joinedText == rawText) {
+                        addAll(block.spans.filter { it.start >= labelEnd })
+                    }
+                }
+                result.add(
+                    item.copy(
+                        block = block.copy(
+                            type = BlockType.BLOCKQUOTE,
+                            text = joinedText,
+                            spans = updatedSpans
+                        )
+                    )
+                )
+            }
+            joinedText != rawText -> {
+                result.add(
+                    item.copy(
+                        block = block.copy(
+                            text = joinedText,
+                            spans = emptyList()
+                        )
+                    )
+                )
+            }
+            else -> result.add(item)
+        }
+    }
+
+    // Recompute monotonic startOffset across all resulting blocks.
+    var offset = 0L
+    return result.map { item ->
+        val updated = item.block.copy(startOffset = offset)
+        offset += updated.text.length + 2L
+        item.copy(block = updated)
+    }
+}
 
 internal fun filterPageNumbersAndRunningHeaders(
     pages: List<ExtractedPdfPage>
@@ -201,12 +599,15 @@ class MuPdfEngine @Inject constructor(
             }
 
             val filteredPages = filterPageNumbersAndRunningHeaders(extractedPages)
-            val runs = filteredPages.flatMap { page ->
+            val tableAwarePages = detectSpatialTables(filteredPages)
+            val runs = tableAwarePages.flatMap { page ->
                 page.blocks.flatMap { it.runs }
             }
 
             // Ensure every block keeps its non-null pdfPageIndex
-            val reflowedBlocks = ReflowEngine.mergeBrokenPdfParagraphs(ReflowEngine.reflow(runs)).map { result ->
+            val reflowedBlocks = postProcessPdfReflowBlocks(
+                ReflowEngine.mergeBrokenPdfParagraphs(ReflowEngine.reflow(runs))
+            ).map { result ->
                 if (result.block.pdfPageIndex != null) {
                     result
                 } else {
@@ -308,6 +709,8 @@ class MuPdfEngine @Inject constructor(
             private var currentBold = false
             private var currentItalic = false
             private var lineHadContent = false
+            private var prevCharRightX: Float = Float.NaN
+            private var prevCharUpper: Boolean = false
 
             private fun flushRun() {
                 if (runBuilder.isNotEmpty()) {
@@ -392,6 +795,8 @@ class MuPdfEngine @Inject constructor(
             }
 
             override fun beginLine(bbox: Rect?, wmode: Int, dir: Point?) {
+                prevCharRightX = Float.NaN
+                prevCharUpper = false
                 if (lineHadContent && runBuilder.isNotEmpty() && !runBuilder.endsWith(" ") && !runBuilder.endsWith("-")) {
                     runBuilder.append(' ')
                 }
@@ -443,6 +848,20 @@ class MuPdfEngine @Inject constructor(
                 ) {
                     flushRun()
                 }
+
+                // Preserve wider inter-word gaps inside letter-spaced uppercase headings so
+                // joinLetterSpacedHeadings keeps word boundaries intact.
+                val charIsUpper = Character.isUpperCase(c)
+                if (quad != null && !prevCharRightX.isNaN() && prevCharUpper && charIsUpper) {
+                    val gap = quad.ll_x - prevCharRightX
+                    if (gap > effectiveSize * 0.55f && !runBuilder.endsWith("  ")) {
+                        runBuilder.append(if (runBuilder.endsWith(" ")) " " else "  ")
+                    }
+                }
+                if (quad != null) {
+                    prevCharRightX = maxOf(quad.ur_x, quad.lr_x)
+                }
+                prevCharUpper = charIsUpper
 
                 currentBold = bold
                 currentItalic = italic
