@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -1388,13 +1389,15 @@ fun ReaderScreen(
                             .weight(1f)
                             .padding(horizontal = 6.dp)
                     )
-                    Text(
-                        text = "${displayedProgressPercent}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = pageColors.accent,
-                        modifier = Modifier.padding(end = 2.dp)
-                    )
+                    if (!uiState.isLoading) {
+                        Text(
+                            text = "${displayedProgressPercent}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = pageColors.accent,
+                            modifier = Modifier.padding(end = 2.dp)
+                        )
+                    }
                     if (uiState.settings.multiDocumentMode) {
                         IconButton(
                             onClick = viewModel::openDocumentSwitcher,
@@ -2616,14 +2619,18 @@ private fun ReaderBlockView(
                         targetWidthPx = 1080
                     )
                 }
+                val isDarkSurface = textColor.luminance() > 0.5f
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp),
                     shape = RoundedCornerShape(12.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, textColor.copy(alpha = 0.14f)),
-                    shadowElevation = 1.dp
+                    color = if (isDarkSurface) Color(0xFFDCDFE5) else Color.White,
+                    border = BorderStroke(
+                        1.dp,
+                        textColor.copy(alpha = if (isDarkSurface) 0.24f else 0.14f)
+                    ),
+                    shadowElevation = if (isDarkSurface) 0.dp else 1.dp
                 ) {
                     Box(
                         modifier = Modifier
@@ -2724,9 +2731,18 @@ private fun ReaderTableBlockView(
                     Row(
                         modifier = Modifier
                             .then(if (needsHorizontalScroll) Modifier else Modifier.fillMaxWidth())
+                            .height(IntrinsicSize.Min)
                             .background(if (rowIdx == 0) headerBg else Color.Transparent)
                     ) {
                         for (colIdx in 0 until maxCols) {
+                            if (colIdx > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .width(1.dp)
+                                        .background(borderColor)
+                                )
+                            }
                             val cellText = row.getOrElse(colIdx) { "" }
                             Box(
                                 modifier = Modifier
@@ -2908,11 +2924,11 @@ private fun HighlightAnnotationDialog(
                         onClick = {
                             val trimmed = selectedText.trim()
                             if (trimmed.isNotEmpty()) {
+                                onAddToDictionary(trimmed)
                                 if (useExternalDictionaryApp) {
                                     OpenDocumentsManager.suppressNextLeaveHintGlobal()
                                     ExternalLookupHelper.lookupInExternalDictionary(context, trimmed)
                                 } else {
-                                    onAddToDictionary(trimmed)
                                     Toast.makeText(
                                         context,
                                         "Added \"$trimmed\" to Dictionary",
