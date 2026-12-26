@@ -302,6 +302,9 @@ fun ReaderScreen(
     var activeReflowSelection by remember { mutableStateOf<ActiveReflowSelection?>(null) }
     var activeSelectionSelectAll by remember { mutableStateOf<(() -> Unit)?>(null) }
     var editingExistingAnnotation by remember { mutableStateOf<Annotation?>(null) }
+    var docxSelectedText by remember(uiState.document?.bookId) { mutableStateOf<String?>(null) }
+    var docxSelectionBounds by remember(uiState.document?.bookId) { mutableStateOf<Rect?>(null) }
+    var docxClearSelectionSignal by remember(uiState.document?.bookId) { mutableIntStateOf(0) }
 
     val activity = remember(context) { context.findActivity() }
     val originalWindowBrightness = remember(activity) {
@@ -432,6 +435,8 @@ fun ReaderScreen(
             reflowPanOffset = Offset.Zero
             activeReflowSelection = null
             activeSelectionSelectAll = null
+            docxSelectedText = null
+            docxSelectionBounds = null
             viewModel.dismissJumpReturn()
         }
         previousUseOriginalDocx = useOriginalDocx
@@ -523,9 +528,14 @@ fun ReaderScreen(
         activeSelectionSelectAll = null
     }
 
-    BackHandler(enabled = activeReflowSelection != null) {
+    BackHandler(enabled = activeReflowSelection != null || docxSelectedText != null) {
         activeReflowSelection = null
         activeSelectionSelectAll = null
+        if (docxSelectedText != null) {
+            docxSelectedText = null
+            docxSelectionBounds = null
+            docxClearSelectionSignal++
+        }
     }
 
     LaunchedEffect(pagerState, pages, hasRestoredPosition, bookSettings.pageFlipStyle, useOriginalPdfPages, useOriginalDocx) {
@@ -971,6 +981,7 @@ fun ReaderScreen(
                                     )
                             ) {
                                 if (useOriginalDocx) {
+                                    val clipboardManager = LocalClipboardManager.current
                                     val initialDocxFraction = remember(uiState.document?.bookId, useOriginalDocx) {
                                         val doc = uiState.document
                                         if (doc != null && doc.totalCharacterCount > 0L) {
@@ -979,15 +990,143 @@ fun ReaderScreen(
                                             (uiState.progressPercent / 100f).coerceIn(0f, 1f)
                                         }
                                     }
-                                    DocxOriginalViewer(
-                                        filePath = uiState.book?.filePath.orEmpty(),
-                                        initialProgressFraction = initialDocxFraction,
-                                        externalTargetFraction = docxExternalTargetFraction,
-                                        onExternalTargetConsumed = { docxExternalTargetFraction = null },
-                                        onProgressChanged = viewModel::onDocxProgressFractionChanged,
-                                        onTap = viewModel::toggleChrome,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                    var docxBarHeightPx by remember {
+                                        mutableFloatStateOf(with(density) { 96.dp.toPx() })
+                                    }
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        DocxOriginalViewer(
+                                            filePath = uiState.book?.filePath.orEmpty(),
+                                            initialProgressFraction = initialDocxFraction,
+                                            externalTargetFraction = docxExternalTargetFraction,
+                                            onExternalTargetConsumed = { docxExternalTargetFraction = null },
+                                            onProgressChanged = viewModel::onDocxProgressFractionChanged,
+                                            onTap = viewModel::toggleChrome,
+                                            onTextSelected = { selected, bounds ->
+                                                docxSelectedText = selected
+                                                docxSelectionBounds = bounds
+                                            },
+                                            onSelectionCleared = {
+                                                docxSelectedText = null
+                                                docxSelectionBounds = null
+                                            },
+                                            clearSelectionSignal = docxClearSelectionSignal,
+                                            pageColors = pageColors,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+
+                                        val selectedDocx = docxSelectedText
+                                        val boundsDocx = docxSelectionBounds
+                                        if (!selectedDocx.isNullOrEmpty() && boundsDocx != null) {
+                                            val gapPx = with(density) { 18.dp.toPx() }
+                                            val minTopPx = with(density) { 12.dp.toPx() }
+                                            val bottomMarginPx = with(density) { 14.dp.toPx() }
+                                            val viewH = viewportHeightPx.floatValue.coerceAtLeast(1f)
+                                            val localTop = boundsDocx.top.coerceIn(0f, viewH)
+                                            val localBottom = boundsDocx.bottom.coerceIn(localTop, viewH)
+                                            val maxBottomY = (viewH - docxBarHeightPx - bottomMarginPx)
+                                                .coerceAtLeast(minTopPx)
+                                            val aboveY = localTop - docxBarHeightPx - gapPx
+                                            val anchorY = if (aboveY >= minTopPx) {
+                                                aboveY
+                                            } else {
+                                                (localBottom + gapPx).coerceIn(minTopPx, maxBottomY)
+                                            }
+                                            val clearDocxSelection = {
+                                                docxSelectedText = null
+                                                docxSelectionBounds = null
+                                                docxClearSelectionSignal++
+                                            }
+                                            ReflowSelectionFloatingBar(
+                                                existingAnnotation = null,
+                                                onSelectColor = { color ->
+                                                    val text = selectedDocx
+                                                    clearDocxSelection()
+                                                    viewModel.saveTextHighlight(text, color)
+                                                    Toast.makeText(context, "Highlight saved", Toast.LENGTH_SHORT).show()
+                                                },
+                                                onCopy = {
+                                                    val text = selectedDocx
+                                                    clearDocxSelection()
+                                                    clipboardManager.setText(AnnotatedString(text))
+                                                    Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                                },
+                                                onNote = {
+                                                    val text = selectedDocx
+                                                    clearDocxSelection()
+                                                    val matchedBlock = uiState.flattenedBlocks.firstOrNull {
+                                                        it.block.text.contains(text)
+                                                    } ?: uiState.flattenedBlocks.firstOrNull {
+                                                        it.block.startOffset >= uiState.currentOffset
+                                                    } ?: ReaderBlockItem(
+                                                        id = -1,
+                                                        chapterIndex = uiState.document?.chapterAtOffset(uiState.currentOffset)?.orderIndex ?: 0,
+                                                        block = DocumentBlock(
+                                                            type = BlockType.PARAGRAPH,
+                                                            text = text,
+                                                            startOffset = uiState.currentOffset
+                                                        )
+                                                    )
+                                                    viewModel.onRequestHighlight(matchedBlock, initialText = text)
+                                                },
+                                                onDelete = null,
+                                                onTranslate = {
+                                                    val text = selectedDocx
+                                                    clearDocxSelection()
+                                                    viewModel.suppressNextLeaveHint()
+                                                    ExternalLookupHelper.openTranslator(
+                                                        context = context,
+                                                        baseUrl = uiState.settings.translatorBaseUrl,
+                                                        text = text
+                                                    )
+                                                },
+                                                onDictionary = {
+                                                    val text = selectedDocx
+                                                    clearDocxSelection()
+                                                    viewModel.addWord(text)
+                                                    if (uiState.settings.useExternalDictionaryApp) {
+                                                        viewModel.suppressNextLeaveHint()
+                                                        ExternalLookupHelper.lookupInExternalDictionary(context, text)
+                                                    } else {
+                                                        Toast.makeText(context, "Added to dictionary", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                onSelectAll = null,
+                                                onAllHighlights = {
+                                                    clearDocxSelection()
+                                                    isAnnotationsVisible = true
+                                                },
+                                                onWebSearch = {
+                                                    val text = selectedDocx
+                                                    clearDocxSelection()
+                                                    viewModel.suppressNextLeaveHint()
+                                                    ExternalLookupHelper.openWebSearch(context, text)
+                                                },
+                                                onShare = {
+                                                    val text = selectedDocx
+                                                    clearDocxSelection()
+                                                    viewModel.suppressNextLeaveHint()
+                                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, text)
+                                                    }
+                                                    val chooser = Intent.createChooser(sendIntent, "Share text")
+                                                    if (context !is Activity) {
+                                                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                    runCatching { context.startActivity(chooser) }
+                                                },
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .offset { IntOffset(0, anchorY.roundToInt()) }
+                                                    .padding(horizontal = 12.dp)
+                                                    .onSizeChanged { size ->
+                                                        if (size.height > 0) {
+                                                            docxBarHeightPx = size.height.toFloat()
+                                                        }
+                                                    }
+                                            )
+                                        }
+                                    }
                                 } else if (useOriginalPdfPages) {
                                     val syncedPdfInitialPage = uiState.currentPdfPageIndex
                                         .coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
@@ -3380,7 +3519,7 @@ private fun ReflowSelectionFloatingBar(
     onDelete: (() -> Unit)?,
     onTranslate: () -> Unit,
     onDictionary: () -> Unit,
-    onSelectAll: () -> Unit,
+    onSelectAll: (() -> Unit)? = null,
     onAllHighlights: () -> Unit,
     onWebSearch: () -> Unit,
     onShare: () -> Unit,
@@ -3474,12 +3613,14 @@ private fun ReflowSelectionFloatingBar(
                     label = "Dictionary",
                     onClick = onDictionary
                 )
-                ReflowBarDivider()
-                ReflowBarActionItem(
-                    icon = Icons.Rounded.SelectAll,
-                    label = "Select All",
-                    onClick = onSelectAll
-                )
+                if (onSelectAll != null) {
+                    ReflowBarDivider()
+                    ReflowBarActionItem(
+                        icon = Icons.Rounded.SelectAll,
+                        label = "Select All",
+                        onClick = onSelectAll
+                    )
+                }
                 ReflowBarDivider()
                 Box {
                     ReflowBarActionItem(
