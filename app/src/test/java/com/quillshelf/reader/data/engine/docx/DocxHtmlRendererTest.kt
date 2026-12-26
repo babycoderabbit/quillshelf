@@ -1,5 +1,6 @@
 package com.quillshelf.reader.data.engine.docx
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -96,6 +97,110 @@ class DocxHtmlRendererTest {
             assertTrue("Expected shaded cell text", html.contains("Shaded Cell"))
             assertTrue("Expected extracted image file", File(mediaDir, "img1.png").exists() || mediaDir.walkTopDown().any { it.isFile && it.name.endsWith(".png") })
             assertTrue("Expected <img tag", html.contains("<img", ignoreCase = true))
+        } finally {
+            mediaDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `renderToHtml applies TableGrid default borders and inherits tblBorders via basedOn`() {
+        val stylesXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:style w:type="table" w:styleId="BaseTable">
+                <w:name w:val="Base Table"/>
+                <w:tblPr>
+                  <w:tblBorders>
+                    <w:top w:val="single" w:sz="8" w:color="334455"/>
+                    <w:bottom w:val="none"/>
+                  </w:tblBorders>
+                </w:tblPr>
+                <w:tblStylePr w:type="firstRow">
+                  <w:tcPr>
+                    <w:shd w:fill="DDEEFF"/>
+                  </w:tcPr>
+                </w:tblStylePr>
+              </w:style>
+              <w:style w:type="table" w:styleId="TableGrid">
+                <w:name w:val="Table Grid"/>
+                <w:basedOn w:val="BaseTable"/>
+              </w:style>
+            </w:styles>
+        """.trimIndent()
+
+        val documentXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:tbl>
+                  <w:tblPr>
+                    <w:tblStyle w:val="TableGrid"/>
+                  </w:tblPr>
+                  <w:tr>
+                    <w:tc><w:p><w:r><w:t>Header A</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>Header B</w:t></w:r></w:p></w:tc>
+                  </w:tr>
+                  <w:tr>
+                    <w:tc><w:p><w:r><w:t>Cell 1</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>Cell 2</w:t></w:r></w:p></w:tc>
+                  </w:tr>
+                </w:tbl>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zip ->
+            zip.putNextEntry(ZipEntry("word/document.xml"))
+            zip.write(documentXml.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+
+            zip.putNextEntry(ZipEntry("word/styles.xml"))
+            zip.write(stylesXml.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+
+        val mediaDir = Files.createTempDirectory("quillshelf_docx_tbl_test").toFile()
+        try {
+            val html = DocxHtmlRenderer.renderToHtml(ByteArrayInputStream(baos.toByteArray()), mediaDir)
+            assertTrue("Expected inherited top border #334455", html.contains("#334455", ignoreCase = true))
+            assertTrue("Expected default grid border 1px solid #888", html.contains("1px solid #888"))
+            assertTrue("Expected explicit bottom none to suppress default border", html.contains("border-bottom:none"))
+            assertTrue("Expected inherited firstRow header shading #DDEEFF", html.contains("#DDEEFF", ignoreCase = true))
+            assertTrue("Expected left-aligned table cell CSS default", html.contains("td, th { text-align: left; vertical-align: top; }"))
+        } finally {
+            mediaDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `renderToHtml uses full-bleed viewport layout and guards 1-page progress and selection bridge`() {
+        val documentXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:p><w:r><w:t>Single page doc</w:t></w:r></w:p>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zip ->
+            zip.putNextEntry(ZipEntry("word/document.xml"))
+            zip.write(documentXml.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+
+        val mediaDir = Files.createTempDirectory("quillshelf_docx_layout_test").toFile()
+        try {
+            val html = DocxHtmlRenderer.renderToHtml(ByteArrayInputStream(baos.toByteArray()), mediaDir)
+            assertFalse("Expected no gray boxed outer background #E8EBF0", html.contains("#E8EBF0", ignoreCase = true))
+            assertFalse("Expected no card box-shadow", html.contains("box-shadow:"))
+            assertFalse("Expected no card border-radius", html.contains("border-radius: 4px"))
+            assertTrue("Expected full-width page-sheet", html.contains("width: 100%;"))
+            assertTrue("Expected 1-page scroll guard (maxScroll <= 1)", html.contains("maxScroll <= 1 || !userScrolled"))
+            assertTrue("Expected JS selection bridge", html.contains("onSelectionChanged"))
+            assertTrue("Expected JS selection clear helper", html.contains("__quillshelfClearSelection"))
         } finally {
             mediaDir.deleteRecursively()
         }
