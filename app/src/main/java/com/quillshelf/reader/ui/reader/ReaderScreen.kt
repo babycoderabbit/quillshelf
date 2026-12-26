@@ -469,7 +469,11 @@ fun ReaderScreen(
         isTransitioningMode = true
         try {
             if (doc != null && !hasRestoredPosition) {
-                val targetBlock = if (doc.format == BookFormat.PDF && uiState.currentPdfPageIndex > 0) {
+                val targetBlock = if (uiState.currentOffset > 0L && uiState.flattenedBlocks.isNotEmpty()) {
+                    uiState.flattenedBlocks.indexOfLast {
+                        it.block.startOffset <= uiState.currentOffset
+                    }.takeIf { it >= 0 } ?: uiState.initialScrollBlockIndex
+                } else if (doc.format == BookFormat.PDF && uiState.currentPdfPageIndex > 0) {
                     uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= uiState.currentPdfPageIndex }
                         .takeIf { it >= 0 }
                         ?: uiState.initialScrollBlockIndex
@@ -482,7 +486,9 @@ fun ReaderScreen(
                         verticalListState.scrollToItem(targetBlock)
                     }
                 } else if (!pagerState.isScrollInProgress) {
-                    val targetPage = if (doc.format == BookFormat.PDF && uiState.currentPdfPageIndex > 0 && uiState.flattenedBlocks.isNotEmpty()) {
+                    val targetPage = if (uiState.currentOffset > 0L) {
+                        ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
+                    } else if (doc.format == BookFormat.PDF && uiState.currentPdfPageIndex > 0 && uiState.flattenedBlocks.isNotEmpty()) {
                         ReaderPaginator.pageIndexForBlockIndex(pages, targetBlock)
                     } else {
                         ReaderPaginator.pageIndexForOffset(pages, uiState.currentOffset)
@@ -507,6 +513,16 @@ fun ReaderScreen(
                     if (uiState.flattenedBlocks.isNotEmpty() && verticalListState.firstVisibleItemIndex != targetBlock) {
                         verticalListState.scrollToItem(targetBlock)
                     }
+                    if (transitioningFromOriginalPdf && uiState.flattenedBlocks.isNotEmpty()) {
+                        val blockOffset = uiState.flattenedBlocks.getOrNull(targetBlock)?.block?.startOffset ?: 0L
+                        val mappedPage = ReaderPaginator.pageIndexForOffset(pages, blockOffset)
+                        viewModel.onVisibleBlockChanged(
+                            firstVisibleIndex = targetBlock,
+                            isAtBottom = false,
+                            pageIndex = mappedPage,
+                            totalPages = pages.size.coerceAtLeast(1)
+                        )
+                    }
                 } else if (!pagerState.isScrollInProgress) {
                     val clampedPage = (if (exactPdfBlock != null) {
                         ReaderPaginator.pageIndexForBlockIndex(pages, exactPdfBlock)
@@ -515,6 +531,18 @@ fun ReaderScreen(
                     }).coerceIn(0, pages.lastIndex)
                     if (pagerState.currentPage != clampedPage) {
                         pagerState.scrollToPage(clampedPage)
+                    }
+                    if (transitioningFromOriginalPdf) {
+                        val page = pages.getOrNull(clampedPage)
+                        if (page != null) {
+                            viewModel.onPageChanged(
+                                pageIndex = clampedPage,
+                                totalPages = pages.size,
+                                pageStartOffset = page.startOffset,
+                                isLastPage = clampedPage == pages.lastIndex,
+                                pageEndOffset = page.endOffset
+                            )
+                        }
                     }
                 }
             }
@@ -991,7 +1019,7 @@ fun ReaderScreen(
                                         }
                                     }
                                     var docxBarHeightPx by remember {
-                                        mutableFloatStateOf(with(density) { 96.dp.toPx() })
+                                        mutableFloatStateOf(with(density) { 124.dp.toPx() })
                                     }
                                     Box(modifier = Modifier.fillMaxSize()) {
                                         DocxOriginalViewer(
@@ -1017,7 +1045,8 @@ fun ReaderScreen(
                                         val selectedDocx = docxSelectedText
                                         val boundsDocx = docxSelectionBounds
                                         if (!selectedDocx.isNullOrEmpty() && boundsDocx != null) {
-                                            val gapPx = with(density) { 18.dp.toPx() }
+                                            val gapPx = with(density) { 26.dp.toPx() }
+                                            val belowGapPx = with(density) { 34.dp.toPx() }
                                             val minTopPx = with(density) { 12.dp.toPx() }
                                             val bottomMarginPx = with(density) { 14.dp.toPx() }
                                             val viewH = viewportHeightPx.floatValue.coerceAtLeast(1f)
@@ -1029,7 +1058,7 @@ fun ReaderScreen(
                                             val anchorY = if (aboveY >= minTopPx) {
                                                 aboveY
                                             } else {
-                                                (localBottom + gapPx).coerceIn(minTopPx, maxBottomY)
+                                                (localBottom + belowGapPx).coerceIn(minTopPx, maxBottomY)
                                             }
                                             val clearDocxSelection = {
                                                 docxSelectedText = null
@@ -1210,7 +1239,7 @@ fun ReaderScreen(
                                     val clipboardManager = LocalClipboardManager.current
                                     var reflowBoxTopInRoot by remember { mutableFloatStateOf(0f) }
                                     var floatingBarHeightPx by remember {
-                                        mutableFloatStateOf(with(density) { 96.dp.toPx() })
+                                        mutableFloatStateOf(with(density) { 124.dp.toPx() })
                                     }
                                     Box(
                                         modifier = Modifier
@@ -1319,7 +1348,8 @@ fun ReaderScreen(
 
                                         val selection = activeReflowSelection
                                         if (selection != null && selection.selectedText.isNotEmpty()) {
-                                            val gapPx = with(density) { 18.dp.toPx() }
+                                            val gapPx = with(density) { 26.dp.toPx() }
+                                            val belowGapPx = with(density) { 34.dp.toPx() }
                                             val minTopPx = with(density) { 12.dp.toPx() }
                                             val bottomMarginPx = with(density) { 14.dp.toPx() }
                                             val localTop = (selection.selectionBoundsInRoot.top - reflowBoxTopInRoot)
@@ -1332,7 +1362,7 @@ fun ReaderScreen(
                                             val anchorY = if (aboveY >= minTopPx) {
                                                 aboveY
                                             } else {
-                                                (localBottom + gapPx).coerceIn(minTopPx, maxBottomY)
+                                                (localBottom + belowGapPx).coerceIn(minTopPx, maxBottomY)
                                             }
                                             val clearActiveSelection = {
                                                 activeReflowSelection = null
@@ -1508,7 +1538,13 @@ fun ReaderScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                    IconButton(
+                        onClick = {
+                            viewModel.flushReadingProgress()
+                            onBack()
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
@@ -2345,7 +2381,8 @@ private fun ReaderProgressIndicatorBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp),
+                    .background(pageColors.background)
+                    .padding(top = 6.dp, bottom = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -2361,7 +2398,8 @@ private fun ReaderProgressIndicatorBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp),
+                    .background(pageColors.background)
+                    .padding(top = 6.dp, bottom = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -2644,92 +2682,224 @@ private fun ReaderBlockView(
             }
         }
 
+    val wrapWithSelectionHandles: @Composable (Modifier, @Composable () -> Unit) -> Unit = { boxMod, content ->
+        Box(modifier = boxMod) {
+            content()
+            val sel = activeSelection
+            val layout = textLayoutResult
+            val coords = textCoordinates
+            if (isThisBlockSelected && sel != null && layout != null && coords != null && coords.isAttached && block.text.isNotEmpty()) {
+                val safeStart = sel.startCharIndex.coerceIn(0, block.text.length)
+                val safeEnd = sel.endCharIndex.coerceIn(safeStart, block.text.length)
+                val startBox = layout.getBoundingBox(safeStart.coerceIn(0, (block.text.length - 1).coerceAtLeast(0)))
+                val endBox = layout.getBoundingBox((safeEnd - 1).coerceIn(0, (block.text.length - 1).coerceAtLeast(0)))
+                val densityLocal = LocalDensity.current
+                val handleTouchPx = with(densityLocal) { 36.dp.toPx() }
+                val handleVisualOffsetPx = with(densityLocal) { 2.dp.toPx() }
+
+                // Start teardrop handle (anchored at bottom-left of first selected char)
+                Box(
+                    contentAlignment = Alignment.TopEnd,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (startBox.left - handleTouchPx + handleVisualOffsetPx).roundToInt(),
+                                y = (startBox.bottom - handleVisualOffsetPx).roundToInt()
+                            )
+                        }
+                        .size(36.dp)
+                        .pointerInput(item.id, block.text, sel.endCharIndex) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = true)
+                                down.consume()
+                                val fixedEnd = sel.endCharIndex.coerceIn(1, block.text.length)
+                                var lastPos = down.position
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    if (!change.pressed) break
+                                    lastPos = change.position
+                                    val textPoint = androidx.compose.ui.geometry.Offset(
+                                        x = (startBox.left + (lastPos.x - down.position.x)).coerceIn(0f, layout.size.width.toFloat()),
+                                        y = (startBox.top + startBox.height * 0.5f + (lastPos.y - down.position.y)).coerceIn(0f, layout.size.height.toFloat())
+                                    )
+                                    val rawIdx = layout.getOffsetForPosition(textPoint).coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
+                                    val (wordStart, _) = findWordBounds(block.text, rawIdx)
+                                    val newStart = wordStart.coerceIn(0, (fixedEnd - 1).coerceAtLeast(0))
+                                    if (newStart < fixedEnd) {
+                                        val updatedBounds = computeSelectionBoundsInRoot(layout, coords, newStart, fixedEnd)
+                                        val selectAllAction: () -> Unit = {
+                                            val fullBounds = computeSelectionBoundsInRoot(layout, coords, 0, block.text.length)
+                                            latestOnSelectionChanged(item, 0, block.text.length, fullBounds) {}
+                                        }
+                                        latestOnSelectionChanged(item, newStart, fixedEnd, updatedBounds, selectAllAction)
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 2.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
+                            .background(accentColor)
+                            .border(1.5.dp, Color.White, RoundedCornerShape(topStart = 12.dp, topEnd = 2.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
+                    )
+                }
+
+                // End teardrop handle (anchored at bottom-right of last selected char)
+                Box(
+                    contentAlignment = Alignment.TopStart,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (endBox.right - handleVisualOffsetPx).roundToInt(),
+                                y = (endBox.bottom - handleVisualOffsetPx).roundToInt()
+                            )
+                        }
+                        .size(36.dp)
+                        .pointerInput(item.id, block.text, sel.startCharIndex) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = true)
+                                down.consume()
+                                val fixedStart = sel.startCharIndex.coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
+                                var lastPos = down.position
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    if (!change.pressed) break
+                                    lastPos = change.position
+                                    val textPoint = androidx.compose.ui.geometry.Offset(
+                                        x = (endBox.right + (lastPos.x - down.position.x)).coerceIn(0f, layout.size.width.toFloat()),
+                                        y = (endBox.top + endBox.height * 0.5f + (lastPos.y - down.position.y)).coerceIn(0f, layout.size.height.toFloat())
+                                    )
+                                    val rawIdx = layout.getOffsetForPosition(textPoint).coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
+                                    val (_, wordEnd) = findWordBounds(block.text, rawIdx)
+                                    val newEnd = wordEnd.coerceIn((fixedStart + 1).coerceAtMost(block.text.length), block.text.length)
+                                    if (fixedStart < newEnd) {
+                                        val updatedBounds = computeSelectionBoundsInRoot(layout, coords, fixedStart, newEnd)
+                                        val selectAllAction: () -> Unit = {
+                                            val fullBounds = computeSelectionBoundsInRoot(layout, coords, 0, block.text.length)
+                                            latestOnSelectionChanged(item, 0, block.text.length, fullBounds) {}
+                                        }
+                                        latestOnSelectionChanged(item, fixedStart, newEnd, updatedBounds, selectAllAction)
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 12.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
+                            .background(accentColor)
+                            .border(1.5.dp, Color.White, RoundedCornerShape(topStart = 2.dp, topEnd = 12.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
+                    )
+                }
+            }
+        }
+    }
+
     when (block.type) {
         BlockType.HEADING_1 -> {
             Spacer(modifier = Modifier.size(if (isBookProseMode) 14.dp else 6.dp))
-            Text(
-                text = styledText,
-                fontSize = (baseFontSizeSp * 1.45f).sp,
-                lineHeight = (baseFontSizeSp * 1.85f).sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = fontFamily,
-                color = textColor,
-                textAlign = if (isBookProseMode) TextAlign.Center else TextAlign.Start,
-                onTextLayout = { textLayoutResult = it },
-                modifier = Modifier
+            wrapWithSelectionHandles(
+                Modifier
                     .fillMaxWidth()
                     .padding(bottom = if (isBookProseMode) 10.dp else 0.dp)
-                    .then(selectableTextModifier)
-            )
+            ) {
+                Text(
+                    text = styledText,
+                    fontSize = (baseFontSizeSp * 1.45f).sp,
+                    lineHeight = (baseFontSizeSp * 1.85f).sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = fontFamily,
+                    color = textColor,
+                    textAlign = if (isBookProseMode) TextAlign.Center else TextAlign.Start,
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(selectableTextModifier)
+                )
+            }
         }
         BlockType.HEADING_2 -> {
             Spacer(modifier = Modifier.size(if (isBookProseMode) 10.dp else 4.dp))
-            Text(
-                text = styledText,
-                fontSize = (baseFontSizeSp * 1.25f).sp,
-                lineHeight = (baseFontSizeSp * 1.65f).sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = fontFamily,
-                color = textColor,
-                textAlign = if (isBookProseMode) TextAlign.Center else TextAlign.Start,
-                onTextLayout = { textLayoutResult = it },
-                modifier = Modifier
+            wrapWithSelectionHandles(
+                Modifier
                     .fillMaxWidth()
                     .padding(bottom = if (isBookProseMode) 6.dp else 0.dp)
-                    .then(selectableTextModifier)
-            )
+            ) {
+                Text(
+                    text = styledText,
+                    fontSize = (baseFontSizeSp * 1.25f).sp,
+                    lineHeight = (baseFontSizeSp * 1.65f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = fontFamily,
+                    color = textColor,
+                    textAlign = if (isBookProseMode) TextAlign.Center else TextAlign.Start,
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(selectableTextModifier)
+                )
+            }
         }
         BlockType.HEADING_3 -> {
-            Text(
-                text = styledText,
-                fontSize = (baseFontSizeSp * 1.12f).sp,
-                lineHeight = (baseFontSizeSp * 1.50f).sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = fontFamily,
-                color = textColor,
-                onTextLayout = { textLayoutResult = it },
-                modifier = selectableTextModifier
-            )
+            wrapWithSelectionHandles(Modifier.fillMaxWidth()) {
+                Text(
+                    text = styledText,
+                    fontSize = (baseFontSizeSp * 1.12f).sp,
+                    lineHeight = (baseFontSizeSp * 1.50f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = fontFamily,
+                    color = textColor,
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = selectableTextModifier
+                )
+            }
         }
         BlockType.BLOCKQUOTE -> {
-            Text(
-                text = styledText,
-                fontSize = baseFontSizeSp.sp,
-                lineHeight = (baseFontSizeSp * 1.55f).sp,
-                fontStyle = FontStyle.Italic,
-                fontFamily = fontFamily,
-                color = secondaryColor,
-                onTextLayout = { textLayoutResult = it },
-                modifier = Modifier
-                    .padding(start = 14.dp)
-                    .then(selectableTextModifier)
-            )
+            wrapWithSelectionHandles(Modifier.padding(start = 14.dp)) {
+                Text(
+                    text = styledText,
+                    fontSize = baseFontSizeSp.sp,
+                    lineHeight = (baseFontSizeSp * 1.55f).sp,
+                    fontStyle = FontStyle.Italic,
+                    fontFamily = fontFamily,
+                    color = secondaryColor,
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = selectableTextModifier
+                )
+            }
         }
         BlockType.CODE_BLOCK -> {
-            Text(
-                text = styledText,
-                fontSize = (baseFontSizeSp * 0.88f).sp,
-                lineHeight = (baseFontSizeSp * 1.35f).sp,
-                fontFamily = FontFamily.Monospace,
-                color = accentColor,
-                onTextLayout = { textLayoutResult = it },
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .then(selectableTextModifier)
-            )
+            wrapWithSelectionHandles(Modifier.padding(start = 8.dp)) {
+                Text(
+                    text = styledText,
+                    fontSize = (baseFontSizeSp * 0.88f).sp,
+                    lineHeight = (baseFontSizeSp * 1.35f).sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = accentColor,
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = selectableTextModifier
+                )
+            }
         }
         BlockType.LIST_ITEM -> {
-            Text(
-                text = styledText,
-                fontSize = baseFontSizeSp.sp,
-                lineHeight = (baseFontSizeSp * 1.55f).sp,
-                fontFamily = fontFamily,
-                color = textColor,
-                onTextLayout = { textLayoutResult = it },
-                modifier = Modifier
-                    .padding(start = 10.dp)
-                    .then(selectableTextModifier)
-            )
+            wrapWithSelectionHandles(Modifier.padding(start = 10.dp)) {
+                Text(
+                    text = styledText,
+                    fontSize = baseFontSizeSp.sp,
+                    lineHeight = (baseFontSizeSp * 1.55f).sp,
+                    fontFamily = fontFamily,
+                    color = textColor,
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = selectableTextModifier
+                )
+            }
         }
         BlockType.TABLE -> {
             ReaderTableBlockView(
@@ -2807,25 +2977,27 @@ private fun ReaderBlockView(
         }
         BlockType.PARAGRAPH -> {
             val useBookStyle = isBookProseMode && block.text.length > 24
-            Text(
-                text = styledText,
-                style = TextStyle(
-                    fontSize = baseFontSizeSp.sp,
-                    lineHeight = (baseFontSizeSp * 1.60f).sp,
-                    fontFamily = fontFamily,
-                    color = textColor,
-                    textAlign = if (useBookStyle) TextAlign.Justify else TextAlign.Start,
-                    hyphens = if (useBookStyle) Hyphens.Auto else Hyphens.None,
-                    lineBreak = if (useBookStyle) LineBreak.Paragraph else LineBreak.Simple,
-                    textIndent = if (useBookStyle && !isChapterOpening) {
-                        TextIndent(firstLine = (baseFontSizeSp * 1.35f).sp)
-                    } else {
-                        TextIndent.None
-                    }
-                ),
-                onTextLayout = { textLayoutResult = it },
-                modifier = selectableTextModifier
-            )
+            wrapWithSelectionHandles(Modifier.fillMaxWidth()) {
+                Text(
+                    text = styledText,
+                    style = TextStyle(
+                        fontSize = baseFontSizeSp.sp,
+                        lineHeight = (baseFontSizeSp * 1.60f).sp,
+                        fontFamily = fontFamily,
+                        color = textColor,
+                        textAlign = if (useBookStyle) TextAlign.Justify else TextAlign.Start,
+                        hyphens = if (useBookStyle) Hyphens.Auto else Hyphens.None,
+                        lineBreak = if (useBookStyle) LineBreak.Paragraph else LineBreak.Simple,
+                        textIndent = if (useBookStyle && !isChapterOpening) {
+                            TextIndent(firstLine = (baseFontSizeSp * 1.35f).sp)
+                        } else {
+                            TextIndent.None
+                        }
+                    ),
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = selectableTextModifier
+                )
+            }
         }
     }
 }

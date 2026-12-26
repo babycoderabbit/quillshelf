@@ -696,6 +696,7 @@ class ReaderViewModel @Inject constructor(
     fun setReflowEnabled(enabled: Boolean) {
         val state = _uiState.value
         val doc = state.document
+        flushReadingProgress()
         _uiState.update {
             it.copy(
                 jumpReturnPage = null,
@@ -740,6 +741,7 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun setDocxReflowEnabled(enabled: Boolean) {
+        flushReadingProgress()
         _uiState.update {
             it.copy(
                 jumpReturnPage = null,
@@ -1220,8 +1222,37 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun flushReadingProgress() {
+        savePositionJob?.cancel()
+        savePositionJob = null
+        val state = _uiState.value
+        val doc = state.document ?: return
+        val isPdf = doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF
+        val isScannedPdf = isPdf && doc.pdfPageCount > 0 && doc.totalCharacterCount < 100L
+        val persistOffset = if (isScannedPdf) {
+            state.currentPdfPageIndex.toLong()
+        } else {
+            state.currentOffset
+        }
+        val persistTotal = if (isScannedPdf) {
+            (doc.pdfPageCount - 1).coerceAtLeast(1).toLong()
+        } else {
+            doc.totalCharacterCount
+        }
+        val persistFraction = (state.progressPercent.coerceIn(0, 100) / 100f)
+        applicationScope.launch {
+            persistReadingProgress(
+                characterOffset = persistOffset,
+                totalCharacterCount = persistTotal,
+                percentageFraction = persistFraction,
+                pdfPageIndex = if (isPdf) state.currentPdfPageIndex else null
+            )
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        flushReadingProgress()
         flushReadingSession()
     }
 }

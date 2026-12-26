@@ -458,6 +458,20 @@ fun QuillshelfNavHost() {
             NavHost(
                 navController = navController,
                 startDestination = TopLevelTab.LIBRARY.route,
+                exitTransition = {
+                    if (targetState.destination.route?.startsWith("reader/") == true) {
+                        ExitTransition.None
+                    } else {
+                        androidx.compose.animation.fadeOut()
+                    }
+                },
+                popEnterTransition = {
+                    if (initialState.destination.route?.startsWith("reader/") == true) {
+                        EnterTransition.None
+                    } else {
+                        androidx.compose.animation.fadeIn()
+                    }
+                },
                 modifier = Modifier.fillMaxSize()
             ) {
                 composable(TopLevelTab.LIBRARY.route) {
