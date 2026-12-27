@@ -35,9 +35,12 @@ import com.quillshelf.reader.domain.model.ScanStatus
 import com.quillshelf.reader.domain.model.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -64,6 +67,7 @@ data class SettingsUiState(
     val dictionaryWordCount: Int = 0,
     val isBackupInProgress: Boolean = false,
     val backupStatusMessage: String? = null,
+    val backupStatusIsError: Boolean = false,
     val translatorUrlError: String? = null,
     val readingStats: ReadingStats = ReadingStats(),
     val completedBooksCount: Int = 0
@@ -90,8 +94,11 @@ class SettingsViewModel @Inject constructor(
     private val updateError = MutableStateFlow<String?>(null)
     private val isBackupInProgress = MutableStateFlow(false)
     private val backupStatusMessage = MutableStateFlow<String?>(null)
+    private val backupStatusIsError = MutableStateFlow(false)
     private val translatorUrlError = MutableStateFlow<String?>(null)
     private val permissionRefreshTrigger = MutableStateFlow(0)
+    private val _uiEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val uiEvents: SharedFlow<String> = _uiEvents.asSharedFlow()
 
     private val effectivePermissionFlow = combine(
         libraryRootRepository.libraryRootUri,
@@ -143,10 +150,11 @@ class SettingsViewModel @Inject constructor(
     private val backupAndErrorFlow = combine(
         isBackupInProgress,
         backupStatusMessage,
+        backupStatusIsError,
         updateError,
         translatorUrlError
-    ) { backupBusy, backupMsg, err, urlErr ->
-        BackupAndErrorSnapshot(backupBusy, backupMsg, err, urlErr)
+    ) { backupBusy, backupMsg, backupIsErr, err, urlErr ->
+        BackupAndErrorSnapshot(backupBusy, backupMsg, backupIsErr, err, urlErr)
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
@@ -173,6 +181,7 @@ class SettingsViewModel @Inject constructor(
             dictionaryWordCount = dictStats.wordCount,
             isBackupInProgress = backupErr.isBackupInProgress,
             backupStatusMessage = backupErr.backupStatusMessage,
+            backupStatusIsError = backupErr.backupStatusIsError,
             translatorUrlError = backupErr.translatorUrlError,
             readingStats = dictStats.readingStats,
             completedBooksCount = dictStats.completedBooksCount
@@ -234,7 +243,8 @@ class SettingsViewModel @Inject constructor(
         val trimmed = pattern.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val updated = uiState.value.settings.scanExclusions + trimmed
+            val current = readerPreferencesDataStore.settings.first()
+            val updated = current.scanExclusions + trimmed
             readerPreferencesDataStore.setScanExclusions(updated)
             if (uiState.value.hasValidPermission) {
                 libraryRootRepository.triggerManualScan()
@@ -244,7 +254,8 @@ class SettingsViewModel @Inject constructor(
 
     fun removeScanExclusion(pattern: String) {
         viewModelScope.launch {
-            val updated = uiState.value.settings.scanExclusions - pattern
+            val current = readerPreferencesDataStore.settings.first()
+            val updated = current.scanExclusions - pattern
             readerPreferencesDataStore.setScanExclusions(updated)
             if (uiState.value.hasValidPermission) {
                 libraryRootRepository.triggerManualScan()
@@ -291,11 +302,12 @@ class SettingsViewModel @Inject constructor(
     // Section 2: Backup & Restore
     fun setAutoBackupEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            val currentFrequency = readerPreferencesDataStore.settings.first().backupFrequency
             readerPreferencesDataStore.setAutoBackupEnabled(enabled)
             if (enabled) {
                 AutoBackupWorker.schedule(
                     context = context,
-                    frequency = uiState.value.settings.backupFrequency,
+                    frequency = currentFrequency,
                     policy = ExistingPeriodicWorkPolicy.UPDATE
                 )
             } else {
@@ -313,6 +325,7 @@ class SettingsViewModel @Inject constructor(
                     context.contentResolver.takePersistableUriPermission(uri, flags)
                 }
                 if (taken.isFailure) {
+                    backupStatusIsError.value = true
                     backupStatusMessage.value =
                         "Could not persist backup folder permission: ${taken.exceptionOrNull()?.message ?: "Permission denied"}"
                     return@launch
@@ -326,6 +339,7 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
                 readerPreferencesDataStore.setBackupFolderUri(uri.toString())
+                backupStatusIsError.value = false
                 backupStatusMessage.value = "Backup folder updated"
             } else {
                 if (!previousUriRaw.isNullOrBlank()) {
@@ -337,6 +351,7 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
                 readerPreferencesDataStore.setBackupFolderUri(null)
+                backupStatusIsError.value = false
                 backupStatusMessage.value = "Using app private storage for backups"
             }
         }
@@ -344,8 +359,9 @@ class SettingsViewModel @Inject constructor(
 
     fun setBackupFrequency(frequency: BackupFrequency) {
         viewModelScope.launch {
+            val autoBackupEnabled = readerPreferencesDataStore.settings.first().autoBackupEnabled
             readerPreferencesDataStore.setBackupFrequency(frequency)
-            if (uiState.value.settings.autoBackupEnabled) {
+            if (autoBackupEnabled) {
                 AutoBackupWorker.schedule(
                     context = context,
                     frequency = frequency,
@@ -359,18 +375,30 @@ class SettingsViewModel @Inject constructor(
         if (uri == null || isBackupInProgress.value) return
         viewModelScope.launch {
             isBackupInProgress.value = true
+            backupStatusIsError.value = false
             backupStatusMessage.value = "Creating backup..."
-            runCatching {
-                backupManager.createAutoBackup()
+            val exported = runCatching {
                 backupManager.exportBackupToUri(uri)
-            }.onSuccess { exported ->
-                backupStatusMessage.value = if (exported) {
-                    "Backup saved successfully"
-                } else {
-                    "Failed to export backup to selected file"
-                }
-            }.onFailure { throwable ->
+            }.getOrElse { throwable ->
+                backupStatusIsError.value = true
                 backupStatusMessage.value = "Backup failed: ${throwable.message ?: "Unknown error"}"
+                isBackupInProgress.value = false
+                return@launch
+            }
+            if (!exported) {
+                backupStatusIsError.value = true
+                backupStatusMessage.value = "Failed to export backup to selected file"
+                isBackupInProgress.value = false
+                return@launch
+            }
+            val autoBackupResult = runCatching { backupManager.createAutoBackup() }
+            if (autoBackupResult.isFailure) {
+                backupStatusIsError.value = true
+                backupStatusMessage.value = autoBackupResult.exceptionOrNull()?.message
+                    ?: "Backup exported, but auto-backup folder update failed"
+            } else {
+                backupStatusIsError.value = false
+                backupStatusMessage.value = "Backup saved successfully"
             }
             isBackupInProgress.value = false
         }
@@ -380,16 +408,20 @@ class SettingsViewModel @Inject constructor(
         if (uri == null || isBackupInProgress.value) return
         viewModelScope.launch {
             isBackupInProgress.value = true
+            backupStatusIsError.value = false
             backupStatusMessage.value = "Importing backup..."
             runCatching {
                 backupManager.importBackupFromUri(uri)
             }.onSuccess { restoredCount ->
-                backupStatusMessage.value = if (restoredCount < 0) {
-                    "Invalid or unreadable backup file"
+                if (restoredCount < 0) {
+                    backupStatusIsError.value = true
+                    backupStatusMessage.value = "Invalid or unreadable backup file"
                 } else {
-                    "Restored $restoredCount item(s) from backup"
+                    backupStatusIsError.value = false
+                    backupStatusMessage.value = "Restored $restoredCount item(s) from backup"
                 }
             }.onFailure { throwable ->
+                backupStatusIsError.value = true
                 backupStatusMessage.value = "Import failed: ${throwable.message ?: "Unknown error"}"
             }
             isBackupInProgress.value = false
@@ -435,18 +467,24 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun applyFlippingDefaultsToAllBooks() {
-        val current = uiState.value.settings
-        val flipStyle = if (current.defaultVerticalFlip) {
-            PageFlipStyle.VERTICAL.name
-        } else {
-            PageFlipStyle.HORIZONTAL.name
-        }
         viewModelScope.launch {
-            bookReaderSettingsDao.applyFlippingDefaultsToAll(
-                pageFlipStyle = flipStyle,
-                volumeButtonsFlip = current.defaultVolumeButtonsFlip,
-                progressIndicatorMode = current.defaultProgressIndicatorMode.name
-            )
+            val current = readerPreferencesDataStore.settings.first()
+            val flipStyle = if (current.defaultVerticalFlip) {
+                PageFlipStyle.VERTICAL.name
+            } else {
+                PageFlipStyle.HORIZONTAL.name
+            }
+            runCatching {
+                bookReaderSettingsDao.applyFlippingDefaultsToAll(
+                    pageFlipStyle = flipStyle,
+                    volumeButtonsFlip = current.defaultVolumeButtonsFlip,
+                    progressIndicatorMode = current.defaultProgressIndicatorMode.name
+                )
+            }.onSuccess {
+                _uiEvents.tryEmit("Applied flipping & indicator defaults to all books")
+            }.onFailure { throwable ->
+                _uiEvents.tryEmit("Failed to apply defaults: ${throwable.message ?: "Unknown error"}")
+            }
         }
     }
 
@@ -615,6 +653,7 @@ class SettingsViewModel @Inject constructor(
     private data class BackupAndErrorSnapshot(
         val isBackupInProgress: Boolean,
         val backupStatusMessage: String?,
+        val backupStatusIsError: Boolean,
         val updateError: String?,
         val translatorUrlError: String?
     )

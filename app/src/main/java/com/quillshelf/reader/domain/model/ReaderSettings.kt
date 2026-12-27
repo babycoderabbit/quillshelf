@@ -31,7 +31,7 @@ enum class AccentPreset(
 ) {
     OCEAN(0xFF1D3557, 0xFF8AB4F8, "Deep Navy"),
     SAGE(0xFF2D6A4F, 0xFF8FBFA3, "Sage"),
-    TERRACOTTA(0xFFC85A32, 0xFFF2A65A, "Terracotta"),
+    TERRACOTTA(0xFFB54B24, 0xFFF2A65A, "Terracotta"),
     AMBER(0xFFB45309, 0xFFFBBF24, "Amber"),
     PLUM(0xFF6B4C8A, 0xFFD4B5FF, "Plum"),
     CRIMSON(0xFF9B2226, 0xFFF28482, "Crimson"),

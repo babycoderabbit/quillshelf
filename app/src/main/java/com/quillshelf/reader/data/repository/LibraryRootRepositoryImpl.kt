@@ -75,6 +75,8 @@ class LibraryRootRepositoryImpl @Inject constructor(
     override suspend fun startObservingFolderChanges() {
         val autoStartScan = readerPreferencesDataStore.settings.first().autoStartScan
         if (!autoStartScan) {
+            folderObserver.stopObserving()
+            scanScheduler.cancelObserverScan()
             scanScheduler.cancelPeriodicBackgroundScan()
             return
         }

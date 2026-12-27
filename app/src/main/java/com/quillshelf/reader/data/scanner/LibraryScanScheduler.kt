@@ -61,6 +61,10 @@ class LibraryScanScheduler @Inject constructor(
         workManager.cancelUniqueWork(PERIODIC_SCAN_WORK_NAME)
     }
 
+    fun cancelObserverScan() {
+        workManager.cancelUniqueWork(OBSERVER_SCAN_WORK_NAME)
+    }
+
     fun scheduleContentObserverScan(treeUriString: String) {
         val childrenUri = safLibraryManager.buildChildrenUri(treeUriString) ?: return
         val constraints = Constraints.Builder()

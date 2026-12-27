@@ -2,6 +2,9 @@ package com.quillshelf.reader.data.update
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.quillshelf.reader.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -46,6 +49,23 @@ class ApkUpdateDownloader @Inject constructor(
         apkUrl: String,
         onProgress: (Float) -> Unit
     ) {
+        if (!apkUrl.startsWith("https://", ignoreCase = true)) {
+            throw IllegalArgumentException("Update URL must use HTTPS.")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(settingsIntent)
+            throw IllegalStateException(
+                "Allow installing unknown apps for Quillshelf, then try updating again."
+            )
+        }
         if (!isDownloading.compareAndSet(false, true)) {
             return
         }

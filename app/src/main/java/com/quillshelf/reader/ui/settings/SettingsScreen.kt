@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +68,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -135,10 +143,19 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
 
+    var resumeTick by remember { mutableStateOf(0) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.uiEvents.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPermissionState()
+                resumeTick++
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -245,7 +262,9 @@ fun SettingsScreen(
                             color = glassColors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { heading() }
                         )
                     }
                 }
@@ -275,6 +294,7 @@ fun SettingsScreen(
                                 FileScanSettingsPanel(
                                     uiState = uiState,
                                     viewModel = viewModel,
+                                    resumeTick = resumeTick,
                                     onScanEntirePhone = ::onScanEntirePhoneClick,
                                     onAllowAllFilesAccess = {
                                         allFilesAccessLauncher.launch(createAllFilesAccessIntent(context))
@@ -343,6 +363,7 @@ fun SettingsScreen(
                             FileScanSettingsPanel(
                                 uiState = uiState,
                                 viewModel = viewModel,
+                                resumeTick = resumeTick,
                                 onScanEntirePhone = ::onScanEntirePhoneClick,
                                 onAllowAllFilesAccess = {
                                     allFilesAccessLauncher.launch(createAllFilesAccessIntent(context))
@@ -531,7 +552,8 @@ private fun CollapsibleSettingsSection(
                         fontWeight = FontWeight.SemiBold,
                         color = glassColors.textPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() }
                     )
                     if (!expanded) {
                         Text(
@@ -565,7 +587,16 @@ private fun SettingsSwitchRow(
 ) {
     val glassColors = LocalGlassColors.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -585,7 +616,7 @@ private fun SettingsSwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = null
         )
     }
 }
@@ -606,7 +637,8 @@ private fun TextSettingsPanel(
                 text = LocalAppStrings.current.sectionText,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
 
             Column {
@@ -635,7 +667,7 @@ private fun TextSettingsPanel(
 
             SettingsSwitchRow(
                 title = "Reflow PDF Text",
-                subtitle = "Adapt PDF paragraphs to screen width (off = original pages; DOCX always reflows)",
+                subtitle = "Adapt PDF paragraphs to screen width (off = original pages; DOCX defaults to original layout)",
                 checked = uiState.settings.reflowEnabled,
                 onCheckedChange = viewModel::setReflowEnabled
             )
@@ -679,7 +711,8 @@ private fun AppearanceSettingsPanel(
                 text = LocalAppStrings.current.sectionAppearance,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -723,6 +756,11 @@ private fun AppearanceSettingsPanel(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
+                                .semantics {
+                                    contentDescription = preset.label
+                                    role = Role.RadioButton
+                                    selected = isSelected
+                                }
                                 .clickable { viewModel.setAccentPreset(preset) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -743,7 +781,7 @@ private fun AppearanceSettingsPanel(
                                 if (isSelected) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
-                                        contentDescription = "${preset.label} selected",
+                                        contentDescription = null,
                                         tint = if (glassColors.isDark) Color(0xFF111317) else Color.White,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -762,6 +800,7 @@ private fun AppearanceSettingsPanel(
 private fun FileScanSettingsPanel(
     uiState: SettingsUiState,
     viewModel: SettingsViewModel,
+    resumeTick: Int,
     onScanEntirePhone: () -> Unit,
     onAllowAllFilesAccess: () -> Unit,
     onChangeFolder: () -> Unit,
@@ -788,7 +827,7 @@ private fun FileScanSettingsPanel(
         }
     }
 
-    val lastScannedLabel = remember(uiState.lastScanTimestamp) {
+    val lastScannedLabel = remember(uiState.lastScanTimestamp, resumeTick) {
         val ts = uiState.lastScanTimestamp ?: return@remember null
         val diffMinutes = ((System.currentTimeMillis() - ts) / 60_000L).coerceAtLeast(0L)
         when {
@@ -809,7 +848,8 @@ private fun FileScanSettingsPanel(
                 text = LocalAppStrings.current.sectionFileScan,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
 
             SettingsSwitchRow(
@@ -1024,7 +1064,8 @@ private fun BackupRestoreSettingsPanel(
                 text = LocalAppStrings.current.sectionBackupRestore,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
 
             SettingsSwitchRow(
@@ -1135,10 +1176,7 @@ private fun BackupRestoreSettingsPanel(
                 Text(
                     text = status,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (
-                        status.contains("failed", ignoreCase = true) ||
-                        status.contains("invalid", ignoreCase = true)
-                    ) {
+                    color = if (uiState.backupStatusIsError) {
                         MaterialTheme.colorScheme.error
                     } else {
                         glassColors.secondaryTint
@@ -1166,7 +1204,8 @@ private fun ReadingFeaturesPanel(
                 text = LocalAppStrings.current.sectionReading,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
 
             SettingsSwitchRow(
@@ -1248,7 +1287,8 @@ private fun FlippingAndIndicatorSettingsPanel(
                     text = LocalAppStrings.current.sectionFlipping,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = glassColors.textPrimary
+                    color = glassColors.textPrimary,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = "App-wide defaults for new books",
@@ -1307,14 +1347,7 @@ private fun FlippingAndIndicatorSettingsPanel(
             }
 
             OutlinedButton(
-                onClick = {
-                    viewModel.applyFlippingDefaultsToAllBooks()
-                    Toast.makeText(
-                        context,
-                        "Applied flipping & indicator defaults to all books",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                },
+                onClick = { viewModel.applyFlippingDefaultsToAllBooks() },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp)
             ) {
@@ -1358,7 +1391,8 @@ private fun TranslatorDictionarySettingsPanel(
                 text = LocalAppStrings.current.sectionLookup,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1395,7 +1429,7 @@ private fun TranslatorDictionarySettingsPanel(
                             placeholder = {
                                 Text(
                                     text = "https://translate.example/?q=",
-                                    color = glassColors.textSecondary.copy(alpha = 0.7f),
+                                    color = glassColors.textSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1518,7 +1552,8 @@ private fun FullScreenSettingsPanel(
                 text = LocalAppStrings.current.sectionFullScreen,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
             SettingsSwitchRow(
                 title = "Hide status & navigation bars while reading",
@@ -1546,7 +1581,8 @@ private fun MultiDocumentSettingsPanel(
                 text = LocalAppStrings.current.sectionMultiDocument,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
             SettingsSwitchRow(
                 title = "In-app multi-document switcher",
@@ -1584,7 +1620,8 @@ private fun ScreenOnTimerSettingsPanel(
                 text = LocalAppStrings.current.sectionScreenOn,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
             Text(
                 text = "Extra screen-on duration added on top of the device's system screen timeout while reading. Resets whenever you touch the page.",
@@ -1625,7 +1662,8 @@ private fun OtherSettingsPanel(
                 text = LocalAppStrings.current.sectionOther,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1752,7 +1790,8 @@ private fun AppUpdatesPanel(
                 text = LocalAppStrings.current.appUpdates,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
 
             Row(
