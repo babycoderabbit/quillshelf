@@ -36,11 +36,15 @@ class StatsViewModel @Inject constructor(
         bookRepository.observeAllBooks(),
         readingProgressRepository.observeAllProgress()
     ) { stats, books, progressList ->
+        val progressByBookId = progressList.associateBy { it.bookId }
+        val booksWithProgress = books.map { book ->
+            BookWithProgress(book = book, progress = progressByBookId[book.id])
+        }
         val booksById = books.associateBy { it.id }
         val activeProgress = progressList.filter { it.bookId in booksById }
 
-        val started = activeProgress.count { it.percentageComplete > 0f }
-        val completed = activeProgress.count { it.percentageComplete >= 0.99f }
+        val started = booksWithProgress.count { it.isStarted }
+        val completed = booksWithProgress.count { it.isCompleted }
         val formatCounts = books.groupingBy { it.format }.eachCount()
         val recent = activeProgress.mapNotNull { progress ->
             booksById[progress.bookId]?.let { book ->

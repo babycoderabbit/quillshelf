@@ -24,8 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
@@ -34,7 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -107,10 +113,11 @@ fun FoldersScreen(
                                 text = appStrings.drawerFolders,
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = glassColors.textPrimary
+                                color = glassColors.textPrimary,
+                                modifier = Modifier.semantics { heading() }
                             )
                             Text(
-                                text = "${uiState.folders.size} folders",
+                                text = if (uiState.folders.size == 1) "1 folder" else "${uiState.folders.size} folders",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = glassColors.textSecondary
                             )
@@ -128,19 +135,34 @@ fun FoldersScreen(
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
                                     text = "No folders found",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = glassColors.textPrimary
+                                    color = glassColors.textPrimary,
+                                    textAlign = TextAlign.Center
                                 )
                                 Text(
                                     text = "Indexed books will be grouped by their device directory here.",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = glassColors.textSecondary
+                                    color = glassColors.textSecondary,
+                                    textAlign = TextAlign.Center
                                 )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = viewModel::onRescanRequested,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = glassColors.primaryAccent
+                                        )
+                                    ) {
+                                        Text("Rescan", maxLines = 1, softWrap = false)
+                                    }
+                                    OutlinedButton(onClick = onOpenDrawer) {
+                                        Text("Browse", maxLines = 1, softWrap = false)
+                                    }
+                                }
                             }
                         }
                     }
@@ -191,7 +213,7 @@ fun FoldersScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = folder.path,
+                                        text = folder.displayPath,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = glassColors.textSecondary,
                                         maxLines = 2,
@@ -274,7 +296,7 @@ fun FoldersScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = selectedFolder.path,
+                                        text = selectedFolder.displayPath,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = glassColors.textSecondary,
                                         maxLines = 1,

@@ -49,6 +49,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,8 +70,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,12 +102,12 @@ import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 
-private enum class LibrarySubTab(val label: String) {
-    ALL("All"),
-    READING("Reading"),
-    TO_READ("To Read"),
-    FINISHED("Finished"),
-    COLLECTIONS("Collections")
+private enum class LibrarySubTab {
+    ALL,
+    READING,
+    TO_READ,
+    FINISHED,
+    COLLECTIONS
 }
 
 @Composable
@@ -120,6 +127,14 @@ fun LibraryScreen(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         viewModel.onAllFilesAccessResult()
+    }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.setLibraryRoot(uri)
+        }
     }
 
     fun launchAllFilesAccessSettings() {
@@ -146,20 +161,29 @@ fun LibraryScreen(
 
     var sawScanning by rememberSaveable { mutableStateOf(false) }
     var lastAnnouncedScanTs by rememberSaveable { mutableStateOf(0L) }
+    var dismissedScanErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(uiState.scanStatus) {
         when (val status = uiState.scanStatus) {
-            ScanStatus.Scanning -> sawScanning = true
+            ScanStatus.Scanning -> {
+                sawScanning = true
+                dismissedScanErrorMessage = null
+            }
             is ScanStatus.Success -> {
+                dismissedScanErrorMessage = null
                 if (sawScanning && status.timestamp > lastAnnouncedScanTs) {
                     lastAnnouncedScanTs = status.timestamp
                     sawScanning = false
                     val msg = if (status.addedCount > 0) {
-                        "Found ${status.addedCount} new book(s)"
+                        if (status.addedCount == 1) "Found 1 new book" else "Found ${status.addedCount} new books"
                     } else {
-                        "Library is up to date (${status.totalCount} books)"
+                        val totalLabel = if (status.totalCount == 1) "1 book" else "${status.totalCount} books"
+                        "Library is up to date ($totalLabel)"
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
+            }
+            is ScanStatus.Error -> {
+                sawScanning = false
             }
             else -> Unit
         }
@@ -175,17 +199,16 @@ fun LibraryScreen(
         val displayedBooks = remember(allVisibleBooks, selectedSubTab) {
             when (selectedSubTab) {
                 LibrarySubTab.ALL, LibrarySubTab.COLLECTIONS -> allVisibleBooks
-                LibrarySubTab.READING -> allVisibleBooks.filter { item ->
-                    val pct = item.progress?.percentageComplete ?: 0f
-                    !item.book.haveRead &&
-                        pct < 0.995f &&
-                        ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
-                }
+                LibrarySubTab.READING -> allVisibleBooks.filter { it.isInProgress }
                 LibrarySubTab.TO_READ -> allVisibleBooks.filter { it.book.toRead }
-                LibrarySubTab.FINISHED -> allVisibleBooks.filter { item ->
-                    item.book.haveRead || (item.progress?.percentageComplete ?: 0f) >= 0.995f
-                }
+                LibrarySubTab.FINISHED -> allVisibleBooks.filter { it.isCompleted }
             }
+        }
+
+        val readingNowBooks = remember(allVisibleBooks) {
+            allVisibleBooks
+                .filter { it.isInProgress }
+                .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
         }
 
         val inProgressIds = remember(displayedBooks) {
@@ -216,7 +239,9 @@ fun LibraryScreen(
                         actionsController.SelectionTopBar()
                     } else {
                         LibraryHeader(
-                            totalBooks = allVisibleBooks.size,
+                            visibleBooks = allVisibleBooks.size,
+                            totalLibraryBooks = uiState.books.size,
+                            isFiltered = uiState.searchQuery.isNotBlank(),
                             dailyMinutes = uiState.readingStats.dailyReadingMinutes,
                             scanStatus = uiState.scanStatus,
                             hasPermission = uiState.hasValidPermission,
@@ -234,6 +259,17 @@ fun LibraryScreen(
                                 .clip(RoundedCornerShape(999.dp)),
                             color = LocalGlassColors.current.primaryAccent,
                             trackColor = LocalGlassColors.current.primaryAccent.copy(alpha = 0.14f)
+                        )
+                    }
+                    val activeScanError = (uiState.scanStatus as? ScanStatus.Error)?.message
+                    if (activeScanError != null && activeScanError != dismissedScanErrorMessage && uiState.books.isNotEmpty()) {
+                        ScanErrorBanner(
+                            message = activeScanError,
+                            onRetry = {
+                                dismissedScanErrorMessage = null
+                                viewModel.onRescanRequested()
+                            },
+                            onDismiss = { dismissedScanErrorMessage = activeScanError }
                         )
                     }
                     AnimatedVisibility(
@@ -261,14 +297,6 @@ fun LibraryScreen(
                         }
                     )
 
-                    val readingNowBooks = allVisibleBooks
-                        .filter { item ->
-                            val pct = item.progress?.percentageComplete ?: 0f
-                            !item.book.haveRead &&
-                                pct < 0.995f &&
-                                ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
-                        }
-                        .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
                     if (selectedSubTab == LibrarySubTab.ALL && readingNowBooks.isNotEmpty()) {
                         PinnedReadingNowStrip(
                             books = readingNowBooks,
@@ -278,6 +306,7 @@ fun LibraryScreen(
 
                     LibraryUtilityRow(
                         count = displayedBooks.size,
+                        totalCount = if (uiState.searchQuery.isNotBlank()) uiState.books.size else null,
                         layoutMode = uiState.layoutMode,
                         onToggleLayoutMode = viewModel::toggleLayoutMode
                     )
@@ -289,17 +318,26 @@ fun LibraryScreen(
                         title = "Access Device Books",
                         subtitle = "Grant 'All files access' so Quillshelf can automatically find all PDF, EPUB, MOBI, Markdown, TXT, and DOCX books across your phone and SD card.",
                         actionLabel = "Allow All Files Access",
-                        onAction = { launchAllFilesAccessSettings() }
+                        onAction = { launchAllFilesAccessSettings() },
+                        secondaryActionLabel = "Choose folder instead",
+                        onSecondaryAction = { folderPickerLauncher.launch(null) }
                     )
                 } else if (uiState.books.isEmpty()) {
+                    val scanError = (uiState.scanStatus as? ScanStatus.Error)?.message
                     EmptyLibraryGlassCard(
-                        title = if (uiState.scanStatus is ScanStatus.Scanning) {
-                            if (isFullDeviceMode) "Scanning device for books..." else "Scanning library folder..."
-                        } else {
-                            "No supported books found"
+                        title = when {
+                            uiState.scanStatus is ScanStatus.Scanning -> {
+                                if (isFullDeviceMode) "Scanning device for books..." else "Scanning library folder..."
+                            }
+                            scanError != null -> "Scan failed"
+                            else -> "No supported books found"
                         },
-                        subtitle = "Supported formats: .pdf, .epub, .mobi, .md, .txt, .docx",
-                        actionLabel = if (isFullDeviceMode) "Rescan Device" else "Rescan Folder",
+                        subtitle = scanError ?: "Supported formats: .pdf, .epub, .mobi, .md, .txt, .docx",
+                        actionLabel = when {
+                            scanError != null -> "Retry"
+                            isFullDeviceMode -> "Rescan Device"
+                            else -> "Rescan Folder"
+                        },
                         onAction = viewModel::onRescanRequested
                     )
                 } else if (uiState.searchQuery.isNotBlank()) {
@@ -349,7 +387,9 @@ fun LibraryScreen(
 
 @Composable
 private fun LibraryHeader(
-    totalBooks: Int,
+    visibleBooks: Int,
+    totalLibraryBooks: Int,
+    isFiltered: Boolean,
     dailyMinutes: Int,
     scanStatus: ScanStatus,
     hasPermission: Boolean,
@@ -385,17 +425,30 @@ private fun LibraryHeader(
                     fontWeight = FontWeight.Bold,
                     color = glassColors.textPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() }
                 )
                 val statusText = when (scanStatus) {
                     ScanStatus.Scanning -> "Indexing library..."
-                    is ScanStatus.Error -> "Scan error: ${scanStatus.message}"
-                    else -> if (hasPermission) "$totalBooks books" else "Folder not connected"
+                    is ScanStatus.Error -> "Scan error"
+                    else -> if (!hasPermission) {
+                        "Folder not connected"
+                    } else if (isFiltered) {
+                        "$visibleBooks of $totalLibraryBooks"
+                    } else if (visibleBooks == 1) {
+                        "1 book"
+                    } else {
+                        "$visibleBooks books"
+                    }
                 }
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = glassColors.textSecondary,
+                    color = if (scanStatus is ScanStatus.Error) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        glassColors.textSecondary
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -420,28 +473,75 @@ private fun LibraryHeader(
                 )
             } else {
                 val isScanning = scanStatus is ScanStatus.Scanning
-                val infiniteTransition = rememberInfiniteTransition(label = "scan_refresh_spin")
-                val spinDegrees by infiniteTransition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 900, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "scan_refresh_angle"
-                )
-                Box(
-                    modifier = Modifier.graphicsLayer {
-                        rotationZ = if (isScanning) spinDegrees else 0f
+                if (isScanning) {
+                    val infiniteTransition = rememberInfiniteTransition(label = "scan_refresh_spin")
+                    val spinDegrees by infiniteTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 900, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart
+                        ),
+                        label = "scan_refresh_angle"
+                    )
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            rotationZ = spinDegrees
+                        }
+                    ) {
+                        LiquidGlassCircleButton(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = "Scanning device",
+                            onClick = {},
+                            size = 44.dp,
+                            tint = glassColors.primaryAccent
+                        )
                     }
-                ) {
+                } else {
                     LiquidGlassCircleButton(
                         icon = Icons.Rounded.Refresh,
-                        contentDescription = if (isScanning) "Scanning device" else "Rescan Device",
-                        onClick = { if (!isScanning) onRescan() },
+                        contentDescription = "Rescan Device",
+                        onClick = onRescan,
                         size = 44.dp,
                         tint = glassColors.primaryAccent
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanErrorBanner(
+    message: String,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    LiquidGlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        tintAlpha = 0.85f,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Dismiss", maxLines = 1, softWrap = false)
+                }
+                TextButton(onClick = onRetry) {
+                    Text("Retry", maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -516,9 +616,15 @@ private fun LibrarySubTabsRow(
                 }
                 Column(
                     modifier = Modifier
+                        .heightIn(min = 44.dp)
                         .clickable { onSelectTab(tab) }
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .semantics {
+                            role = Role.Tab
+                            selected = isSelected
+                        }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = tabLabel,
@@ -547,11 +653,17 @@ private fun LibrarySubTabsRow(
 @Composable
 private fun LibraryUtilityRow(
     count: Int,
+    totalCount: Int?,
     layoutMode: LibraryLayoutMode,
     onToggleLayoutMode: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
     val appStrings = LocalAppStrings.current
+    val countLabel = when {
+        totalCount != null -> "$count of $totalCount ${appStrings.booksUnit}"
+        count == 1 -> "1 book"
+        else -> "$count ${appStrings.booksUnit}"
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -560,30 +672,56 @@ private fun LibraryUtilityRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "$count · ${appStrings.booksUnit}",
+            text = countLabel,
             style = MaterialTheme.typography.labelMedium,
             color = glassColors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val isList = layoutMode == LibraryLayoutMode.LIST
-            Text(
-                text = appStrings.viewList,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (isList) FontWeight.Bold else FontWeight.Normal,
-                textDecoration = if (isList) TextDecoration.Underline else TextDecoration.None,
-                color = if (isList) glassColors.primaryAccent else glassColors.textSecondary,
-                modifier = Modifier.clickable { if (!isList) onToggleLayoutMode() }
-            )
-            Text(
-                text = appStrings.viewGallery,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (!isList) FontWeight.Bold else FontWeight.Normal,
-                textDecoration = if (!isList) TextDecoration.Underline else TextDecoration.None,
-                color = if (!isList) glassColors.primaryAccent else glassColors.textSecondary,
-                modifier = Modifier.clickable { if (isList) onToggleLayoutMode() }
-            )
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clickable { if (!isList) onToggleLayoutMode() }
+                    .semantics {
+                        role = Role.Tab
+                        selected = isList
+                    }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = appStrings.viewList,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (isList) FontWeight.Bold else FontWeight.Normal,
+                    textDecoration = if (isList) TextDecoration.Underline else TextDecoration.None,
+                    color = if (isList) glassColors.primaryAccent else glassColors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clickable { if (isList) onToggleLayoutMode() }
+                    .semantics {
+                        role = Role.Tab
+                        selected = !isList
+                    }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = appStrings.viewGallery,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (!isList) FontWeight.Bold else FontWeight.Normal,
+                    textDecoration = if (!isList) TextDecoration.Underline else TextDecoration.None,
+                    color = if (!isList) glassColors.primaryAccent else glassColors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }
@@ -605,7 +743,8 @@ private fun PinnedReadingNowStrip(
                 text = appStrings.drawerReadingNow,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                modifier = Modifier.semantics { heading() }
             )
             Text(
                 text = "${books.size}",
@@ -745,25 +884,30 @@ private fun EmptyLibraryGlassCard(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = glassColors.textSecondary
+                color = glassColors.textSecondary,
+                textAlign = TextAlign.Center
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Button(
                     onClick = onAction,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = glassColors.primaryAccent
                     )
                 ) {
-                    Text(actionLabel)
+                    Text(actionLabel, maxLines = 1, softWrap = false)
                 }
                 if (secondaryActionLabel != null && onSecondaryAction != null) {
                     OutlinedButton(onClick = onSecondaryAction) {
-                        Text(secondaryActionLabel)
+                        Text(secondaryActionLabel, maxLines = 1, softWrap = false)
                     }
                 }
             }

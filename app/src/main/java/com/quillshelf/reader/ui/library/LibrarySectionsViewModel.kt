@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.data.repository.BookRepository
+import com.quillshelf.reader.data.repository.LibraryRootRepository
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
 import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.LibraryLayoutMode
@@ -21,20 +22,19 @@ data class LibrarySectionsUiState(
     val books: List<BookWithProgress> = emptyList(),
     val layoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID,
     val selectedSort: BookSortOption? = null,
-    val activeFormatFilter: BookFormat? = null,
-    val expandedActionBookId: Long? = null
+    val activeFormatFilter: BookFormat? = null
 )
 
 @HiltViewModel
 class LibrarySectionsViewModel @Inject constructor(
     private val bookRepository: BookRepository,
     readingProgressRepository: ReadingProgressRepository,
-    private val readerPreferencesDataStore: ReaderPreferencesDataStore
+    private val readerPreferencesDataStore: ReaderPreferencesDataStore,
+    private val libraryRootRepository: LibraryRootRepository
 ) : ViewModel() {
 
     private val selectedSort = MutableStateFlow<BookSortOption?>(null)
     private val activeFormatFilter = MutableStateFlow<BookFormat?>(null)
-    private val expandedActionBookId = MutableStateFlow<Long?>(null)
 
     private val booksAndProgressFlow = combine(
         bookRepository.observeAllBooks(),
@@ -49,13 +49,11 @@ class LibrarySectionsViewModel @Inject constructor(
     private val interactionFlow = combine(
         selectedSort,
         activeFormatFilter,
-        expandedActionBookId,
         readerPreferencesDataStore.settings
-    ) { sort, formatFilter, actionBookId, settings ->
+    ) { sort, formatFilter, settings ->
         InteractionSnapshot(
             selectedSort = sort,
             activeFormatFilter = formatFilter,
-            expandedActionBookId = actionBookId,
             layoutMode = settings.libraryLayoutMode
         )
     }
@@ -68,8 +66,7 @@ class LibrarySectionsViewModel @Inject constructor(
             books = books,
             layoutMode = interaction.layoutMode,
             selectedSort = interaction.selectedSort,
-            activeFormatFilter = interaction.activeFormatFilter,
-            expandedActionBookId = interaction.expandedActionBookId
+            activeFormatFilter = interaction.activeFormatFilter
         )
     }.stateIn(
         scope = viewModelScope,
@@ -85,6 +82,10 @@ class LibrarySectionsViewModel @Inject constructor(
         activeFormatFilter.value = format
     }
 
+    fun onRescanRequested() {
+        libraryRootRepository.triggerManualScan()
+    }
+
     fun toggleLayoutMode() {
         val nextMode = if (uiState.value.layoutMode == LibraryLayoutMode.GRID) {
             LibraryLayoutMode.LIST
@@ -94,14 +95,6 @@ class LibrarySectionsViewModel @Inject constructor(
         viewModelScope.launch {
             readerPreferencesDataStore.setLibraryLayoutMode(nextMode)
         }
-    }
-
-    fun onBookLongPress(bookId: Long) {
-        expandedActionBookId.value = if (expandedActionBookId.value == bookId) null else bookId
-    }
-
-    fun dismissBookActions() {
-        expandedActionBookId.value = null
     }
 
     fun clearFavorites() {
@@ -131,7 +124,6 @@ class LibrarySectionsViewModel @Inject constructor(
     private data class InteractionSnapshot(
         val selectedSort: BookSortOption?,
         val activeFormatFilter: BookFormat?,
-        val expandedActionBookId: Long?,
         val layoutMode: LibraryLayoutMode
     )
 }
