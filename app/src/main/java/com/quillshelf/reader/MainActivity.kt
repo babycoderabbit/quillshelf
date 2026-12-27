@@ -11,6 +11,7 @@ import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,7 +61,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val appStrings = stringsForLanguage(settings.interfaceLanguage)
+            val configuration = LocalConfiguration.current
+            val systemLocale = configuration.locales.takeIf { !it.isEmpty }?.get(0) ?: Locale.getDefault()
+            val appStrings = stringsForLanguage(settings.interfaceLanguage, systemLocale)
             CompositionLocalProvider(
                 LocalWindowWidthSizeClass provides windowSizeClass.widthSizeClass,
                 LocalLayoutDirection provides interfaceLayoutDirection,

@@ -434,7 +434,8 @@ fun FavoritesScreen(
                             BookSortDropdownButton(
                                 selectedSort = uiState.selectedSort,
                                 onSelectSort = viewModel::setSortOption,
-                                onClearList = viewModel::clearFavorites
+                                onClearList = viewModel::clearFavorites,
+                                listTitle = appStrings.drawerFavorites
                             )
                         }
                     )
@@ -508,7 +509,8 @@ fun ToReadScreen(
                             BookSortDropdownButton(
                                 selectedSort = uiState.selectedSort,
                                 onSelectSort = viewModel::setSortOption,
-                                onClearList = viewModel::clearToRead
+                                onClearList = viewModel::clearToRead,
+                                listTitle = appStrings.drawerToRead
                             )
                         }
                     )
@@ -582,7 +584,8 @@ fun HaveReadScreen(
                             BookSortDropdownButton(
                                 selectedSort = uiState.selectedSort,
                                 onSelectSort = viewModel::setSortOption,
-                                onClearList = viewModel::clearHaveRead
+                                onClearList = viewModel::clearHaveRead,
+                                listTitle = appStrings.drawerHaveRead
                             )
                         }
                     )

@@ -7,11 +7,13 @@ import androidx.datastore.preferences.core.emptyPreferences
 import com.quillshelf.reader.data.backup.QuillshelfBackupManager
 import com.quillshelf.reader.data.local.database.dao.AnnotationDao
 import com.quillshelf.reader.data.local.database.dao.BookDao
+import com.quillshelf.reader.data.local.database.dao.BookReaderSettingsDao
 import com.quillshelf.reader.data.local.database.dao.CollectionDao
 import com.quillshelf.reader.data.local.database.dao.DictionaryDao
 import com.quillshelf.reader.data.local.database.dao.ReadingProgressDao
 import com.quillshelf.reader.data.local.database.entity.AnnotationEntity
 import com.quillshelf.reader.data.local.database.entity.BookEntity
+import com.quillshelf.reader.data.local.database.entity.BookReaderSettingsEntity
 import com.quillshelf.reader.data.local.database.entity.CollectionBookCrossRef
 import com.quillshelf.reader.data.local.database.entity.CollectionEntity
 import com.quillshelf.reader.data.local.database.entity.DictionaryEntryEntity
@@ -125,7 +127,8 @@ class Phase5SettingsAndBackupTest {
                 annotationDao = sourceAnnotationDao,
                 collectionDao = sourceCollectionDao,
                 dictionaryDao = sourceDictionaryDao,
-                readerPreferencesDataStore = sourcePrefs
+                readerPreferencesDataStore = sourcePrefs,
+                bookReaderSettingsDao = InMemoryBookReaderSettingsDao()
             )
 
             val json = sourceManager.buildBackupJson()
@@ -151,7 +154,8 @@ class Phase5SettingsAndBackupTest {
                 annotationDao = targetAnnotationDao,
                 collectionDao = targetCollectionDao,
                 dictionaryDao = targetDictionaryDao,
-                readerPreferencesDataStore = targetPrefs
+                readerPreferencesDataStore = targetPrefs,
+                bookReaderSettingsDao = InMemoryBookReaderSettingsDao()
             )
 
             val restoredCount = targetManager.importBackupFromJson(json)
@@ -231,7 +235,8 @@ class Phase5SettingsAndBackupTest {
                 annotationDao = InMemoryAnnotationDao(),
                 collectionDao = InMemoryCollectionDao(),
                 dictionaryDao = InMemoryDictionaryDao(),
-                readerPreferencesDataStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
+                readerPreferencesDataStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore()),
+                bookReaderSettingsDao = InMemoryBookReaderSettingsDao()
             )
             val json = sourceManager.buildBackupJson()
 
@@ -251,7 +256,8 @@ class Phase5SettingsAndBackupTest {
                 annotationDao = InMemoryAnnotationDao(),
                 collectionDao = InMemoryCollectionDao(),
                 dictionaryDao = InMemoryDictionaryDao(),
-                readerPreferencesDataStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
+                readerPreferencesDataStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore()),
+                bookReaderSettingsDao = InMemoryBookReaderSettingsDao()
             )
 
             val restored = targetManager.importBackupFromJson(json)
@@ -383,6 +389,30 @@ class Phase5SettingsAndBackupTest {
         }
         override suspend fun deleteAll() {
             entries.value = emptyList()
+        }
+    }
+
+    private class InMemoryBookReaderSettingsDao : BookReaderSettingsDao {
+        private val store = MutableStateFlow<Map<Long, BookReaderSettingsEntity>>(emptyMap())
+        override fun observeSettings(bookId: Long): Flow<BookReaderSettingsEntity?> =
+            store.map { it[bookId] }
+        override suspend fun getSettingsOnce(bookId: Long): BookReaderSettingsEntity? =
+            store.value[bookId]
+        override suspend fun upsertSettings(entity: BookReaderSettingsEntity) {
+            store.value = store.value + (entity.bookId to entity)
+        }
+        override suspend fun applyFlippingDefaultsToAll(
+            pageFlipStyle: String,
+            volumeButtonsFlip: Boolean,
+            progressIndicatorMode: String
+        ) {
+            store.value = store.value.mapValues { (_, entity) ->
+                entity.copy(
+                    pageFlipStyle = pageFlipStyle,
+                    volumeButtonsFlip = volumeButtonsFlip,
+                    progressIndicatorMode = progressIndicatorMode
+                )
+            }
         }
     }
 }

@@ -254,7 +254,8 @@ fun ReaderScreen(
         committedPageMarginDp,
         committedIsLandscape,
         committedViewportWidthDp,
-        committedViewportHeightDp
+        committedViewportHeightDp,
+        bookSettings.fontFamily
     ) {
         ReaderPaginator.paginate(
             blocks = uiState.flattenedBlocks,
@@ -262,7 +263,8 @@ fun ReaderScreen(
             pageMarginDp = committedPageMarginDp,
             isLandscape = committedIsLandscape,
             viewportWidthDp = committedViewportWidthDp,
-            viewportHeightDp = committedViewportHeightDp
+            viewportHeightDp = committedViewportHeightDp,
+            fontFamily = bookSettings.fontFamily
         )
     }
 
@@ -1092,6 +1094,7 @@ fun ReaderScreen(
                                                 docxSelectionBounds = null
                                             },
                                             clearSelectionSignal = docxClearSelectionSignal,
+                                            volumeButtonsFlip = bookSettings.volumeButtonsFlip,
                                             pageColors = pageColors,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -2857,7 +2860,9 @@ private fun ReaderBlockView(
                 val endBox = layout.getBoundingBox((safeEnd - 1).coerceIn(0, (block.text.length - 1).coerceAtLeast(0)))
                 val densityLocal = LocalDensity.current
                 val handleTouchPx = with(densityLocal) { 44.dp.toPx() }
+                val handleVisualPx = with(densityLocal) { 18.dp.toPx() }
                 val handleVisualOffsetPx = with(densityLocal) { 2.dp.toPx() }
+                val minStartHandleBoxX = -(handleTouchPx - handleVisualPx)
                 var startHandleCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
                 var endHandleCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
 
@@ -2867,7 +2872,9 @@ private fun ReaderBlockView(
                     modifier = Modifier
                         .absoluteOffset {
                             IntOffset(
-                                x = (startBox.left - handleTouchPx + handleVisualOffsetPx).roundToInt(),
+                                x = (startBox.left - handleTouchPx + handleVisualOffsetPx)
+                                    .coerceAtLeast(minStartHandleBoxX)
+                                    .roundToInt(),
                                 y = (startBox.bottom - handleVisualOffsetPx).roundToInt()
                             )
                         }
