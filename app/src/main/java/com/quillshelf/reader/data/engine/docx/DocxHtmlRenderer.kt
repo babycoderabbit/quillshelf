@@ -3,8 +3,10 @@ package com.quillshelf.reader.data.engine.docx
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
@@ -14,6 +16,9 @@ object DocxHtmlRenderer {
     private const val WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private const val REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     private const val MAX_CACHED_DOCS = 8
+    internal const val MAX_ZIP_ENTRY_BYTES = 10L * 1024L * 1024L // 10 MB per ZIP entry
+    internal const val MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L // 50 MB cumulative per DOCX
+    private val cacheLock = Any()
 
     private val HEX_COLOR_REGEX = Regex("^[0-9A-Fa-f]{6}$")
     private val HEX_COLOR_3_REGEX = Regex("^[0-9A-Fa-f]{3}$")
@@ -194,12 +199,14 @@ object DocxHtmlRenderer {
     )
 
     fun getCacheDir(baseCacheDir: File, filePath: String): File {
-        val root = File(baseCacheDir, "docx_cache").apply { mkdirs() }
-        pruneOldCacheDirs(root, MAX_CACHED_DOCS)
-        val hash = sha256Short(filePath)
-        val dir = File(root, hash).apply { mkdirs() }
-        dir.setLastModified(System.currentTimeMillis())
-        return dir
+        synchronized(cacheLock) {
+            val root = File(baseCacheDir, "docx_cache").apply { mkdirs() }
+            pruneOldCacheDirs(root, MAX_CACHED_DOCS)
+            val hash = sha256Short(filePath)
+            val dir = File(root, hash).apply { mkdirs() }
+            dir.setLastModified(System.currentTimeMillis())
+            return dir
+        }
     }
 
     private fun pruneOldCacheDirs(root: File, maxKeep: Int) {
@@ -217,8 +224,43 @@ object DocxHtmlRenderer {
         return digest.take(12).joinToString("") { "%02x".format(it) }
     }
 
+    private fun readBoundedBytes(input: InputStream, entryName: String, remainingTotal: Long): ByteArray {
+        val out = ByteArrayOutputStream()
+        copyBounded(input, out, entryName, remainingTotal)
+        return out.toByteArray()
+    }
+
+    private fun copyBounded(
+        input: InputStream,
+        output: OutputStream,
+        entryName: String,
+        remainingTotal: Long
+    ): Long {
+        val buffer = ByteArray(8 * 1024)
+        var entryBytes = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            entryBytes += read
+            if (entryBytes > MAX_ZIP_ENTRY_BYTES) {
+                error("DOCX entry '$entryName' exceeds maximum uncompressed size of ${MAX_ZIP_ENTRY_BYTES / (1024 * 1024)} MB")
+            }
+            if (entryBytes > remainingTotal) {
+                error("DOCX archive exceeds maximum cumulative uncompressed size of ${MAX_ZIP_TOTAL_BYTES / (1024 * 1024)} MB")
+            }
+            output.write(buffer, 0, read)
+        }
+        return entryBytes
+    }
+
     fun renderToHtml(inputStream: InputStream, mediaOutputDir: File): String {
         mediaOutputDir.mkdirs()
+        // Purge stale extracted media and prewritten index when rewriting cache for same path
+        mediaOutputDir.listFiles()?.forEach { existing ->
+            if (existing.isFile && (existing.name.startsWith("media_") || existing.name == "index.html")) {
+                runCatching { existing.delete() }
+            }
+        }
         val canonicalRoot = mediaOutputDir.canonicalPath
         val canonicalPrefix = if (canonicalRoot.endsWith(File.separator)) {
             canonicalRoot
@@ -231,24 +273,34 @@ object DocxHtmlRenderer {
         var numberingXmlBytes: ByteArray? = null
         var relsXmlBytes: ByteArray? = null
         val extractedMedia = mutableMapOf<String, File>()
+        var totalExtractedBytes = 0L
 
         ZipInputStream(inputStream).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
                 val rawName = entry.name.replace('\\', '/')
                 if (!entry.isDirectory) {
+                    val remaining = (MAX_ZIP_TOTAL_BYTES - totalExtractedBytes).coerceAtLeast(0L)
                     when {
                         rawName.equals("word/document.xml", ignoreCase = true) -> {
-                            documentXmlBytes = zip.readBytes()
+                            val bytes = readBoundedBytes(zip, rawName, remaining)
+                            totalExtractedBytes += bytes.size
+                            documentXmlBytes = bytes
                         }
                         rawName.equals("word/styles.xml", ignoreCase = true) -> {
-                            stylesXmlBytes = zip.readBytes()
+                            val bytes = readBoundedBytes(zip, rawName, remaining)
+                            totalExtractedBytes += bytes.size
+                            stylesXmlBytes = bytes
                         }
                         rawName.equals("word/numbering.xml", ignoreCase = true) -> {
-                            numberingXmlBytes = zip.readBytes()
+                            val bytes = readBoundedBytes(zip, rawName, remaining)
+                            totalExtractedBytes += bytes.size
+                            numberingXmlBytes = bytes
                         }
                         rawName.equals("word/_rels/document.xml.rels", ignoreCase = true) -> {
-                            relsXmlBytes = zip.readBytes()
+                            val bytes = readBoundedBytes(zip, rawName, remaining)
+                            totalExtractedBytes += bytes.size
+                            relsXmlBytes = bytes
                         }
                         rawName.startsWith("word/media/", ignoreCase = true) -> {
                             val safeName = sanitizeMediaFileName(rawName.substringAfterLast('/'))
@@ -257,9 +309,10 @@ object DocxHtmlRenderer {
                                 val canonicalOut = outFile.canonicalPath
                                 if (canonicalOut.startsWith(canonicalPrefix)) {
                                     outFile.parentFile?.mkdirs()
-                                    outFile.outputStream().use { out ->
-                                        zip.copyTo(out)
+                                    val written = outFile.outputStream().use { out ->
+                                        copyBounded(zip, out, rawName, remaining)
                                     }
+                                    totalExtractedBytes += written
                                     extractedMedia[rawName.lowercase()] = outFile
                                     val relPath = rawName.removePrefix("word/").lowercase()
                                     extractedMedia[relPath] = outFile
@@ -746,14 +799,17 @@ object DocxHtmlRenderer {
         }
         if (rawRows.isEmpty()) return
 
-        // Resolve vertical merges (rowSpan) using column-slot tracking
+        // Resolve vertical merges (rowSpan) across full gridSpan column-slot ranges
         val activeVMerge = mutableMapOf<Int, ParsedCell>()
         for (row in rawRows) {
             var colSlot = 0
             for (cell in row) {
+                val slotRange = colSlot until (colSlot + cell.gridSpan)
                 when (cell.vMerge) {
                     "restart" -> {
-                        activeVMerge[colSlot] = cell
+                        for (slot in slotRange) {
+                            activeVMerge[slot] = cell
+                        }
                     }
                     "continue" -> {
                         val anchor = activeVMerge[colSlot]
@@ -763,7 +819,9 @@ object DocxHtmlRenderer {
                         }
                     }
                     else -> {
-                        activeVMerge.remove(colSlot)
+                        for (slot in slotRange) {
+                            activeVMerge.remove(slot)
+                        }
                     }
                 }
                 colSlot += cell.gridSpan
@@ -1212,7 +1270,7 @@ object DocxHtmlRenderer {
   @media (max-width: 600px) {
     .page-sheet {
       margin: 0;
-      padding: 16pt 18pt;
+      padding: ${formatPt(padTopPt.coerceIn(12f, 28f))} ${formatPt(padRightPt.coerceIn(12f, 22f))} ${formatPt(padBottomPt.coerceIn(12f, 28f))} ${formatPt(padLeftPt.coerceIn(12f, 22f))};
     }
   }
 </style>
@@ -1258,14 +1316,19 @@ $bodyHtml
         hasActiveSelection = true;
         lastSelectionRect = rect;
         if (window.QuillshelfBridge && window.QuillshelfBridge.onSelectionChanged) {
+          var vv = window.visualViewport;
+          var vvWidth = (vv && vv.width) ? vv.width : (window.innerWidth || 1);
+          var vvHeight = (vv && vv.height) ? vv.height : (window.innerHeight || 1);
+          var vvOffsetLeft = (vv && vv.offsetLeft) ? vv.offsetLeft : 0;
+          var vvOffsetTop = (vv && vv.offsetTop) ? vv.offsetTop : 0;
           window.QuillshelfBridge.onSelectionChanged(
             text,
-            rect.left,
-            rect.top,
-            rect.right,
-            rect.bottom,
-            window.innerWidth || 1,
-            window.innerHeight || 1
+            rect.left - vvOffsetLeft,
+            rect.top - vvOffsetTop,
+            rect.right - vvOffsetLeft,
+            rect.bottom - vvOffsetTop,
+            vvWidth,
+            vvHeight
           );
         }
         return;

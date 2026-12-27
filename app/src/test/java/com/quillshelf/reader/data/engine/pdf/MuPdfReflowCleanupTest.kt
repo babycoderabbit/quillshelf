@@ -156,4 +156,51 @@ class MuPdfReflowCleanupTest {
         assertTrue(processed[1].block.startOffset > processed[0].block.startOffset)
         assertTrue(processed[2].block.startOffset > processed[1].block.startOffset)
     }
+
+    @Test
+    fun `callout heuristic avoids over-converting normal prose starting with Example or Summary`() {
+        val processed = postProcessPdfReflowBlocks(
+            listOf(
+                makeReflowBlock("Example: Consider a simple linear equation representing velocity over time."),
+                makeReflowBlock("Summary: The chapter concludes with an overview of thermodynamic cycles."),
+                makeReflowBlock("💡 Example: A concise symbolic callout remains a blockquote.")
+            )
+        )
+        assertEquals(BlockType.PARAGRAPH, processed[0].block.type)
+        assertEquals(BlockType.PARAGRAPH, processed[1].block.type)
+        assertEquals(BlockType.BLOCKQUOTE, processed[2].block.type)
+    }
+
+    @Test
+    fun `detectSpatialTables sorts interleaved blocks by quantized y0 before grouping`() {
+        fun cell(text: String, x0: Float, y0: Float, x1: Float, y1: Float): ExtractedPdfBlock =
+            ExtractedPdfBlock(
+                bbox = PdfBlockBounds(x0 = x0, y0 = y0, x1 = x1, y1 = y1),
+                runs = listOf(StyledTextRun(text = text, fontSize = 11f, pageIndex = 0))
+            )
+
+        // Interleaved row emission order
+        val page = ExtractedPdfPage(
+            pageIndex = 0,
+            pageY0 = 0f,
+            pageHeight = 800f,
+            blocks = listOf(
+                cell("Metric", 40f, 140f, 160f, 158f),
+                cell("Latency", 40f, 170f, 160f, 188f),
+                cell("Value", 200f, 141f, 320f, 159f),
+                cell("12 ms", 200f, 171f, 320f, 189f)
+            )
+        )
+
+        val result = detectSpatialTables(listOf(page))
+        assertEquals(1, result[0].blocks.size)
+        val tableRun = result[0].blocks[0].runs.first()
+        assertEquals(
+            listOf(
+                listOf("Metric", "Value"),
+                listOf("Latency", "12 ms")
+            ),
+            tableRun.tableRows
+        )
+    }
 }
