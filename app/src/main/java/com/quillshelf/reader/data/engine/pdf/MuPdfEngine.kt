@@ -2,6 +2,7 @@ package com.quillshelf.reader.data.engine.pdf
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import com.artifex.mupdf.fitz.Document as FitzDocument
 import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.Image
@@ -102,8 +103,12 @@ private val TABLE_DELIMITER_ROW_REGEX = Regex("""^[\s|:\-]+$""")
 private val MULTI_SPACE_SPLIT_REGEX = Regex("""\s{2,}""")
 
 private val CALLOUT_PREFIX_REGEX = Regex(
-    """^\s*(?:[ℹ⚠💡📌▸★]\s*)?(Note|Tip|Warning|Caution|Important|Example|Key Takeaway|Summary|Definition|Hint|Reminder|Did You Know\?|Case Study|Exercise|Practice|Checkpoint|Rule|Theorem|Lemma|Corollary)\s*:\s*""",
+    """^\s*(?:[ℹ⚠💡📌▸★]\s*)?(Note|Tip|Warning|Caution|Important|Key Takeaway|Hint|Reminder|Did You Know\?|Checkpoint)\s*:\s*""",
     RegexOption.IGNORE_CASE
+)
+
+private val CALLOUT_SYMBOL_PREFIX_REGEX = Regex(
+    """^\s*[ℹ⚠💡📌▸★]\s*(?:[A-Za-z][A-Za-z\s?]{1,24}:\s*)?"""
 )
 
 private val CALLOUT_SYMBOL_REGEX = Regex("""^\s*([ℹ⚠💡📌▸★])\s+""")
@@ -227,8 +232,10 @@ internal fun detectTextTableRows(text: String): List<List<String>>? {
  * or 0 if the text is not a callout box.
  */
 internal fun detectCalloutPrefixLength(text: String): Int {
+    val symLabelMatch = CALLOUT_SYMBOL_PREFIX_REGEX.find(text)
+    if (symLabelMatch != null) return symLabelMatch.range.last + 1
     val labelMatch = CALLOUT_PREFIX_REGEX.find(text)
-    if (labelMatch != null) return labelMatch.range.last + 1
+    if (labelMatch != null && text.length <= 500) return labelMatch.range.last + 1
     val symMatch = CALLOUT_SYMBOL_REGEX.find(text)
     if (symMatch != null) return symMatch.range.last + 1
     return 0
@@ -248,8 +255,13 @@ internal fun detectSpatialTables(pages: List<ExtractedPdfPage>): List<ExtractedP
     }
 
     return pages.map { page ->
-        val blocks = page.blocks
-        if (blocks.size < 4) return@map page
+        if (page.blocks.size < 4) return@map page
+        // Sort/bucket blocks by quantized y0 (and x0 tie-breaker) so interleaved multi-column
+        // or annotated blocks align cleanly into rows before table detection.
+        val blocks = page.blocks.sortedWith(
+            compareBy<ExtractedPdfBlock> { (it.bbox.y0 / 4f).toInt() }
+                .thenBy { it.bbox.x0 }
+        )
 
         val output = mutableListOf<ExtractedPdfBlock>()
         var i = 0
@@ -468,11 +480,14 @@ internal fun filterPageNumbersAndRunningHeaders(
 ): List<ExtractedPdfPage> {
     if (pages.isEmpty()) return pages
 
-    fun isInMarginBand(block: ExtractedPdfBlock, page: ExtractedPdfPage): Boolean {
+    fun isInTopBand(block: ExtractedPdfBlock, page: ExtractedPdfPage): Boolean {
         val h = page.pageHeight.coerceAtLeast(1f)
-        val topLimit = page.pageY0 + h * 0.10f
-        val bottomLimit = page.pageY0 + h * 0.89f
-        return block.bbox.y1 <= topLimit || block.bbox.y0 >= bottomLimit
+        return block.bbox.y1 <= page.pageY0 + h * 0.10f
+    }
+
+    fun isInBottomBand(block: ExtractedPdfBlock, page: ExtractedPdfPage): Boolean {
+        val h = page.pageHeight.coerceAtLeast(1f)
+        return block.bbox.y0 >= page.pageY0 + h * 0.89f
     }
 
     fun blockPlainText(block: ExtractedPdfBlock): String {
@@ -486,24 +501,38 @@ internal fun filterPageNumbersAndRunningHeaders(
             .lowercase()
     }
 
-    val repeatingNormalized = mutableSetOf<String>()
-    if (pages.size >= 3) {
-        val threshold = minOf(3, ceil(pages.size * 0.4f).toInt()).coerceAtLeast(2)
-        val countsByKey = mutableMapOf<String, MutableSet<Int>>()
+    val repeatingTopNormalized = mutableSetOf<String>()
+    val repeatingBottomNormalized = mutableSetOf<String>()
+    if (pages.size >= 4) {
+        val topCountsByKey = mutableMapOf<String, MutableSet<Int>>()
+        val bottomCountsByKey = mutableMapOf<String, MutableSet<Int>>()
         for (page in pages) {
             for (block in page.blocks) {
                 if (block.isImageOrVector) continue
-                if (!isInMarginBand(block, page)) continue
+                val inTop = isInTopBand(block, page)
+                val inBottom = isInBottomBand(block, page)
+                if (!inTop && !inBottom) continue
                 val text = blockPlainText(block)
                 if (text.isEmpty() || text.length > 120) continue
                 val key = normalizeMarginText(text)
                 if (key.isEmpty()) continue
-                countsByKey.getOrPut(key) { mutableSetOf() }.add(page.pageIndex)
+                if (inTop) {
+                    topCountsByKey.getOrPut(key) { mutableSetOf() }.add(page.pageIndex)
+                }
+                if (inBottom) {
+                    bottomCountsByKey.getOrPut(key) { mutableSetOf() }.add(page.pageIndex)
+                }
             }
         }
-        for ((key, pageSet) in countsByKey) {
-            if (pageSet.size >= threshold || pageSet.size.toFloat() / pages.size.toFloat() >= 0.4f) {
-                repeatingNormalized.add(key)
+        val minPages = ceil(pages.size * 0.5f).toInt().coerceAtLeast(2)
+        for ((key, pageSet) in topCountsByKey) {
+            if (pageSet.size >= minPages && pageSet.size.toFloat() / pages.size.toFloat() >= 0.5f) {
+                repeatingTopNormalized.add(key)
+            }
+        }
+        for ((key, pageSet) in bottomCountsByKey) {
+            if (pageSet.size >= minPages && pageSet.size.toFloat() / pages.size.toFloat() >= 0.5f) {
+                repeatingBottomNormalized.add(key)
             }
         }
     }
@@ -511,14 +540,17 @@ internal fun filterPageNumbersAndRunningHeaders(
     return pages.map { page ->
         val kept = page.blocks.filter { block ->
             if (block.isImageOrVector) return@filter true
-            if (!isInMarginBand(block, page)) return@filter true
+            val inTop = isInTopBand(block, page)
+            val inBottom = isInBottomBand(block, page)
+            if (!inTop && !inBottom) return@filter true
             val text = blockPlainText(block)
             if (text.isEmpty()) return@filter true
             if (STANDALONE_PAGE_NUMBER_REGEX.matches(text)) return@filter false
             if (STANDALONE_ROMAN_REGEX.matches(text)) return@filter false
-            if (pages.size >= 3 && text.length <= 120) {
+            if (pages.size >= 4 && text.length <= 120) {
                 val key = normalizeMarginText(text)
-                if (key in repeatingNormalized) return@filter false
+                if (inTop && key in repeatingTopNormalized) return@filter false
+                if (inBottom && key in repeatingBottomNormalized) return@filter false
             }
             true
         }
@@ -616,7 +648,9 @@ class MuPdfEngine @Inject constructor(
             }
             val bodyFontSize = ReflowEngine.computeBodyFontSize(runs)
 
-            val outline = runCatching { pdfDoc.loadOutline() }.getOrNull()
+            val outline = runCatching { pdfDoc.loadOutline() }
+                .onFailure { e -> Log.w("MuPdfEngine", "Failed to load PDF outline", e) }
+                .getOrNull()
             val (chapters, hasStructure) = runCatching {
                 val detected = if (!outline.isNullOrEmpty()) {
                     buildChaptersFromOutline(
@@ -633,7 +667,8 @@ class MuPdfEngine @Inject constructor(
                     )
                 }
                 detected to true
-            }.getOrElse {
+            }.getOrElse { e ->
+                Log.w("MuPdfEngine", "Outline/chapter detection failed, falling back to single chapter", e)
                 val flatEnd = reflowedBlocks.lastOrNull()?.let {
                     it.block.startOffset + it.block.text.length
                 } ?: 0L
@@ -903,48 +938,53 @@ class MuPdfEngine @Inject constructor(
             }
         })
 
-        // Emit clustered vector illustrations in reading order
-        val validVectors = vectorClusters.filter { (_, box) ->
-            val vw = box[2] - box[0]
-            val vh = box[3] - box[1]
-            if (vw < 50f || vh < 42f) return@filter false
-            if (vw > pageWidth * 0.94f && vh > pageHeight * 0.90f) return@filter false
-            val area = vw * vh
-            val overlapsImage = imageRects.any { img ->
-                val ix0 = maxOf(box[0], img.x0)
-                val iy0 = maxOf(box[1], img.y0)
-                val ix1 = minOf(box[2], img.x1)
-                val iy1 = minOf(box[3], img.y1)
-                ix1 > ix0 && iy1 > iy0 && ((ix1 - ix0) * (iy1 - iy0)) > area * 0.4f
+        // Emit clustered vector illustrations in reading order (sorted by bbox y0, then x0)
+        val validVectors = vectorClusters
+            .map { it.second }
+            .filter { box ->
+                val vw = box[2] - box[0]
+                val vh = box[3] - box[1]
+                if (vw < 50f || vh < 42f) return@filter false
+                if (vw > pageWidth * 0.94f && vh > pageHeight * 0.90f) return@filter false
+                val area = vw * vh
+                val overlapsImage = imageRects.any { img ->
+                    val ix0 = maxOf(box[0], img.x0)
+                    val iy0 = maxOf(box[1], img.y0)
+                    val ix1 = minOf(box[2], img.x1)
+                    val iy1 = minOf(box[3], img.y1)
+                    ix1 > ix0 && iy1 > iy0 && ((ix1 - ix0) * (iy1 - iy0)) > area * 0.4f
+                }
+                !overlapsImage
             }
-            !overlapsImage
-        }
-        for ((insertIdx, box) in validVectors.asReversed()) {
-            val safeIdx = insertIdx.coerceIn(0, blocks.size)
-            val leftFrac = ((box[0] - pageBounds.x0 - 4f) / pageWidth).coerceIn(0f, 1f)
-            val topFrac = ((box[1] - pageBounds.y0 - 4f) / pageHeight).coerceIn(0f, 1f)
-            val rightFrac = ((box[2] - pageBounds.x0 + 4f) / pageWidth).coerceIn(0f, 1f)
-            val bottomFrac = ((box[3] - pageBounds.y0 + 4f) / pageHeight).coerceIn(0f, 1f)
-            blocks.add(
-                safeIdx,
-                ExtractedPdfBlock(
-                    bbox = PdfBlockBounds(box[0], box[1], box[2], box[3]),
-                    runs = listOf(
-                        StyledTextRun(
-                            text = "[Image]",
-                            pageIndex = pageIndex,
-                            imagePageIndex = pageIndex,
-                            imageCropRect = listOf(leftFrac, topFrac, rightFrac, bottomFrac)
+            .sortedWith(compareBy({ it[1] }, { it[0] }))
+
+        if (validVectors.isNotEmpty()) {
+            for (box in validVectors) {
+                val leftFrac = ((box[0] - pageBounds.x0 - 4f) / pageWidth).coerceIn(0f, 1f)
+                val topFrac = ((box[1] - pageBounds.y0 - 4f) / pageHeight).coerceIn(0f, 1f)
+                val rightFrac = ((box[2] - pageBounds.x0 + 4f) / pageWidth).coerceIn(0f, 1f)
+                val bottomFrac = ((box[3] - pageBounds.y0 + 4f) / pageHeight).coerceIn(0f, 1f)
+                blocks.add(
+                    ExtractedPdfBlock(
+                        bbox = PdfBlockBounds(box[0], box[1], box[2], box[3]),
+                        runs = listOf(
+                            StyledTextRun(
+                                text = "[Image]",
+                                pageIndex = pageIndex,
+                                imagePageIndex = pageIndex,
+                                imageCropRect = listOf(leftFrac, topFrac, rightFrac, bottomFrac)
+                            ),
+                            StyledTextRun(
+                                text = "",
+                                pageIndex = pageIndex,
+                                isParagraphBreak = true
+                            )
                         ),
-                        StyledTextRun(
-                            text = "",
-                            pageIndex = pageIndex,
-                            isParagraphBreak = true
-                        )
-                    ),
-                    isImageOrVector = true
+                        isImageOrVector = true
+                    )
                 )
-            )
+            }
+            blocks.sortWith(compareBy<ExtractedPdfBlock>({ it.bbox.y0 }, { it.bbox.x0 }))
         }
         return blocks
     }
@@ -978,6 +1018,8 @@ class MuPdfEngine @Inject constructor(
                     val pageIdx = runCatching {
                         val loc = pdfDoc.resolveLink(item)
                         pdfDoc.pageNumberFromLocation(loc)
+                    }.onFailure { e ->
+                        Log.w("MuPdfEngine", "Failed to resolve outline link for '$title'", e)
                     }.getOrDefault(-1)
                     if (pageIdx >= 0) {
                         entries.add(OutlineEntry(title = title, pageIndex = pageIdx))

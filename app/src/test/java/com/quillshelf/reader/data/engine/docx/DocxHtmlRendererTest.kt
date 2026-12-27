@@ -201,6 +201,79 @@ class DocxHtmlRendererTest {
             assertTrue("Expected 1-page scroll guard (maxScroll <= 1)", html.contains("maxScroll <= 1 || !userScrolled"))
             assertTrue("Expected JS selection bridge", html.contains("onSelectionChanged"))
             assertTrue("Expected JS selection clear helper", html.contains("__quillshelfClearSelection"))
+            assertTrue("Expected visualViewport handling in selection bridge", html.contains("window.visualViewport"))
+        } finally {
+            mediaDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `renderToHtml purges stale media files on cache rewrite and enforces vMerge across gridSpan`() {
+        val documentXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:tbl>
+                  <w:tr>
+                    <w:tc>
+                      <w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr>
+                      <w:p><w:r><w:t>SpanTop</w:t></w:r></w:p>
+                    </w:tc>
+                  </w:tr>
+                  <w:tr>
+                    <w:tc>
+                      <w:tcPr><w:gridSpan w:val="2"/></w:tcPr>
+                      <w:p><w:r><w:t>Interrupt</w:t></w:r></w:p>
+                    </w:tc>
+                  </w:tr>
+                  <w:tr>
+                    <w:tc>
+                      <w:tcPr><w:vMerge/></w:tcPr>
+                      <w:p><w:r><w:t>LeftCol</w:t></w:r></w:p>
+                    </w:tc>
+                    <w:tc>
+                      <w:tcPr><w:vMerge/></w:tcPr>
+                      <w:p><w:r><w:t>RightCol</w:t></w:r></w:p>
+                    </w:tc>
+                  </w:tr>
+                </w:tbl>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zip ->
+            zip.putNextEntry(ZipEntry("word/document.xml"))
+            zip.write(documentXml.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+
+        val mediaDir = Files.createTempDirectory("quillshelf_docx_stale_test").toFile()
+        try {
+            val staleFile = File(mediaDir, "media_stale_old.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val html = DocxHtmlRenderer.renderToHtml(ByteArrayInputStream(baos.toByteArray()), mediaDir)
+            assertFalse("Stale media file must be purged on rewrite", staleFile.exists())
+            assertTrue("Expected Interrupt row", html.contains("Interrupt"))
+            assertTrue("RightCol must not be swallowed by cleared spanning vMerge", html.contains("RightCol"))
+        } finally {
+            mediaDir.deleteRecursively()
+        }
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun `renderToHtml rejects oversized ZIP entry exceeding 10 MB limit`() {
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zip ->
+            zip.putNextEntry(ZipEntry("word/document.xml"))
+            val chunk = ByteArray(1024 * 1024) { 'a'.code.toByte() }
+            repeat(11) {
+                zip.write(chunk)
+            }
+            zip.closeEntry()
+        }
+        val mediaDir = Files.createTempDirectory("quillshelf_docx_bomb_test").toFile()
+        try {
+            DocxHtmlRenderer.renderToHtml(ByteArrayInputStream(baos.toByteArray()), mediaDir)
         } finally {
             mediaDir.deleteRecursively()
         }

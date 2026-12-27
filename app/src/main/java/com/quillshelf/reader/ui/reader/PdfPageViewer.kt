@@ -122,10 +122,10 @@ fun PdfPageViewer(
     val topSafeTapPx = with(density) { 96.dp.toPx() }
     val bottomSafeTapPx = with(density) { 120.dp.toPx() }
 
-    var zoomScale by remember { mutableFloatStateOf(1f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var zoomScale by remember(filePath) { mutableFloatStateOf(1f) }
+    var panOffset by remember(filePath) { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    var edgeOverscrollX by remember { mutableFloatStateOf(0f) }
+    var edgeOverscrollX by remember(filePath) { mutableFloatStateOf(0f) }
 
     var selectedPageIndex by remember { mutableStateOf<Int?>(null) }
     var selectedWordRange by remember { mutableStateOf<IntRange?>(null) }
@@ -169,7 +169,7 @@ fun PdfPageViewer(
         PageFlipStyle.VERTICAL -> {
             val listState = rememberLazyListState(initialFirstVisibleItemIndex = clampedInitial)
             var suppressPageCallback by remember { mutableStateOf(false) }
-            var lastReportedPage by remember { mutableIntStateOf(clampedInitial) }
+            var lastReportedPage by remember(filePath) { mutableIntStateOf(clampedInitial) }
             val currentOnPageChanged by rememberUpdatedState(onPageChanged)
             val currentOnExternalTargetConsumed by rememberUpdatedState(onExternalTargetConsumed)
             val currentSafePageCount by rememberUpdatedState(safePageCount)
@@ -177,18 +177,20 @@ fun PdfPageViewer(
             LaunchedEffect(externalTargetPage) {
                 val rawTarget = externalTargetPage ?: return@LaunchedEffect
                 val target = rawTarget.coerceIn(0, currentSafePageCount - 1)
-                // Consume immediately so recompositions/cancellations cannot re-trigger scrollToItem.
-                currentOnExternalTargetConsumed()
                 if (selectedPageIndex != null && selectedPageIndex != target) {
                     clearSelection()
                 }
-                if (listState.firstVisibleItemIndex != target) {
-                    suppressPageCallback = true
-                    try {
+                zoomScale = 1f
+                panOffset = Offset.Zero
+                edgeOverscrollX = 0f
+                suppressPageCallback = true
+                try {
+                    if (listState.firstVisibleItemIndex != target) {
                         listState.scrollToItem(target)
-                    } finally {
-                        suppressPageCallback = false
                     }
+                } finally {
+                    suppressPageCallback = false
+                    currentOnExternalTargetConsumed()
                 }
                 if (lastReportedPage != target) {
                     lastReportedPage = target
@@ -212,21 +214,27 @@ fun PdfPageViewer(
             }
 
             DisposableEffect(volumeButtonsFlip, listState, safePageCount) {
-                if (volumeButtonsFlip) {
-                    VolumeKeyPageTurnDispatcher.onVolumePageTurn = { delta ->
-                        val next = (listState.firstVisibleItemIndex + delta).coerceIn(0, safePageCount - 1)
-                        if (next != listState.firstVisibleItemIndex) {
-                            coroutineScope.launch { listState.animateScrollToItem(next) }
-                            true
-                        } else {
-                            false
-                        }
+                val handler: (Int) -> Boolean = { delta ->
+                    val next = (listState.firstVisibleItemIndex + delta).coerceIn(0, safePageCount - 1)
+                    if (next != listState.firstVisibleItemIndex) {
+                        zoomScale = 1f
+                        panOffset = Offset.Zero
+                        edgeOverscrollX = 0f
+                        coroutineScope.launch { listState.animateScrollToItem(next) }
+                        true
+                    } else {
+                        false
                     }
-                } else {
+                }
+                if (volumeButtonsFlip) {
+                    VolumeKeyPageTurnDispatcher.onVolumePageTurn = handler
+                } else if (VolumeKeyPageTurnDispatcher.onVolumePageTurn === handler) {
                     VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
                 }
                 onDispose {
-                    VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+                    if (VolumeKeyPageTurnDispatcher.onVolumePageTurn === handler) {
+                        VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+                    }
                 }
             }
 
@@ -314,6 +322,9 @@ fun PdfPageViewer(
                                 val target = link.targetPage
                                 if (target != null && target in 0 until safePageCount) {
                                     onJumpBackTrack(listState.firstVisibleItemIndex, target)
+                                    zoomScale = 1f
+                                    panOffset = Offset.Zero
+                                    edgeOverscrollX = 0f
                                     coroutineScope.launch {
                                         suppressPageCallback = true
                                         try {
@@ -348,7 +359,7 @@ fun PdfPageViewer(
                 pageCount = { safePageCount }
             )
             var suppressPageCallback by remember { mutableStateOf(false) }
-            var lastReportedPage by remember { mutableIntStateOf(clampedInitial) }
+            var lastReportedPage by remember(filePath) { mutableIntStateOf(clampedInitial) }
             val currentOnPageChanged by rememberUpdatedState(onPageChanged)
             val currentOnExternalTargetConsumed by rememberUpdatedState(onExternalTargetConsumed)
             val currentSafePageCount by rememberUpdatedState(safePageCount)
@@ -356,17 +367,20 @@ fun PdfPageViewer(
             LaunchedEffect(externalTargetPage) {
                 val rawTarget = externalTargetPage ?: return@LaunchedEffect
                 val target = rawTarget.coerceIn(0, currentSafePageCount - 1)
-                currentOnExternalTargetConsumed()
                 if (selectedPageIndex != null && selectedPageIndex != target) {
                     clearSelection()
                 }
-                if (pagerState.currentPage != target) {
-                    suppressPageCallback = true
-                    try {
+                zoomScale = 1f
+                panOffset = Offset.Zero
+                edgeOverscrollX = 0f
+                suppressPageCallback = true
+                try {
+                    if (pagerState.currentPage != target) {
                         pagerState.scrollToPage(target)
-                    } finally {
-                        suppressPageCallback = false
                     }
+                } finally {
+                    suppressPageCallback = false
+                    currentOnExternalTargetConsumed()
                 }
                 if (lastReportedPage != target) {
                     lastReportedPage = target
@@ -390,21 +404,27 @@ fun PdfPageViewer(
             }
 
             DisposableEffect(volumeButtonsFlip, pagerState, safePageCount) {
-                if (volumeButtonsFlip) {
-                    VolumeKeyPageTurnDispatcher.onVolumePageTurn = { delta ->
-                        val next = (pagerState.currentPage + delta).coerceIn(0, safePageCount - 1)
-                        if (next != pagerState.currentPage) {
-                            coroutineScope.launch { pagerState.animateScrollToPage(next) }
-                            true
-                        } else {
-                            false
-                        }
+                val handler: (Int) -> Boolean = { delta ->
+                    val next = (pagerState.currentPage + delta).coerceIn(0, safePageCount - 1)
+                    if (next != pagerState.currentPage) {
+                        zoomScale = 1f
+                        panOffset = Offset.Zero
+                        edgeOverscrollX = 0f
+                        coroutineScope.launch { pagerState.animateScrollToPage(next) }
+                        true
+                    } else {
+                        false
                     }
-                } else {
+                }
+                if (volumeButtonsFlip) {
+                    VolumeKeyPageTurnDispatcher.onVolumePageTurn = handler
+                } else if (VolumeKeyPageTurnDispatcher.onVolumePageTurn === handler) {
                     VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
                 }
                 onDispose {
-                    VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+                    if (VolumeKeyPageTurnDispatcher.onVolumePageTurn === handler) {
+                        VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+                    }
                 }
             }
 
@@ -433,6 +453,7 @@ fun PdfPageViewer(
                                         edgeOverscrollX += (rawX - maxX)
                                         if (edgeOverscrollX > 72f) {
                                             edgeOverscrollX = 0f
+                                            zoomScale = 1f
                                             panOffset = Offset.Zero
                                             coroutineScope.launch {
                                                 pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
@@ -442,6 +463,7 @@ fun PdfPageViewer(
                                         edgeOverscrollX += (rawX + maxX)
                                         if (edgeOverscrollX < -72f) {
                                             edgeOverscrollX = 0f
+                                            zoomScale = 1f
                                             panOffset = Offset.Zero
                                             coroutineScope.launch {
                                                 pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(safePageCount - 1))
@@ -551,6 +573,9 @@ fun PdfPageViewer(
                                     val target = link.targetPage
                                     if (target != null && target in 0 until safePageCount) {
                                         onJumpBackTrack(pagerState.currentPage, target)
+                                        zoomScale = 1f
+                                        panOffset = Offset.Zero
+                                        edgeOverscrollX = 0f
                                         coroutineScope.launch {
                                             suppressPageCallback = true
                                             try {
@@ -649,6 +674,13 @@ fun PdfPageViewer(
 }
 
 private val NON_ALNUM_REGEX = Regex("[^a-z0-9]")
+private val WHITESPACE_REGEX = Regex("\\s+")
+
+internal fun resolvePdfZoomRenderWidthTier(baseWidthPx: Int, zoomScale: Float): Int {
+    val cappedBase = baseWidthPx.coerceIn(320, 2048)
+    val highTier = 2048.coerceAtLeast(cappedBase)
+    return if (zoomScale > 1.5f) highTier else cappedBase
+}
 
 private fun findWordAt(words: List<PdfPageWord>, xFrac: Float, yFrac: Float): Int? {
     val exact = words.indexOfFirst { w ->
@@ -704,20 +736,21 @@ private fun PdfRenderedPageItem(
         val baseWidthPx = with(density) {
             (maxWidth.toPx() * 1.35f).toInt().coerceIn(600, 2000)
         }
-        val desiredWidthPx = if (zoomScale > 1.5f) {
-            (baseWidthPx * zoomScale.coerceAtMost(2.5f)).toInt().coerceIn(baseWidthPx, 3200)
-        } else {
-            baseWidthPx
-        }
+        val desiredWidthPx = resolvePdfZoomRenderWidthTier(baseWidthPx, zoomScale)
         var targetWidthPx by remember(filePath, pageIndex, baseWidthPx) {
             mutableIntStateOf(baseWidthPx)
         }
-        LaunchedEffect(desiredWidthPx) {
-            if (desiredWidthPx <= targetWidthPx) {
+        LaunchedEffect(desiredWidthPx, zoomScale) {
+            if (desiredWidthPx == targetWidthPx) {
                 return@LaunchedEffect
             }
-            delay(180L)
-            targetWidthPx = desiredWidthPx
+            if (desiredWidthPx > targetWidthPx) {
+                delay(180L)
+                targetWidthPx = desiredWidthPx
+            } else if (zoomScale <= 1.2f) {
+                delay(180L)
+                targetWidthPx = desiredWidthPx
+            }
         }
         val bitmap by produceState<Bitmap?>(
             initialValue = null,
@@ -810,43 +843,56 @@ private fun PdfRenderedPageItem(
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier.fillMaxWidth()
                 )
-                // Draw saved highlight annotations directly over matching PDF words
+                // Draw saved highlight annotations directly over matching PDF words for this page
                 if (annotations.isNotEmpty() && pageWords.isNotEmpty()) {
-                    val normalizedPageWords = remember(pageWords) {
-                        pageWords.map { it.text.lowercase().replace(NON_ALNUM_REGEX, "") }
-                    }
-                    annotations.forEach { annotation ->
-                        if (annotation.position.startsWith("bookmark:")) return@forEach
-                        val queryTokens = annotation.highlightedText
-                            .split(Regex("\\s+"))
-                            .map { it.lowercase().replace(NON_ALNUM_REGEX, "") }
-                            .filter { it.isNotEmpty() }
-                        if (queryTokens.isEmpty() || queryTokens.size > normalizedPageWords.size) return@forEach
-                        val matchColor = Color(annotation.color.argbHex).copy(alpha = 0.36f)
-                        for (start in 0..(normalizedPageWords.size - queryTokens.size)) {
-                            var matched = true
-                            for (offset in queryTokens.indices) {
-                                if (normalizedPageWords[start + offset] != queryTokens[offset]) {
-                                    matched = false
+                    val highlightMatches = remember(pageIndex, pageWords, annotations) {
+                        val pagePrefix = "pdf_page:$pageIndex"
+                        val normalizedPageWords = pageWords.map {
+                            it.text.lowercase().replace(NON_ALNUM_REGEX, "")
+                        }
+                        val matches = mutableListOf<Pair<IntRange, Color>>()
+                        for (annotation in annotations) {
+                            if (annotation.position.startsWith("bookmark:")) continue
+                            if (annotation.position != pagePrefix &&
+                                !annotation.position.startsWith("$pagePrefix:")
+                            ) {
+                                continue
+                            }
+                            val queryTokens = annotation.highlightedText
+                                .split(WHITESPACE_REGEX)
+                                .map { it.lowercase().replace(NON_ALNUM_REGEX, "") }
+                                .filter { it.isNotEmpty() }
+                            if (queryTokens.isEmpty() || queryTokens.size > normalizedPageWords.size) continue
+                            val matchColor = Color(annotation.color.argbHex).copy(alpha = 0.36f)
+                            for (start in 0..(normalizedPageWords.size - queryTokens.size)) {
+                                var matched = true
+                                for (offset in queryTokens.indices) {
+                                    if (normalizedPageWords[start + offset] != queryTokens[offset]) {
+                                        matched = false
+                                        break
+                                    }
+                                }
+                                if (matched) {
+                                    matches.add((start until (start + queryTokens.size)) to matchColor)
                                     break
                                 }
                             }
-                            if (matched) {
-                                for (idx in start until (start + queryTokens.size)) {
-                                    val w = pageWords[idx]
-                                    val leftPx = (w.leftFrac * pageWidthPx).roundToInt()
-                                    val topPx = (w.topFrac * pageHeightPx).roundToInt()
-                                    val wDp = with(density) { ((w.rightFrac - w.leftFrac) * pageWidthPx).coerceAtLeast(6f).toDp() }
-                                    val hDp = with(density) { ((w.bottomFrac - w.topFrac) * pageHeightPx).coerceAtLeast(10f).toDp() }
-                                    Box(
-                                        modifier = Modifier
-                                            .offset { IntOffset(leftPx, topPx) }
-                                            .size(width = wDp, height = hDp)
-                                            .background(matchColor, RoundedCornerShape(2.dp))
-                                    )
-                                }
-                                break
-                            }
+                        }
+                        matches
+                    }
+                    highlightMatches.forEach { (range, matchColor) ->
+                        for (idx in range) {
+                            val w = pageWords[idx]
+                            val leftPx = (w.leftFrac * pageWidthPx).roundToInt()
+                            val topPx = (w.topFrac * pageHeightPx).roundToInt()
+                            val wDp = with(density) { ((w.rightFrac - w.leftFrac) * pageWidthPx).coerceAtLeast(6f).toDp() }
+                            val hDp = with(density) { ((w.bottomFrac - w.topFrac) * pageHeightPx).coerceAtLeast(10f).toDp() }
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(leftPx, topPx) }
+                                    .size(width = wDp, height = hDp)
+                                    .background(matchColor, RoundedCornerShape(2.dp))
+                            )
                         }
                     }
                 }
@@ -887,7 +933,7 @@ private fun PdfRenderedPageItem(
                     }
                     val startWord = pageWords[safeStart]
                     val endWord = pageWords[safeEnd]
-                    val touchTargetPx = with(density) { 36.dp.toPx() }
+                    val touchTargetPx = with(density) { 44.dp.toPx() }
                     Box(
                         modifier = Modifier
                             .offset {
@@ -896,7 +942,7 @@ private fun PdfRenderedPageItem(
                                     ((startWord.topFrac * pageHeightPx) - touchTargetPx * 0.72f).roundToInt()
                                 )
                             }
-                            .size(36.dp)
+                            .size(44.dp)
                             .pointerInput(pageIndex, pageWords, pageWidthPx, pageHeightPx) {
                                 var dragPos = Offset.Zero
                                 detectDragGestures(
@@ -943,7 +989,7 @@ private fun PdfRenderedPageItem(
                                     ((endWord.bottomFrac * pageHeightPx) - touchTargetPx * 0.28f).roundToInt()
                                 )
                             }
-                            .size(36.dp)
+                            .size(44.dp)
                             .pointerInput(pageIndex, pageWords, pageWidthPx, pageHeightPx) {
                                 var dragPos = Offset.Zero
                                 detectDragGestures(
@@ -983,6 +1029,7 @@ private fun PdfRenderedPageItem(
                         )
                     }
                 }
+                val linkInteractionSource = remember { MutableInteractionSource() }
                 pageLinks.forEach { link ->
                     val leftPx = (link.leftFrac * pageWidthPx).roundToInt()
                     val topPx = (link.topFrac * pageHeightPx).roundToInt()
@@ -997,7 +1044,7 @@ private fun PdfRenderedPageItem(
                             .offset { IntOffset(leftPx, topPx) }
                             .size(width = linkWidthDp, height = linkHeightDp)
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = linkInteractionSource,
                                 indication = null,
                                 onClick = { onLinkClick(link) }
                             )
@@ -1009,7 +1056,7 @@ private fun PdfRenderedPageItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.707f)
-                    .background(Color(0xFFF3F4F8)),
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(
@@ -1019,7 +1066,7 @@ private fun PdfRenderedPageItem(
                 Text(
                     text = "${pageIndex + 1}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.Gray,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp)
@@ -1059,6 +1106,10 @@ internal fun Modifier.twoFingerPinchZoom(
         .pointerInput(Unit) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
+                val slop = viewConfiguration.touchSlop
+                var panAxisLock = 0 // 0 = undecided, 1 = horizontal pan, 2 = vertical pass-through
+                var accumDx = 0f
+                var accumDy = 0f
                 do {
                     val event = awaitPointerEvent()
                     val pressedCount = event.changes.count { it.pressed }
@@ -1070,8 +1121,14 @@ internal fun Modifier.twoFingerPinchZoom(
                         val nextScale = (scaleNow * zoom).coerceIn(1f, 3.5f)
                         val isDragging = pan.getDistance() > 3f
                         val shouldConsumePan = if (currentAllowVertical && pressedCount == 1) {
-                            abs(pan.x) > abs(pan.y) * 1.15f
+                            accumDx += abs(pan.x)
+                            accumDy += abs(pan.y)
+                            if (panAxisLock == 0 && (accumDx > slop || accumDy > slop)) {
+                                panAxisLock = if (accumDx > accumDy * 1.15f) 1 else 2
+                            }
+                            panAxisLock == 1
                         } else {
+                            panAxisLock = 0
                             true
                         }
                         if (nextScale <= 1.02f && zoom < 1f) {

@@ -1,6 +1,7 @@
 package com.quillshelf.reader.ui.reader
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -57,12 +58,14 @@ fun DocxOriginalViewer(
     onTextSelected: ((text: String, bounds: Rect) -> Unit)? = null,
     onSelectionCleared: (() -> Unit)? = null,
     clearSelectionSignal: Int = 0,
-    pageColors: ReaderPageColors? = null
+    pageColors: ReaderPageColors? = null,
+    volumeButtonsFlip: Boolean = false
 ) {
     val context = LocalContext.current
     val currentOnProgressChanged by rememberUpdatedState(onProgressChanged)
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnExternalTargetConsumed by rememberUpdatedState(onExternalTargetConsumed)
+    val currentExternalTargetFraction by rememberUpdatedState(externalTargetFraction)
     val currentInitialFraction by rememberUpdatedState(initialProgressFraction)
     val currentOnTextSelected by rememberUpdatedState(onTextSelected)
     val currentOnSelectionCleared by rememberUpdatedState(onSelectionCleared)
@@ -107,8 +110,39 @@ fun DocxOriginalViewer(
         val wv = webViewRef
         if (pageLoaded && wv != null) {
             val clamped = target.coerceIn(0f, 1f)
-            wv.evaluateJavascript("window.__quillshelfScrollToFraction($clamped);", null)
+            wv.evaluateJavascript(
+                "window.__quillshelfScrollToFraction && window.__quillshelfScrollToFraction($clamped);",
+                null
+            )
             currentOnExternalTargetConsumed()
+        }
+    }
+
+    DisposableEffect(volumeButtonsFlip, webViewRef) {
+        val wv = webViewRef
+        val handler: (Int) -> Boolean = { delta ->
+            if (wv != null && wv.height > 0) {
+                val stepPx = (wv.height * 0.85f).toInt().coerceAtLeast(100) * delta
+                val canScroll = wv.canScrollVertically(if (delta > 0) 1 else -1)
+                if (canScroll) {
+                    wv.scrollBy(0, stepPx)
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        if (volumeButtonsFlip && wv != null) {
+            VolumeKeyPageTurnDispatcher.onVolumePageTurn = handler
+        } else if (VolumeKeyPageTurnDispatcher.onVolumePageTurn === handler) {
+            VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+        }
+        onDispose {
+            if (VolumeKeyPageTurnDispatcher.onVolumePageTurn === handler) {
+                VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
+            }
         }
     }
 
@@ -166,7 +200,7 @@ fun DocxOriginalViewer(
                 }
             }
             is DocxLoadState.Ready -> {
-                var loadedSignature by remember(filePath) { mutableStateOf<Int?>(null) }
+                var loadedState by remember(filePath) { mutableStateOf<DocxLoadState.Ready?>(null) }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { viewContext ->
@@ -241,20 +275,34 @@ fun DocxOriginalViewer(
                                     view: WebView?,
                                     request: WebResourceRequest?
                                 ): Boolean {
-                                    val scheme = request?.url?.scheme?.lowercase()
-                                    // Keep everything strictly offline; block external navigation
-                                    return scheme != "file"
+                                    val uri = request?.url ?: return true
+                                    val scheme = uri.scheme?.lowercase()
+                                    return when (scheme) {
+                                        "file" -> false
+                                        "http", "https", "mailto" -> {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, uri)
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }
+                                            true
+                                        }
+                                        else -> true
+                                    }
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     pageLoaded = true
-                                    val restore = currentInitialFraction.coerceIn(0f, 1f)
-                                    if (restore > 0.001f) {
-                                        view?.evaluateJavascript(
-                                            "window.__quillshelfScrollToFraction($restore);",
-                                            null
-                                        )
+                                    if (currentExternalTargetFraction == null) {
+                                        val restore = currentInitialFraction.coerceIn(0f, 1f)
+                                        if (restore > 0.001f) {
+                                            view?.evaluateJavascript(
+                                                "window.__quillshelfScrollToFraction && window.__quillshelfScrollToFraction($restore);",
+                                                null
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -262,9 +310,8 @@ fun DocxOriginalViewer(
                         }
                     },
                     update = { webView ->
-                        val sig = state.html.hashCode()
-                        if (loadedSignature != sig) {
-                            loadedSignature = sig
+                        if (loadedState !== state) {
+                            loadedState = state
                             val prewrittenIndex = state.indexFile
                             if (prewrittenIndex != null && prewrittenIndex.exists()) {
                                 webView.loadUrl("file://${prewrittenIndex.absolutePath}")
