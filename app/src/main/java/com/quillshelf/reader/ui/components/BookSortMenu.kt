@@ -56,6 +56,7 @@ fun BookSortDropdownButton(
     selectedSort: BookSortOption?,
     onSelectSort: (BookSortOption) -> Unit,
     onClearList: (() -> Unit)? = null,
+    listTitle: String? = null,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -122,10 +123,11 @@ fun BookSortDropdownButton(
     }
 
     if (showClearConfirm && onClearList != null) {
+        val resolvedTitle = listTitle?.takeIf { it.isNotBlank() } ?: "list"
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("Clear list?") },
-            text = { Text("This will remove all items from this list. Your files will not be deleted.") },
+            title = { Text("Clear $resolvedTitle?") },
+            text = { Text("This will remove all items from $resolvedTitle. Your files will not be deleted.") },
             confirmButton = {
                 TextButton(
                     onClick = {

@@ -5,13 +5,24 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -22,12 +33,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.Book
 import com.quillshelf.reader.ui.library.BookWithProgress
+import com.quillshelf.reader.ui.theme.LocalGlassColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -81,33 +94,40 @@ class BookActionsController(
         )
     }
 
+    /**
+     * Minimal selection header inside scrollable content.
+     * The single canonical action surface in selection mode is [FloatingSelectionOverlay]
+     * so action controls are never duplicated and remain reachable while scrolled.
+     */
     @Composable
     fun SelectionTopBar() {
-        val selectedBooks = remember(visibleBooks, selectedBookIds) {
-            visibleBooks.filter { it.id in selectedBookIds }
-        }
-        val singleBook = selectedBooks.singleOrNull()
-        MultiSelectTopBar(
-            selectedCount = selectedBookIds.size,
-            onClearSelection = actionsViewModel::clearSelection,
-            onOpenCollections = { actionsViewModel.openCollectionsSheet(selectedBookIds) },
-            onShareSelected = { BookFileSharer.shareBooks(context, selectedBooks) },
-            onMoveToTrashSelected = { actionsViewModel.moveBooksToTrash(selectedBooks) },
-            onCopySelected = launchCopyPicker,
-            onSelectAll = { actionsViewModel.selectAll(visibleBooks.map { it.id }) },
-            onRemoveFromReadingSelected = if (
-                singleBook != null && inProgressBookIds?.contains(singleBook.id) == true
+        val glassColors = LocalGlassColors.current
+        LiquidGlassPanel(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            tintAlpha = 0.74f,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                { actionsViewModel.removeFromReading(singleBook) }
-            } else {
-                null
-            },
-            onEditSelected = if (singleBook != null) {
-                { actionsViewModel.openEditDialog(singleBook) }
-            } else {
-                null
+                LiquidGlassCircleButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = "Exit selection mode",
+                    onClick = actionsViewModel::clearSelection,
+                    size = 44.dp,
+                    tint = glassColors.textPrimary
+                )
+                Text(
+                    text = "${selectedBookIds.size} selected",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = glassColors.textPrimary
+                )
             }
-        )
+        }
     }
 
     @Composable
@@ -130,6 +150,7 @@ class BookActionsController(
                     modifier = Modifier.widthIn(max = 320.dp),
                     shape = RoundedCornerShape(999.dp),
                     tintAlpha = 0.90f,
+                    useFrostedGlass = true,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     BookActionRow(
@@ -158,7 +179,19 @@ class BookActionsController(
             onShareSelected = { BookFileSharer.shareBooks(context, selectedBooks) },
             onMoveToTrashSelected = { actionsViewModel.moveBooksToTrash(selectedBooks) },
             onCopySelected = launchCopyPicker,
-            onSelectAll = { actionsViewModel.selectAll(visibleBooks.map { it.id }) }
+            onSelectAll = { actionsViewModel.selectAll(visibleBooks.map { it.id }) },
+            onRemoveFromReadingSelected = if (
+                singleBook != null && inProgressBookIds?.contains(singleBook.id) == true
+            ) {
+                { actionsViewModel.removeFromReading(singleBook) }
+            } else {
+                null
+            },
+            onEditSelected = if (singleBook != null) {
+                { actionsViewModel.openEditDialog(singleBook) }
+            } else {
+                null
+            }
         )
     }
 }
@@ -229,7 +262,10 @@ fun BookActionsOverlays(
     val memberCollectionIds by actionsViewModel.memberCollectionIdsForSheet.collectAsStateWithLifecycle()
     val editingBook by actionsViewModel.editingBook.collectAsStateWithLifecycle()
     val collectionError by actionsViewModel.collectionError.collectAsStateWithLifecycle()
+    val undoEvent by actionsViewModel.undoEvent.collectAsStateWithLifecycle()
     val errorContext = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val dockOwner = remember { Any() }
 
     LaunchedEffect(collectionError) {
         val msg = collectionError ?: return@LaunchedEffect
@@ -237,10 +273,37 @@ fun BookActionsOverlays(
         actionsViewModel.clearCollectionError()
     }
 
-    DisposableEffect(selectedIds.isNotEmpty()) {
-        MultiSelectDockState.isActive = selectedIds.isNotEmpty()
+    LaunchedEffect(undoEvent) {
+        val event = undoEvent ?: return@LaunchedEffect
+        val message = when (event) {
+            is BookActionUndoEvent.MovedToTrash -> {
+                val count = event.books.size
+                if (count == 1) {
+                    "Moved \"${event.books.first().displayTitle}\" to Trash"
+                } else {
+                    "Moved $count books to Trash"
+                }
+            }
+            is BookActionUndoEvent.RemovedFromReading -> {
+                "Removed \"${event.book.displayTitle}\" from Reading"
+            }
+        }
+        val result = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = "Undo",
+            duration = SnackbarDuration.Short
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            actionsViewModel.undoLastAction(event)
+        } else {
+            actionsViewModel.clearUndoEvent()
+        }
+    }
+
+    DisposableEffect(dockOwner, selectedIds.isNotEmpty()) {
+        MultiSelectDockState.setActive(dockOwner, selectedIds.isNotEmpty())
         onDispose {
-            MultiSelectDockState.isActive = false
+            MultiSelectDockState.setActive(dockOwner, false)
         }
     }
 
@@ -250,6 +313,17 @@ fun BookActionsOverlays(
 
     if (collectionsSheetIds == null && editingBook == null) {
         controller?.FloatingSelectionOverlay()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 104.dp)
+            .zIndex(20f),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        SnackbarHost(hostState = snackbarHostState)
     }
 
     BookCollectionsBottomSheet(

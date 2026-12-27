@@ -688,8 +688,11 @@ private val SpanishStrings = AppStrings(
     backToLibrary = "Volver a la biblioteca"
 )
 
-fun stringsForLanguage(code: String): AppStrings {
-    val resolved = if (code == "system") Locale.getDefault().language else code
+fun stringsForLanguage(
+    code: String,
+    systemLocale: Locale = Locale.getDefault()
+): AppStrings {
+    val resolved = if (code == "system") systemLocale.language else code
     return when (resolved.lowercase(Locale.ROOT)) {
         "ar" -> ArabicStrings
         "el" -> GreekStrings
