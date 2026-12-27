@@ -29,12 +29,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,8 +49,8 @@ import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
-import java.text.SimpleDateFormat
-import java.util.Calendar
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
@@ -87,7 +90,8 @@ fun StatsScreen(
                         style = MaterialTheme.typography.headlineMedium,
                         fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold,
-                        color = glassColors.textPrimary
+                        color = glassColors.textPrimary,
+                        modifier = Modifier.semantics { heading() }
                     )
                     Text(
                         text = "Daily goal & weekly momentum",
@@ -140,14 +144,18 @@ fun StatsScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = dailyTimeLabel,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = glassColors.textPrimary
+                                    color = glassColors.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                                 Text(
                                     text = "of 30m",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = glassColors.textSecondary
+                                    color = glassColors.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -168,7 +176,11 @@ fun StatsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${uiState.readingStats.streakDays} days",
+                                        text = if (uiState.readingStats.streakDays == 1) {
+                                            "1 day"
+                                        } else {
+                                            "${uiState.readingStats.streakDays} days"
+                                        },
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = glassColors.primaryAccent
@@ -202,16 +214,14 @@ fun StatsScreen(
                 val history = uiState.readingStats.dailyHistory
                 val todayMinutes = uiState.readingStats.dailyReadingMinutes.coerceAtLeast(0)
                 val locale = remember { Locale.getDefault() }
-                val fallbackMeta = remember(locale) {
-                    val cal = Calendar.getInstance()
-                    val shortFmt = SimpleDateFormat("EEEEE", locale)
-                    val medFmt = SimpleDateFormat("EEE", locale)
+                val shortFmt = remember(locale) { DateTimeFormatter.ofPattern("EEEEE", locale) }
+                val medFmt = remember(locale) { DateTimeFormatter.ofPattern("EEE", locale) }
+                val fallbackMeta = remember(locale, todayMinutes) {
+                    val today = LocalDate.now()
                     (6 downTo 0).map { daysAgo ->
-                        val dayCal = (cal.clone() as Calendar).apply {
-                            add(Calendar.DAY_OF_YEAR, -daysAgo)
-                        }
-                        val narrow = shortFmt.format(dayCal.time)
-                        val med = medFmt.format(dayCal.time)
+                        val date = today.minusDays(daysAgo.toLong())
+                        val narrow = date.format(shortFmt)
+                        val med = date.format(medFmt)
                         Triple(
                             narrow.ifEmpty { med.take(1) },
                             if (daysAgo == 0) "Today" else med,
@@ -225,16 +235,11 @@ fun StatsScreen(
                     fallbackMeta.map { it.first }
                 }
                 val dayFullNames = if (history.size == 7) {
-                    val medFmt = remember(locale) { SimpleDateFormat("EEE", locale) }
                     history.map { point ->
                         if (point.isToday) {
                             "Today"
                         } else {
-                            val cal = Calendar.getInstance().apply {
-                                val delta = (java.time.LocalDate.now().toEpochDay() - point.epochDay).toInt()
-                                add(Calendar.DAY_OF_YEAR, -delta)
-                            }
-                            medFmt.format(cal.time)
+                            LocalDate.ofEpochDay(point.epochDay).format(medFmt)
                         }
                     }
                 } else {
@@ -248,10 +253,11 @@ fun StatsScreen(
                 val avgMinutes = (dayMinutes.sum() / 7).coerceAtLeast(0)
                 val maxDayMinutes = dayMinutes.maxOrNull()?.coerceAtLeast(45) ?: 45
                 val barFractions = dayMinutes.map { mins ->
-                    if (mins <= 0) 0.08f else (mins.toFloat() / maxDayMinutes.toFloat()).coerceIn(0.14f, 1f)
+                    if (mins <= 0) 0.06f else (mins.toFloat() / maxDayMinutes.toFloat()).coerceIn(0.14f, 1f)
                 }
-                var selectedDayIndex by remember { mutableIntStateOf(6) }
-                val selectedMinutes = dayMinutes[selectedDayIndex]
+                var selectedDayIndex by rememberSaveable { mutableIntStateOf(6) }
+                val safeSelectedIndex = selectedDayIndex.coerceIn(0, (dayMinutes.size - 1).coerceAtLeast(0))
+                val selectedMinutes = dayMinutes[safeSelectedIndex]
                 val selectedTimeText = if (selectedMinutes >= 60) {
                     "${selectedMinutes / 60}h ${selectedMinutes % 60}m"
                 } else {
@@ -263,10 +269,9 @@ fun StatsScreen(
                     contentPadding = PaddingValues(18.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 text = appStrings.lastSevenDays,
@@ -274,11 +279,10 @@ fun StatsScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = glassColors.textPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${dayFullNames[selectedDayIndex]} · $selectedTimeText (Avg ${avgMinutes}m)",
+                                text = "${dayFullNames[safeSelectedIndex]} · $selectedTimeText (Avg ${avgMinutes}m)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = glassColors.primaryAccent,
                                 fontWeight = FontWeight.Medium,
@@ -294,7 +298,7 @@ fun StatsScreen(
                             verticalAlignment = Alignment.Bottom
                         ) {
                             dayLabels.forEachIndexed { idx, label ->
-                                val isSelected = idx == selectedDayIndex
+                                val isSelected = idx == safeSelectedIndex
                                 val isToday = idx == dayLabels.lastIndex
                                 Column(
                                     modifier = Modifier
@@ -315,7 +319,7 @@ fun StatsScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth(0.65f)
                                                 .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                                                .height((60 * barFractions[idx].coerceIn(0.12f, 1f)).dp)
+                                                .height((60f * barFractions[idx]).dp)
                                                 .background(
                                                     when {
                                                         isSelected && isToday -> glassColors.secondaryTint
@@ -440,7 +444,7 @@ fun StatsScreen(
                                 )
                             }
                             LinearProgressIndicator(
-                                progress = { (item.progress?.percentageComplete ?: 0f).coerceIn(0f, 1f) },
+                                progress = { item.progressFraction },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(5.dp)

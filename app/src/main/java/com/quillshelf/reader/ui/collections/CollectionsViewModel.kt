@@ -37,8 +37,7 @@ data class CollectionsUiState(
     val allBooks: List<Book> = emptyList(),
     val selectedCollection: BookCollection? = null,
     val selectedCollectionBooks: List<BookWithProgress> = emptyList(),
-    val layoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID,
-    val expandedActionBookId: Long? = null
+    val layoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -51,7 +50,6 @@ class CollectionsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val selectedCollectionId = MutableStateFlow<Long?>(null)
-    private val expandedActionBookId = MutableStateFlow<Long?>(null)
     private val _collectionError = MutableStateFlow<String?>(null)
     val collectionError: StateFlow<String?> = _collectionError.asStateFlow()
 
@@ -82,8 +80,7 @@ class CollectionsViewModel @Inject constructor(
         bookRepository.observeAllBooks(),
         readingProgressRepository.observeAllProgress(),
         readerPreferencesDataStore.settings,
-        selectedCollectionId,
-        expandedActionBookId
+        selectedCollectionId
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val collections = values[0] as List<CollectionWithBookCount>
@@ -93,10 +90,12 @@ class CollectionsViewModel @Inject constructor(
         val recentProgress = values[2] as List<com.quillshelf.reader.domain.model.ReadingProgress>
         val settings = values[3] as com.quillshelf.reader.domain.model.ReaderSettings
         val selectedId = values[4] as Long?
-        val actionBookId = values[5] as Long?
 
         val selectedEntry = selectedId?.let { id ->
             collections.firstOrNull { it.collection.id == id }
+        }
+        if (selectedId != null && selectedEntry == null) {
+            selectedCollectionId.value = null
         }
         val progressByBookId = recentProgress.associateBy { it.bookId }
         val selectedBooks = selectedEntry?.books.orEmpty().map { book ->
@@ -108,8 +107,7 @@ class CollectionsViewModel @Inject constructor(
             allBooks = allBooks,
             selectedCollection = selectedEntry?.collection,
             selectedCollectionBooks = selectedBooks,
-            layoutMode = settings.libraryLayoutMode,
-            expandedActionBookId = actionBookId
+            layoutMode = settings.libraryLayoutMode
         )
     }.stateIn(
         scope = viewModelScope,
@@ -119,12 +117,10 @@ class CollectionsViewModel @Inject constructor(
 
     fun selectCollection(collectionId: Long) {
         selectedCollectionId.value = collectionId
-        expandedActionBookId.value = null
     }
 
     fun clearSelectedCollection() {
         selectedCollectionId.value = null
-        expandedActionBookId.value = null
     }
 
     fun toggleLayoutMode() {
@@ -139,23 +135,24 @@ class CollectionsViewModel @Inject constructor(
         }
     }
 
-    fun onBookLongPress(bookId: Long) {
-        expandedActionBookId.value = if (expandedActionBookId.value == bookId) null else bookId
-    }
-
-    fun dismissBookActions() {
-        expandedActionBookId.value = null
-    }
-
-    fun createCollection(name: String, selectedBookIds: Set<Long>) {
+    fun createCollection(
+        name: String,
+        selectedBookIds: Set<Long>,
+        onError: (String) -> Unit = {},
+        onSuccess: () -> Unit = {}
+    ) {
         val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) {
+            onError("Collection name cannot be empty")
+            return
+        }
         viewModelScope.launch {
             val duplicate = runCatching {
                 collectionRepository.findByNameIgnoreCase(trimmed)
             }.getOrNull()
             if (duplicate != null) {
-                _collectionError.value = "A collection named \"$trimmed\" already exists"
+                val msg = "A collection named \"$trimmed\" already exists"
+                onError(msg)
                 return@launch
             }
             runCatching {
@@ -165,46 +162,65 @@ class CollectionsViewModel @Inject constructor(
                 }
             }.onSuccess {
                 _collectionError.value = null
+                onSuccess()
             }.onFailure { error ->
-                _collectionError.value = if (error is SQLiteConstraintException) {
+                val msg = if (error is SQLiteConstraintException) {
                     "A collection named \"$trimmed\" already exists"
                 } else {
                     "Could not create collection: ${error.message ?: "Unknown error"}"
                 }
+                onError(msg)
             }
         }
     }
 
-    fun renameCollection(collectionId: Long, newName: String) {
+    fun renameCollection(
+        collectionId: Long,
+        newName: String,
+        onError: (String) -> Unit = {},
+        onSuccess: () -> Unit = {}
+    ) {
         val trimmed = newName.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) {
+            onError("Collection name cannot be empty")
+            return
+        }
         viewModelScope.launch {
             val duplicate = runCatching {
                 collectionRepository.findByNameIgnoreCase(trimmed)
             }.getOrNull()
             if (duplicate != null && duplicate.id != collectionId) {
-                _collectionError.value = "A collection named \"$trimmed\" already exists"
+                val msg = "A collection named \"$trimmed\" already exists"
+                onError(msg)
                 return@launch
             }
             runCatching {
                 collectionRepository.renameCollection(collectionId, trimmed)
             }.onSuccess {
                 _collectionError.value = null
+                onSuccess()
             }.onFailure { error ->
-                _collectionError.value = if (error is SQLiteConstraintException) {
+                val msg = if (error is SQLiteConstraintException) {
                     "A collection named \"$trimmed\" already exists"
                 } else {
                     "Could not rename collection: ${error.message ?: "Unknown error"}"
                 }
+                onError(msg)
             }
         }
     }
 
     fun deleteCollection(collectionId: Long) {
         viewModelScope.launch {
-            collectionRepository.deleteCollection(collectionId)
-            if (selectedCollectionId.value == collectionId) {
-                selectedCollectionId.value = null
+            runCatching {
+                collectionRepository.deleteCollection(collectionId)
+            }.onSuccess {
+                if (selectedCollectionId.value == collectionId) {
+                    selectedCollectionId.value = null
+                }
+                _collectionError.value = null
+            }.onFailure { error ->
+                _collectionError.value = "Could not delete collection: ${error.message ?: "Unknown error"}"
             }
         }
     }

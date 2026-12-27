@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -27,27 +28,23 @@ class LibraryViewModel @Inject constructor(
     private val readerPreferencesDataStore: ReaderPreferencesDataStore
 ) : ViewModel() {
 
-    private val hasDismissedInitialPrompt = MutableStateFlow(false)
     private val permissionRefreshTrigger = MutableStateFlow(0)
     private val searchQuery = MutableStateFlow("")
     private val isSearchVisible = MutableStateFlow(false)
-    private val expandedActionBookId = MutableStateFlow<Long?>(null)
 
     private val configFlow = combine(
         libraryRootRepository.libraryRootUri,
         libraryRootRepository.hasValidPermission,
         libraryRootRepository.scanStatus,
-        hasDismissedInitialPrompt,
         permissionRefreshTrigger
-    ) { rootUri, hasPermission, scanStatus, dismissed, _ ->
+    ) { rootUri, hasPermission, scanStatus, _ ->
         val effectivePermission = hasPermission ||
             (rootUri == com.quillshelf.reader.data.saf.SafLibraryManager.FULL_DEVICE_SCAN_URI &&
                 libraryRootRepository.isAllFilesAccessGranted())
         ConfigSnapshot(
             rootUri = rootUri,
             hasPermission = effectivePermission,
-            scanStatus = scanStatus,
-            shouldPrompt = false
+            scanStatus = scanStatus
         )
     }
 
@@ -60,15 +57,8 @@ class LibraryViewModel @Inject constructor(
         val booksWithProgress = books.map { book ->
             BookWithProgress(book = book, progress = progressByBookId[book.id])
         }
-        val mostRecentBookId = recentProgressList.firstOrNull()?.bookId
-        val currentBook = booksWithProgress.firstOrNull { it.book.id == mostRecentBookId }
-            ?: booksWithProgress
-                .filter { it.progress != null || it.book.haveRead }
-                .maxByOrNull { it.progress?.lastReadTimestamp ?: 0L }
-            ?: booksWithProgress.firstOrNull()
         LibraryContentSnapshot(
             books = booksWithProgress,
-            currentBook = currentBook,
             stats = stats
         )
     }
@@ -76,14 +66,12 @@ class LibraryViewModel @Inject constructor(
     private val uiInteractionFlow = combine(
         searchQuery,
         isSearchVisible,
-        readerPreferencesDataStore.settings,
-        expandedActionBookId
-    ) { query, visible, settings, actionBookId ->
+        readerPreferencesDataStore.settings
+    ) { query, visible, settings ->
         UiInteractionSnapshot(
             query = query,
             isSearchVisible = visible,
-            layoutMode = settings.libraryLayoutMode,
-            expandedActionBookId = actionBookId
+            layoutMode = settings.libraryLayoutMode
         )
     }
 
@@ -107,16 +95,13 @@ class LibraryViewModel @Inject constructor(
         LibraryUiState(
             libraryRootUri = config.rootUri,
             hasValidPermission = config.hasPermission,
-            shouldPromptFolderPicker = config.shouldPrompt,
             scanStatus = config.scanStatus,
             books = content.books,
             filteredBooks = filtered,
-            currentBook = content.currentBook,
             readingStats = content.stats,
             searchQuery = interaction.query,
             isSearchVisible = interaction.isSearchVisible,
-            layoutMode = interaction.layoutMode,
-            expandedActionBookId = interaction.expandedActionBookId
+            layoutMode = interaction.layoutMode
         )
     }.stateIn(
         scope = viewModelScope,
@@ -132,12 +117,7 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun onFolderPicked(uri: Uri?) {
-        if (uri == null) {
-            hasDismissedInitialPrompt.value = true
-            return
-        }
-        hasDismissedInitialPrompt.value = false
+    fun setLibraryRoot(uri: Uri) {
         viewModelScope.launch {
             libraryRootRepository.setLibraryRoot(uri)
         }
@@ -148,20 +128,20 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun onAllFilesAccessResult() {
-        permissionRefreshTrigger.value++
-        val needsRootOrScan = uiState.value.libraryRootUri == null || !uiState.value.hasValidPermission
-        if (libraryRootRepository.isAllFilesAccessGranted() && needsRootOrScan) {
-            viewModelScope.launch {
-                libraryRootRepository.enableFullDeviceScan()
-            }
-        }
+        refreshPermissionAndMaybeEnableFullScan()
     }
 
     fun refreshPermissionState() {
+        refreshPermissionAndMaybeEnableFullScan()
+    }
+
+    private fun refreshPermissionAndMaybeEnableFullScan() {
         permissionRefreshTrigger.value++
-        val needsRootOrScan = uiState.value.libraryRootUri == null || !uiState.value.hasValidPermission
-        if (libraryRootRepository.isAllFilesAccessGranted() && needsRootOrScan) {
-            viewModelScope.launch {
+        if (!libraryRootRepository.isAllFilesAccessGranted()) return
+        viewModelScope.launch {
+            val persistedRootUri = libraryRootRepository.libraryRootUri.first()
+            val hasValidPermission = libraryRootRepository.hasValidPermission.first()
+            if (persistedRootUri == null || !hasValidPermission) {
                 libraryRootRepository.enableFullDeviceScan()
             }
         }
@@ -191,31 +171,20 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun onBookLongPress(bookId: Long) {
-        expandedActionBookId.value = if (expandedActionBookId.value == bookId) null else bookId
-    }
-
-    fun dismissBookActions() {
-        expandedActionBookId.value = null
-    }
-
     private data class UiInteractionSnapshot(
         val query: String,
         val isSearchVisible: Boolean,
-        val layoutMode: LibraryLayoutMode,
-        val expandedActionBookId: Long?
+        val layoutMode: LibraryLayoutMode
     )
 
     private data class ConfigSnapshot(
         val rootUri: String?,
         val hasPermission: Boolean,
-        val scanStatus: ScanStatus,
-        val shouldPrompt: Boolean
+        val scanStatus: ScanStatus
     )
 
     private data class LibraryContentSnapshot(
         val books: List<BookWithProgress>,
-        val currentBook: BookWithProgress?,
         val stats: ReadingStats
     )
 }

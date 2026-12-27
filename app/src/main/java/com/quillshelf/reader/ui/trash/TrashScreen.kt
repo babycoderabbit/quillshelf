@@ -38,7 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -109,13 +112,15 @@ fun TrashScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = glassColors.textPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics { heading() }
                             )
                             Text(
                                 text = if (uiState.items.isEmpty()) {
                                     appStrings.trashRecoveryWindow
                                 } else {
-                                    "${uiState.items.size} items · ${appStrings.trashRecoveryWindow}"
+                                    val countLabel = if (uiState.items.size == 1) "1 item" else "${uiState.items.size} items"
+                                    "$countLabel · ${appStrings.trashRecoveryWindow}"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = glassColors.textSecondary,
@@ -125,13 +130,48 @@ fun TrashScreen(
                         }
                     }
                     if (uiState.items.isNotEmpty()) {
-                        TextButton(onClick = { showEmptyTrashConfirm = true }) {
+                        TextButton(
+                            onClick = { showEmptyTrashConfirm = true },
+                            enabled = !uiState.isEmptyingTrash && uiState.busyBookIds.isEmpty()
+                        ) {
                             Text(
-                                text = "Empty",
-                                color = MaterialTheme.colorScheme.error,
+                                text = if (uiState.isEmptyingTrash) "Emptying..." else "Empty",
+                                color = if (!uiState.isEmptyingTrash && uiState.busyBookIds.isEmpty()) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    glassColors.textSecondary
+                                },
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false
                             )
+                        }
+                    }
+                }
+            }
+
+            uiState.errorMessage?.let { error ->
+                item(key = "trash_error_banner") {
+                    LiquidGlassPanel(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        tintAlpha = 0.85f,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = viewModel::clearError) {
+                                Text("Dismiss", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -153,12 +193,14 @@ fun TrashScreen(
                                 text = appStrings.trashEmpty,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = glassColors.textPrimary
+                                color = glassColors.textPrimary,
+                                textAlign = TextAlign.Center
                             )
                             Text(
                                 text = "Books you move to Trash stay here for 7 days before being permanently deleted.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = glassColors.textSecondary
+                                color = glassColors.textSecondary,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -168,6 +210,7 @@ fun TrashScreen(
                     items = uiState.items,
                     key = { it.book.id }
                 ) { item ->
+                    val isBusy = uiState.isEmptyingTrash || item.book.id in uiState.busyBookIds
                     val remainingLabel = when {
                         item.daysRemaining <= 0L -> appStrings.pendingDeletion
                         item.daysRemaining == 1L -> "1 day remaining"
@@ -219,6 +262,7 @@ fun TrashScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = { viewModel.restoreBook(item.book.id) },
+                                    enabled = !isBusy,
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
                                     Icon(
@@ -227,11 +271,16 @@ fun TrashScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text(appStrings.restore)
+                                    Text(
+                                        text = appStrings.restore,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
 
                                 Button(
                                     onClick = { itemToDelete = item },
+                                    enabled = !isBusy,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.error,
                                         contentColor = MaterialTheme.colorScheme.onError
@@ -244,7 +293,11 @@ fun TrashScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text(appStrings.deleteNow)
+                                    Text(
+                                        text = appStrings.deleteNow,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }

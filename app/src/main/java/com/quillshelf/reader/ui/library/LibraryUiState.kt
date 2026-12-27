@@ -25,19 +25,32 @@ data class BookWithProgress(
         } else {
             (progressFraction * 100f).roundToInt().coerceIn(0, 100)
         }
+
+    val isCompleted: Boolean
+        get() = book.haveRead || (progress?.percentageComplete ?: 0f) >= COMPLETED_PROGRESS_THRESHOLD
+
+    val isInProgress: Boolean
+        get() = !isCompleted && (
+            (progress?.characterOffset ?: 0L) > 0L ||
+                (progress?.percentageComplete ?: 0f) > 0f
+            )
+
+    val isStarted: Boolean
+        get() = isCompleted || isInProgress
+
+    companion object {
+        const val COMPLETED_PROGRESS_THRESHOLD = 0.995f
+    }
 }
 
 data class LibraryUiState(
     val libraryRootUri: String? = null,
     val hasValidPermission: Boolean = false,
-    val shouldPromptFolderPicker: Boolean = false,
     val scanStatus: ScanStatus = ScanStatus.Idle,
     val books: List<BookWithProgress> = emptyList(),
     val filteredBooks: List<BookWithProgress> = emptyList(),
-    val currentBook: BookWithProgress? = null,
     val readingStats: ReadingStats = ReadingStats(),
     val searchQuery: String = "",
     val isSearchVisible: Boolean = false,
-    val layoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID,
-    val expandedActionBookId: Long? = null
+    val layoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID
 )

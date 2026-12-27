@@ -45,8 +45,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,7 +92,7 @@ fun SectionTopBar(
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             LiquidGlassCircleButton(
                 icon = Icons.Rounded.Menu,
@@ -106,7 +109,8 @@ fun SectionTopBar(
                     fontWeight = FontWeight.Bold,
                     color = glassColors.textPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = subtitle,
@@ -140,12 +144,7 @@ fun ReadingNowScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val readingNowBooks = remember(uiState.books) {
         uiState.books
-            .filter { item ->
-                val pct = item.progress?.percentageComplete ?: 0f
-                !item.book.haveRead &&
-                    pct < 0.995f &&
-                    ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
-            }
+            .filter { it.isInProgress }
             .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
     }
 
@@ -189,7 +188,9 @@ fun ReadingNowScreen(
             emptyContent = {
                 SectionEmptyGlassCard(
                     title = "No books in progress",
-                    subtitle = "Books you start reading will appear here."
+                    subtitle = "Books you start reading will appear here.",
+                    actionLabel = "Browse Library",
+                    onAction = onOpenDrawer
                 )
             }
         )
@@ -237,12 +238,7 @@ fun BooksAndDocumentsScreen(
             buildGroupedSections(formatFilteredBooks)
         } else {
             val pinnedReadingNow = formatFilteredBooks
-                .filter { item ->
-                    val pct = item.progress?.percentageComplete ?: 0f
-                    !item.book.haveRead &&
-                        pct < 0.995f &&
-                        ((item.progress?.characterOffset ?: 0L) > 0L || pct > 0f)
-                }
+                .filter { it.isInProgress }
                 .sortedByDescending { it.progress?.lastReadTimestamp ?: 0L }
             val pinnedIds = pinnedReadingNow.mapTo(HashSet()) { it.book.id }
             val remainingSorted = sortedBooks.filter { it.book.id !in pinnedIds }
@@ -343,8 +339,21 @@ fun BooksAndDocumentsScreen(
                         } else {
                             "Indexed PDF, EPUB, MOBI, Markdown, TXT, and DOCX files will appear here."
                         },
-                        actionLabel = if (!hasStoragePermission) "Allow All Files Access" else null,
-                        onAction = if (!hasStoragePermission) onGrantStoragePermission else null
+                        actionLabel = when {
+                            !hasStoragePermission -> "Allow All Files Access"
+                            effectiveFormatFilter != null -> "Clear Filter"
+                            else -> "Rescan"
+                        },
+                        onAction = when {
+                            !hasStoragePermission -> onGrantStoragePermission
+                            effectiveFormatFilter != null -> {
+                                {
+                                    onClearFormatFilter()
+                                    viewModel.setFormatFilter(null)
+                                }
+                            }
+                            else -> viewModel::onRescanRequested
+                        }
                     )
                 }
             )
@@ -417,7 +426,7 @@ fun FavoritesScreen(
                 } else {
                     SectionTopBar(
                         title = appStrings.drawerFavorites,
-                        subtitle = "${favoriteBooks.size} favorite books",
+                        subtitle = if (favoriteBooks.size == 1) "1 favorite book" else "${favoriteBooks.size} favorite books",
                         layoutMode = uiState.layoutMode,
                         onOpenDrawer = onOpenDrawer,
                         onToggleLayoutMode = viewModel::toggleLayoutMode,
@@ -434,7 +443,9 @@ fun FavoritesScreen(
             emptyContent = {
                 SectionEmptyGlassCard(
                     title = "No favorite books yet",
-                    subtitle = "Long-press any book to add it to your Favorites."
+                    subtitle = "Long-press any book to add it to your Favorites.",
+                    actionLabel = "Browse Library",
+                    onAction = onOpenDrawer
                 )
             }
         )
@@ -506,7 +517,9 @@ fun ToReadScreen(
             emptyContent = {
                 SectionEmptyGlassCard(
                     title = "Your To Read list is empty",
-                    subtitle = "Queue books you want to read next from any book's action menu."
+                    subtitle = "Queue books you want to read next from any book's action menu.",
+                    actionLabel = "Browse Library",
+                    onAction = onOpenDrawer
                 )
             }
         )
@@ -526,7 +539,7 @@ fun HaveReadScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haveReadBooks = remember(uiState.books, uiState.selectedSort) {
-        val filtered = uiState.books.filter { it.book.haveRead }
+        val filtered = uiState.books.filter { it.isCompleted }
         val sort = uiState.selectedSort
         if (sort != null) sortBooks(filtered, sort) else filtered
     }
@@ -578,7 +591,9 @@ fun HaveReadScreen(
             emptyContent = {
                 SectionEmptyGlassCard(
                     title = "No completed books yet",
-                    subtitle = "Books you finish or mark as Have Read will appear here."
+                    subtitle = "Books you finish or mark as Have Read will appear here.",
+                    actionLabel = "Browse Library",
+                    onAction = onOpenDrawer
                 )
             }
         )
@@ -657,8 +672,8 @@ fun DownloadsScreen(
                     } else {
                         "Supported books found in your Download or Downloads folder will appear here."
                     },
-                    actionLabel = if (!hasStoragePermission) "Allow All Files Access" else null,
-                    onAction = if (!hasStoragePermission) onGrantStoragePermission else null
+                    actionLabel = if (!hasStoragePermission) "Allow All Files Access" else "Rescan",
+                    onAction = if (!hasStoragePermission) onGrantStoragePermission else viewModel::onRescanRequested
                 )
             }
         )
@@ -682,11 +697,9 @@ private fun buildGroupedSections(books: List<BookWithProgress>): List<BookSectio
     val haveRead = mutableListOf<BookWithProgress>()
 
     for (item in books) {
-        val pct = item.progress?.percentageComplete ?: 0f
-        val hasProgress = (item.progress?.characterOffset ?: 0L) > 0L || pct > 0f
         when {
-            item.book.haveRead || pct >= 0.995f -> haveRead.add(item)
-            hasProgress -> readingNow.add(item)
+            item.isCompleted -> haveRead.add(item)
+            item.isInProgress -> readingNow.add(item)
             item.book.toRead -> toRead.add(item)
             else -> unread.add(item)
         }
@@ -888,18 +901,21 @@ private fun SectionEmptyGlassCard(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = glassColors.textPrimary
+                color = glassColors.textPrimary,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = glassColors.textSecondary
+                color = glassColors.textSecondary,
+                textAlign = TextAlign.Center
             )
             if (actionLabel != null && onAction != null) {
                 Spacer(modifier = Modifier.height(6.dp))
@@ -909,7 +925,7 @@ private fun SectionEmptyGlassCard(
                         containerColor = glassColors.primaryAccent
                     )
                 ) {
-                    Text(actionLabel)
+                    Text(actionLabel, maxLines = 1, softWrap = false)
                 }
             }
         }

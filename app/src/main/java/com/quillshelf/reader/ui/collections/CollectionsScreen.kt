@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -45,7 +44,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,7 +54,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -151,10 +152,15 @@ fun CollectionsScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = glassColors.textPrimary,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.semantics { heading() }
                                 )
                                 Text(
-                                    text = "${uiState.collections.size} collections",
+                                    text = if (uiState.collections.size == 1) {
+                                        "1 collection"
+                                    } else {
+                                        "${uiState.collections.size} collections"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = glassColors.textSecondary,
                                     maxLines = 1,
@@ -204,12 +210,14 @@ fun CollectionsScreen(
                                     text = "No collections yet",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = glassColors.textPrimary
+                                    color = glassColors.textPrimary,
+                                    textAlign = TextAlign.Center
                                 )
                                 Text(
                                     text = "Group your books into custom collections for reading lists, topics, or series.",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = glassColors.textSecondary
+                                    color = glassColors.textSecondary,
+                                    textAlign = TextAlign.Center
                                 )
                                 Button(
                                     onClick = { showCreateDialog = true },
@@ -380,12 +388,14 @@ fun CollectionsScreen(
                                 text = "This collection is empty",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = glassColors.textPrimary
+                                color = glassColors.textPrimary,
+                                textAlign = TextAlign.Center
                             )
                             Text(
                                 text = "Add books to this collection from the library or when creating a collection.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = glassColors.textSecondary
+                                color = glassColors.textSecondary,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -401,74 +411,250 @@ fun CollectionsScreen(
         if (showCreateDialog) {
             CreateCollectionGlassDialog(
                 books = uiState.allBooks,
-                onCreate = { name, selectedIds ->
-                    viewModel.createCollection(name, selectedIds)
-                    showCreateDialog = false
+                onCreate = { name, selectedIds, onError, onSuccess ->
+                    viewModel.createCollection(
+                        name = name,
+                        selectedBookIds = selectedIds,
+                        onError = onError,
+                        onSuccess = onSuccess
+                    )
                 },
                 onDismiss = { showCreateDialog = false }
             )
         }
 
         collectionToRename?.let { target ->
-            var renameText by remember(target.id) { mutableStateOf(target.name) }
-            AlertDialog(
-                onDismissRequest = { collectionToRename = null },
-                title = { Text("Rename collection") },
-                text = {
-                    OutlinedTextField(
-                        value = renameText,
-                        onValueChange = { renameText = it },
-                        label = { Text("Collection name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+            RenameCollectionGlassDialog(
+                target = target,
+                onRename = { newName, onError, onSuccess ->
+                    viewModel.renameCollection(
+                        collectionId = target.id,
+                        newName = newName,
+                        onError = onError,
+                        onSuccess = onSuccess
                     )
                 },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            viewModel.renameCollection(target.id, renameText)
-                            collectionToRename = null
-                        },
-                        enabled = renameText.isNotBlank()
-                    ) {
-                        Text("Rename")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { collectionToRename = null }) {
-                        Text("Cancel")
-                    }
-                }
+                onDismiss = { collectionToRename = null }
             )
         }
 
         collectionToDelete?.let { target ->
-            AlertDialog(
-                onDismissRequest = { collectionToDelete = null },
-                title = { Text("Delete collection?") },
-                text = {
-                    Text("Delete \"${target.name}\"? Books in this collection won't be deleted from your library.")
+            DeleteCollectionGlassDialog(
+                target = target,
+                onConfirm = {
+                    viewModel.deleteCollection(target.id)
+                    collectionToDelete = null
                 },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            viewModel.deleteCollection(target.id)
-                            collectionToDelete = null
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError
-                        )
+                onDismiss = { collectionToDelete = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RenameCollectionGlassDialog(
+    target: BookCollection,
+    onRename: (String, onError: (String) -> Unit, onSuccess: () -> Unit) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    var renameText by remember(target.id) { mutableStateOf(target.name) }
+    var inlineError by remember(target.id) { mutableStateOf<String?>(null) }
+    var isSubmitting by remember(target.id) { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.48f))
+                .imePadding()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            LiquidGlassPanel(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(28.dp),
+                tintAlpha = 0.74f,
+                blurRadius = 26.dp,
+                shadowElevation = 20.dp,
+                contentPadding = PaddingValues(20.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Delete")
+                        Text(
+                            text = "Rename Collection",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = glassColors.textPrimary
+                        )
+                        LiquidGlassCircleButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "Close dialog",
+                            onClick = onDismiss,
+                            size = 44.dp,
+                            tint = glassColors.textPrimary
+                        )
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = { collectionToDelete = null }) {
-                        Text("Cancel")
+
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = {
+                            renameText = it
+                            inlineError = null
+                        },
+                        label = { Text("Collection name") },
+                        singleLine = true,
+                        isError = inlineError != null,
+                        supportingText = inlineError?.let { err ->
+                            { Text(err, color = MaterialTheme.colorScheme.error) }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = glassColors.primaryAccent,
+                            focusedLabelColor = glassColors.primaryAccent,
+                            cursorColor = glassColors.primaryAccent,
+                            focusedTextColor = glassColors.textPrimary,
+                            unfocusedTextColor = glassColors.textPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                    ) {
+                        OutlinedButton(onClick = onDismiss, enabled = !isSubmitting) {
+                            Text("Cancel")
+                        }
+                        Button(
+                            onClick = {
+                                isSubmitting = true
+                                inlineError = null
+                                onRename(
+                                    renameText,
+                                    { err ->
+                                        isSubmitting = false
+                                        inlineError = err
+                                    },
+                                    {
+                                        isSubmitting = false
+                                        onDismiss()
+                                    }
+                                )
+                            },
+                            enabled = renameText.isNotBlank() && !isSubmitting,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = glassColors.primaryAccent
+                            )
+                        ) {
+                            Text("Rename")
+                        }
                     }
                 }
-            )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteCollectionGlassDialog(
+    target: BookCollection,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.48f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            LiquidGlassPanel(
+                modifier = Modifier
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(28.dp),
+                tintAlpha = 0.74f,
+                blurRadius = 26.dp,
+                shadowElevation = 20.dp,
+                contentPadding = PaddingValues(20.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "Delete collection?",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = glassColors.textPrimary
+                    )
+                    Text(
+                        text = "Delete \"${target.name}\"? Books in this collection won't be deleted from your library.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glassColors.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                    ) {
+                        OutlinedButton(onClick = onDismiss) {
+                            Text("Cancel")
+                        }
+                        Button(
+                            onClick = onConfirm,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            )
+                        ) {
+                            Text("Delete")
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -476,12 +662,14 @@ fun CollectionsScreen(
 @Composable
 private fun CreateCollectionGlassDialog(
     books: List<Book>,
-    onCreate: (String, Set<Long>) -> Unit,
+    onCreate: (String, Set<Long>, onError: (String) -> Unit, onSuccess: () -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
     var name by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
+    var inlineError by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -544,9 +732,16 @@ private fun CreateCollectionGlassDialog(
 
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        name = it
+                        inlineError = null
+                    },
                     label = { Text("Collection name") },
                     singleLine = true,
+                    isError = inlineError != null,
+                    supportingText = inlineError?.let { err ->
+                        { Text(err, color = MaterialTheme.colorScheme.error) }
+                    },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = glassColors.primaryAccent,
                         focusedLabelColor = glassColors.primaryAccent,
@@ -644,12 +839,27 @@ private fun CreateCollectionGlassDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
                 ) {
-                    OutlinedButton(onClick = onDismiss) {
+                    OutlinedButton(onClick = onDismiss, enabled = !isSubmitting) {
                         Text("Cancel")
                     }
                     Button(
-                        onClick = { onCreate(name, selectedIds) },
-                        enabled = name.isNotBlank(),
+                        onClick = {
+                            isSubmitting = true
+                            inlineError = null
+                            onCreate(
+                                name,
+                                selectedIds,
+                                { err ->
+                                    isSubmitting = false
+                                    inlineError = err
+                                },
+                                {
+                                    isSubmitting = false
+                                    onDismiss()
+                                }
+                            )
+                        },
+                        enabled = name.isNotBlank() && !isSubmitting,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = glassColors.primaryAccent
                         )
