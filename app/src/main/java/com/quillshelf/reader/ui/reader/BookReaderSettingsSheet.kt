@@ -52,6 +52,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -108,7 +113,9 @@ fun BookReaderSettingsSheet(
     } else {
         Color.Black.copy(alpha = 0.05f)
     }
-    val reflowOnlyDim = (isPdf && !reflowEnabled) || (isDocx && !docxReflowEnabled)
+    val isOriginalPdf = isPdf && (isScannedPdf || !reflowEnabled)
+    val isOriginalDocx = isDocx && !docxReflowEnabled
+    val reflowOnlyDim = isOriginalPdf || isOriginalDocx
 
     BackHandler(enabled = visible) {
         onDismiss()
@@ -202,10 +209,11 @@ fun BookReaderSettingsSheet(
                                     text = LocalAppStrings.current.readerSettings,
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = glassColors.textPrimary
+                                    color = glassColors.textPrimary,
+                                    modifier = Modifier.semantics { heading() }
                                 )
                                 Text(
-                                    text = "Saved for $bookTitle",
+                                    text = "Per-book for $bookTitle",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = glassColors.textSecondary,
                                     maxLines = 1,
@@ -216,7 +224,7 @@ fun BookReaderSettingsSheet(
                                 icon = Icons.Rounded.Close,
                                 contentDescription = "Close reader settings",
                                 onClick = onDismiss,
-                                size = 36.dp,
+                                size = 44.dp,
                                 tint = glassColors.textPrimary
                             )
                         }
@@ -228,16 +236,30 @@ fun BookReaderSettingsSheet(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(bottom = 18.dp)
                         ) {
-                            if (isPdf || isDocx) {
-                                item {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(22.dp))
-                                            .background(nestedGroupBg)
-                                            .padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
+                            // App-wide section (clearly separated from per-book controls)
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(nestedGroupBg)
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "App-wide",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = glassColors.primaryAccent,
+                                        modifier = Modifier.semantics { heading() }
+                                    )
+                                    Text(
+                                        text = "These settings apply across all books.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = glassColors.textSecondary
+                                    )
+                                    if (isPdf || isDocx) {
+                                        HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
                                         Text(
                                             text = "Document Layout",
                                             style = MaterialTheme.typography.titleSmall,
@@ -263,81 +285,143 @@ fun BookReaderSettingsSheet(
                                             )
                                         }
                                     }
+                                    HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
+                                    Text(
+                                        text = "Screen Orientation",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = glassColors.textPrimary
+                                    )
+                                    LiquidGlassSegmentedControl(
+                                        options = ReaderOrientation.entries,
+                                        selectedOption = readerOrientation,
+                                        labelProvider = { it.shortLabel },
+                                        onOptionSelected = onSelectReaderOrientation
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .alpha(if (isOriginalDocx) 0.45f else 1f),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                            Text(
+                                                text = "Tap edges to turn pages",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = glassColors.textPrimary
+                                            )
+                                            Text(
+                                                text = if (isOriginalDocx) {
+                                                    "Not available in Original DOCX mode"
+                                                } else {
+                                                    "Tap extreme left/right to flip pages"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isOriginalDocx) {
+                                                    glassColors.primaryAccent
+                                                } else {
+                                                    glassColors.textSecondary
+                                                }
+                                            )
+                                        }
+                                        Switch(
+                                            checked = tapToTurnPages,
+                                            enabled = !isOriginalDocx,
+                                            onCheckedChange = onToggleTapToTurnPages,
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                                checkedTrackColor = glassColors.primaryAccent
+                                            )
+                                        )
+                                    }
                                 }
                             }
 
                             // 1. Reader Color Modes
                             item {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .background(nestedGroupBg)
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = "Page Color Mode",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = glassColors.textPrimary
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                DisableableSettingsBlock(enabled = !reflowOnlyDim) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(nestedGroupBg)
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        ReaderColorMode.entries.forEach { mode ->
-                                            val preview = resolveReaderPageColors(mode, glassColors)
-                                            val isSelected = settings.colorMode == mode
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(
-                                                        if (isSelected) {
-                                                            glassColors.primaryAccent.copy(alpha = 0.16f)
-                                                        } else {
-                                                            Color.Transparent
-                                                        }
-                                                    )
-                                                    .border(
-                                                        width = if (isSelected) 1.5.dp else 0.75.dp,
-                                                        color = if (isSelected) {
-                                                            glassColors.primaryAccent
-                                                        } else {
-                                                            glassColors.textSecondary.copy(alpha = 0.25f)
-                                                        },
-                                                        shape = RoundedCornerShape(14.dp)
-                                                    )
-                                                    .clickable { onSelectColorMode(mode) }
-                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Box(
+                                        Text(
+                                            text = "Page Color Mode",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = glassColors.textPrimary
+                                        )
+                                        if (reflowOnlyDim) {
+                                            Text(
+                                                text = "Applies in Reflowed Text mode",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = glassColors.primaryAccent
+                                            )
+                                        }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ReaderColorMode.entries.forEach { mode ->
+                                                val preview = resolveReaderPageColors(mode, glassColors)
+                                                val isSelected = settings.colorMode == mode
+                                                Row(
                                                     modifier = Modifier
-                                                        .size(20.dp)
-                                                        .clip(CircleShape)
-                                                        .background(preview.background)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(
+                                                            if (isSelected) {
+                                                                glassColors.primaryAccent.copy(alpha = 0.16f)
+                                                            } else {
+                                                                Color.Transparent
+                                                            }
+                                                        )
                                                         .border(
-                                                            width = 1.dp,
-                                                            color = preview.text.copy(alpha = 0.45f),
-                                                            shape = CircleShape
-                                                        ),
-                                                    contentAlignment = Alignment.Center
+                                                            width = if (isSelected) 1.5.dp else 0.75.dp,
+                                                            color = if (isSelected) {
+                                                                glassColors.primaryAccent
+                                                            } else {
+                                                                glassColors.textSecondary.copy(alpha = 0.25f)
+                                                            },
+                                                            shape = RoundedCornerShape(14.dp)
+                                                        )
+                                                        .clickable(enabled = !reflowOnlyDim) {
+                                                            onSelectColorMode(mode)
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(20.dp)
+                                                            .clip(CircleShape)
+                                                            .background(preview.background)
+                                                            .border(
+                                                                width = 1.dp,
+                                                                color = preview.text.copy(alpha = 0.45f),
+                                                                shape = CircleShape
+                                                            ),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = "A",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = preview.text
+                                                        )
+                                                    }
                                                     Text(
-                                                        text = "A",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = preview.text
+                                                        text = mode.label,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (isSelected) glassColors.primaryAccent else glassColors.textPrimary
                                                     )
                                                 }
-                                                Text(
-                                                    text = mode.label,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                                    color = if (isSelected) glassColors.primaryAccent else glassColors.textPrimary
-                                                )
                                             }
                                         }
                                     }
@@ -354,33 +438,35 @@ fun BookReaderSettingsSheet(
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        text = "Page Flipping",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = glassColors.textPrimary
-                                    )
-                                    LiquidGlassSegmentedControl(
-                                        options = PageFlipStyle.entries,
-                                        selectedOption = settings.pageFlipStyle,
-                                        labelProvider = { it.label },
-                                        onOptionSelected = onSelectPageFlipStyle
-                                    )
+                                    DisableableSettingsBlock(enabled = !isOriginalDocx) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Text(
+                                                text = "Page Flipping",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = glassColors.textPrimary
+                                            )
+                                            if (isOriginalDocx) {
+                                                Text(
+                                                    text = "Original DOCX scrolls vertically",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = glassColors.primaryAccent
+                                                )
+                                            }
+                                            LiquidGlassSegmentedControl(
+                                                options = PageFlipStyle.entries,
+                                                selectedOption = settings.pageFlipStyle,
+                                                labelProvider = { it.label },
+                                                onOptionSelected = onSelectPageFlipStyle
+                                            )
+                                        }
+                                    }
                                     HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
-                                    Text(
-                                        text = "Screen Orientation",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = glassColors.textPrimary
-                                    )
-                                    LiquidGlassSegmentedControl(
-                                        options = ReaderOrientation.entries,
-                                        selectedOption = readerOrientation,
-                                        labelProvider = { it.shortLabel },
-                                        onOptionSelected = onSelectReaderOrientation
-                                    )
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .alpha(if (isOriginalDocx) 0.45f else 1f),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -391,40 +477,23 @@ fun BookReaderSettingsSheet(
                                                 color = glassColors.textPrimary
                                             )
                                             Text(
-                                                text = "Volume Down advances, Volume Up goes back",
+                                                text = if (isOriginalDocx) {
+                                                    "Not available in Original DOCX mode"
+                                                } else {
+                                                    "Volume Down advances, Volume Up goes back"
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = glassColors.textSecondary
+                                                color = if (isOriginalDocx) {
+                                                    glassColors.primaryAccent
+                                                } else {
+                                                    glassColors.textSecondary
+                                                }
                                             )
                                         }
                                         Switch(
                                             checked = settings.volumeButtonsFlip,
+                                            enabled = !isOriginalDocx,
                                             onCheckedChange = onToggleVolumeButtonsFlip,
-                                            colors = SwitchDefaults.colors(
-                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                                checkedTrackColor = glassColors.primaryAccent
-                                            )
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                            Text(
-                                                text = "Tap edges to turn pages",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = glassColors.textPrimary
-                                            )
-                                            Text(
-                                                text = "Tap extreme left/right to flip pages",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = glassColors.textSecondary
-                                            )
-                                        }
-                                        Switch(
-                                            checked = tapToTurnPages,
-                                            onCheckedChange = onToggleTapToTurnPages,
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                                 checkedTrackColor = glassColors.primaryAccent
@@ -436,126 +505,128 @@ fun BookReaderSettingsSheet(
 
                             // 3. Scaling & Font
                             item {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .background(nestedGroupBg)
-                                        .alpha(if (reflowOnlyDim) 0.58f else 1f)
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    if (reflowOnlyDim) {
-                                        Text(
-                                            text = "Applies in Reflowed Text mode",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = glassColors.primaryAccent
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                DisableableSettingsBlock(enabled = !reflowOnlyDim) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(nestedGroupBg)
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
+                                        if (reflowOnlyDim) {
+                                            Text(
+                                                text = "Applies in Reflowed Text mode",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = glassColors.primaryAccent
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Font Scaling (${settings.fontSizeSp.toInt()} sp)",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = glassColors.textPrimary
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                LiquidGlassCircleButton(
+                                                    icon = Icons.Rounded.Remove,
+                                                    contentDescription = "Decrease font size",
+                                                    onClick = { onAdjustFontSize(-1f) },
+                                                    size = 44.dp
+                                                )
+                                                LiquidGlassCircleButton(
+                                                    icon = Icons.Rounded.Add,
+                                                    contentDescription = "Increase font size",
+                                                    onClick = { onAdjustFontSize(1f) },
+                                                    size = 44.dp
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
                                         Text(
-                                            text = "Font Scaling (${settings.fontSizeSp.toInt()} sp)",
+                                            text = "Typeface",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = glassColors.textPrimary
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            LiquidGlassCircleButton(
-                                                icon = Icons.Rounded.Remove,
-                                                contentDescription = "Decrease font size",
-                                                onClick = { onAdjustFontSize(-1f) },
-                                                size = 36.dp
-                                            )
-                                            LiquidGlassCircleButton(
-                                                icon = Icons.Rounded.Add,
-                                                contentDescription = "Increase font size",
-                                                onClick = { onAdjustFontSize(1f) },
-                                                size = 36.dp
-                                            )
-                                        }
+                                        LiquidGlassSegmentedControl(
+                                            options = ReaderFontFamily.entries,
+                                            selectedOption = settings.fontFamily,
+                                            labelProvider = { family ->
+                                                when (family) {
+                                                    ReaderFontFamily.SERIF -> "Serif"
+                                                    ReaderFontFamily.SANS_SERIF -> "Sans"
+                                                    ReaderFontFamily.MONOSPACE -> "Mono"
+                                                }
+                                            },
+                                            onOptionSelected = onSelectFontFamily
+                                        )
                                     }
-                                    HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
-                                    Text(
-                                        text = "Typeface",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = glassColors.textPrimary
-                                    )
-                                    LiquidGlassSegmentedControl(
-                                        options = ReaderFontFamily.entries,
-                                        selectedOption = settings.fontFamily,
-                                        labelProvider = { family ->
-                                            when (family) {
-                                                ReaderFontFamily.SERIF -> "Serif"
-                                                ReaderFontFamily.SANS_SERIF -> "Sans"
-                                                ReaderFontFamily.MONOSPACE -> "Mono"
-                                            }
-                                        },
-                                        onOptionSelected = onSelectFontFamily
-                                    )
                                 }
                             }
 
                             // 4. Text Direction & Page Margins
                             item {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .background(nestedGroupBg)
-                                        .alpha(if (reflowOnlyDim) 0.58f else 1f)
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    if (reflowOnlyDim) {
+                                DisableableSettingsBlock(enabled = !reflowOnlyDim) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(nestedGroupBg)
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (reflowOnlyDim) {
+                                            Text(
+                                                text = "Applies in Reflowed Text mode",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = glassColors.primaryAccent
+                                            )
+                                        }
                                         Text(
-                                            text = "Applies in Reflowed Text mode",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = glassColors.primaryAccent
+                                            text = "Text Direction",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = glassColors.textPrimary
+                                        )
+                                        LiquidGlassSegmentedControl(
+                                            options = ReaderTextDirection.entries,
+                                            selectedOption = settings.textDirection,
+                                            labelProvider = { it.label },
+                                            onOptionSelected = onSelectTextDirection
+                                        )
+
+                                        Text(
+                                            text = "Page Margins",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = glassColors.textPrimary,
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        )
+                                        val marginOptions = listOf(12, 20, 32)
+                                        val selectedMargin = marginOptions.minByOrNull {
+                                            kotlin.math.abs(it - settings.pageMarginDp)
+                                        } ?: 20
+                                        LiquidGlassSegmentedControl(
+                                            options = marginOptions,
+                                            selectedOption = selectedMargin,
+                                            labelProvider = { dp ->
+                                                when (dp) {
+                                                    12 -> "Compact"
+                                                    32 -> "Wide"
+                                                    else -> "Standard"
+                                                }
+                                            },
+                                            onOptionSelected = onSelectPageMarginDp
                                         )
                                     }
-                                    Text(
-                                        text = "Text Direction",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = glassColors.textPrimary
-                                    )
-                                    LiquidGlassSegmentedControl(
-                                        options = ReaderTextDirection.entries,
-                                        selectedOption = settings.textDirection,
-                                        labelProvider = { it.label },
-                                        onOptionSelected = onSelectTextDirection
-                                    )
-
-                                    Text(
-                                        text = "Page Margins",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = glassColors.textPrimary,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                    val marginOptions = listOf(12, 20, 32)
-                                    val selectedMargin = marginOptions.minByOrNull {
-                                        kotlin.math.abs(it - settings.pageMarginDp)
-                                    } ?: 20
-                                    LiquidGlassSegmentedControl(
-                                        options = marginOptions,
-                                        selectedOption = selectedMargin,
-                                        labelProvider = { dp ->
-                                            when (dp) {
-                                                12 -> "Compact"
-                                                32 -> "Wide"
-                                                else -> "Standard"
-                                            }
-                                        },
-                                        onOptionSelected = onSelectPageMarginDp
-                                    )
                                 }
                             }
 
@@ -587,6 +658,41 @@ fun BookReaderSettingsSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DisableableSettingsBlock(
+    enabled: Boolean,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
+            .then(
+                if (!enabled) {
+                    Modifier.semantics(mergeDescendants = true) { disabled() }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        content()
+        if (!enabled) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+            )
         }
     }
 }

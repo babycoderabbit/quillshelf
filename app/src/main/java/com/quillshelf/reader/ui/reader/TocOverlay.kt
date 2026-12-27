@@ -48,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -153,7 +155,11 @@ fun TocOverlay(
                                     )
                                     .border(
                                         width = 0.5.dp,
-                                        color = Color.White.copy(alpha = 0.35f),
+                                        color = if (glassColors.isDark) {
+                                            Color.White.copy(alpha = 0.35f)
+                                        } else {
+                                            Color.Black.copy(alpha = 0.14f)
+                                        },
                                         shape = CircleShape
                                     )
                             )
@@ -170,13 +176,14 @@ fun TocOverlay(
                                 text = "Table of Contents",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = glassColors.textPrimary
+                                color = glassColors.textPrimary,
+                                modifier = Modifier.semantics { heading() }
                             )
                             LiquidGlassCircleButton(
                                 icon = Icons.Rounded.Close,
                                 contentDescription = "Close TOC",
                                 onClick = onDismiss,
-                                size = 36.dp,
+                                size = 44.dp,
                                 tint = glassColors.textPrimary
                             )
                         }

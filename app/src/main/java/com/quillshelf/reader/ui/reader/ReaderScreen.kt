@@ -21,8 +21,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,12 +74,14 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
@@ -105,6 +112,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -148,6 +159,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -206,7 +223,9 @@ fun ReaderScreen(
     actionsViewModel: BookActionsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val openDocumentsCount by viewModel.openDocumentsCount.collectAsStateWithLifecycle()
     val glassColors = LocalGlassColors.current
+    val snackbarHostState = remember { SnackbarHostState() }
     val widthSizeClass = LocalWindowWidthSizeClass.current
     val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
     val configuration = LocalConfiguration.current
@@ -363,7 +382,7 @@ fun ReaderScreen(
     val opaqueChromeBorder = pageColors.secondaryText.copy(alpha = 0.24f)
 
     val currentView = LocalView.current
-    val useLightSystemBars = !isDarkPage || useOriginalDocx
+    val useLightSystemBars = !isDarkPage
     DisposableEffect(useLightSystemBars, glassColors.isDark) {
         val window = activity?.window
         if (window != null) {
@@ -611,9 +630,13 @@ fun ReaderScreen(
             }
     }
 
+    val viewportWidthPx = remember { mutableFloatStateOf(0f) }
+    val viewportHeightPx = remember { mutableFloatStateOf(0f) }
+
     DisposableEffect(
         bookSettings.volumeButtonsFlip,
         bookSettings.pageFlipStyle,
+        uiState.settings.defaultFlipAnimation,
         useOriginalPdfPages,
         useOriginalDocx,
         pagerState,
@@ -621,14 +644,19 @@ fun ReaderScreen(
         pages.size,
         uiState.flattenedBlocks.size
     ) {
+        var registeredHandler: ((Int) -> Boolean)? = null
         if (!useOriginalPdfPages && !useOriginalDocx) {
             if (bookSettings.volumeButtonsFlip) {
-                VolumeKeyPageTurnDispatcher.onVolumePageTurn = { delta ->
+                val handler: (Int) -> Boolean = { delta ->
                     if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
-                        val maxIdx = (uiState.flattenedBlocks.size - 1).coerceAtLeast(0)
-                        val next = (verticalListState.firstVisibleItemIndex + delta * 3).coerceIn(0, maxIdx)
-                        if (next != verticalListState.firstVisibleItemIndex) {
-                            coroutineScope.launch { verticalListState.animateScrollToItem(next) }
+                        val stepPx = (viewportHeightPx.floatValue * 0.85f).coerceAtLeast(180f) * delta
+                        val canScroll = if (delta > 0) {
+                            verticalListState.canScrollForward
+                        } else {
+                            verticalListState.canScrollBackward
+                        }
+                        if (canScroll) {
+                            coroutineScope.launch { verticalListState.animateScrollBy(stepPx) }
                             true
                         } else {
                             false
@@ -636,19 +664,27 @@ fun ReaderScreen(
                     } else {
                         val next = (pagerState.currentPage + delta).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                         if (next != pagerState.currentPage) {
-                            coroutineScope.launch { pagerState.animateScrollToPage(next) }
+                            coroutineScope.launch {
+                                if (uiState.settings.defaultFlipAnimation) {
+                                    pagerState.animateScrollToPage(next)
+                                } else {
+                                    pagerState.scrollToPage(next)
+                                }
+                            }
                             true
                         } else {
                             false
                         }
                     }
                 }
+                registeredHandler = handler
+                VolumeKeyPageTurnDispatcher.onVolumePageTurn = handler
             } else {
                 VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
             }
         }
         onDispose {
-            if (!useOriginalPdfPages) {
+            if (registeredHandler != null && VolumeKeyPageTurnDispatcher.onVolumePageTurn === registeredHandler) {
                 VolumeKeyPageTurnDispatcher.onVolumePageTurn = null
             }
         }
@@ -668,7 +704,7 @@ fun ReaderScreen(
     val displayedProgressPercent = if (useOriginalDocx) {
         uiState.progressPercent.coerceIn(0, 100)
     } else {
-        computePageProgressPercent(activeCurrentPage, activeTotalPages)
+        ChapterProgressHelper.computePageProgressPercent(activeCurrentPage, activeTotalPages)
     }
 
     val collectionsSheetIds by actionsViewModel.collectionsSheetBookIds.collectAsStateWithLifecycle()
@@ -716,31 +752,31 @@ fun ReaderScreen(
                     } else {
                         Modifier
                     }
-                )
-                .then(
-                    if (!useOriginalDocx) {
-                        Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                if (activeReflowSelection != null) {
-                                    activeReflowSelection = null
-                                    activeSelectionSelectAll = null
-                                } else {
-                                    viewModel.toggleChrome()
-                                }
-                            }
-                        )
-                    } else {
-                        Modifier
-                    }
                 ),
             contentAlignment = Alignment.TopCenter
         ) {
             when {
                 uiState.isLoading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 32.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         CircularProgressIndicator(color = pageColors.accent)
+                        val loadingTitle = uiState.book?.displayTitle ?: uiState.document?.title
+                        if (!loadingTitle.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = loadingTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = pageColors.secondaryText,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
                 uiState.error != null -> {
@@ -809,7 +845,10 @@ fun ReaderScreen(
                     val currentFilePath = uiState.book?.filePath.orEmpty()
 
                     CompositionLocalProvider(LocalLayoutDirection provides resolvedDirection) {
-                        Box(
+                        val blockIndexById = remember(uiState.flattenedBlocks) {
+                            uiState.flattenedBlocks.withIndex().associate { it.value.id to it.index }
+                        }
+                        Column(
                             modifier = Modifier
                                 .widthIn(max = 720.dp)
                                 .fillMaxSize()
@@ -840,7 +879,7 @@ fun ReaderScreen(
                                                 letterSpacing = 1.4.sp,
                                                 fontSize = 10.sp
                                             ),
-                                            color = pageColors.secondaryText.copy(alpha = 0.72f),
+                                            color = pageColors.secondaryText,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             textAlign = TextAlign.Center,
@@ -854,8 +893,12 @@ fun ReaderScreen(
                                     }
                                     val pageBlocks = page?.blocks.orEmpty()
                                     pageBlocks.forEach { item ->
-                                        val prevType = uiState.flattenedBlocks
-                                            .getOrNull(item.id - 1)?.block?.type
+                                        val prevIdx = blockIndexById[item.id]?.minus(1)
+                                        val prevType = if (prevIdx != null && prevIdx >= 0) {
+                                            uiState.flattenedBlocks.getOrNull(prevIdx)?.block?.type
+                                        } else {
+                                            null
+                                        }
                                         val isChapterOpening = isRealChapterOpeningParagraph(
                                             block = item.block,
                                             previousBlockType = prevType
@@ -905,12 +948,11 @@ fun ReaderScreen(
                             val edgeTapPx = with(density) { 48.dp.toPx() }
                             val topSafeTapPx = with(density) { 96.dp.toPx() }
                             val bottomSafeTapPx = with(density) { 120.dp.toPx() }
-                            val viewportWidthPx = remember { mutableFloatStateOf(0f) }
-                            val viewportHeightPx = remember { mutableFloatStateOf(0f) }
 
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .weight(1f)
+                                    .fillMaxWidth()
                                     .clipToBounds()
                                     .onSizeChanged {
                                         viewportWidthPx.floatValue = it.width.toFloat()
@@ -987,13 +1029,25 @@ fun ReaderScreen(
                                                             tapOffset.x <= edgeTapPx -> {
                                                                 val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
                                                                 if (prev != pagerState.currentPage) {
-                                                                    coroutineScope.launch { pagerState.animateScrollToPage(prev) }
+                                                                    coroutineScope.launch {
+                                                                        if (uiState.settings.defaultFlipAnimation) {
+                                                                            pagerState.animateScrollToPage(prev)
+                                                                        } else {
+                                                                            pagerState.scrollToPage(prev)
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                             tapOffset.x >= w - edgeTapPx -> {
                                                                 val next = (pagerState.currentPage + 1).coerceAtMost((pages.size - 1).coerceAtLeast(0))
                                                                 if (next != pagerState.currentPage) {
-                                                                    coroutineScope.launch { pagerState.animateScrollToPage(next) }
+                                                                    coroutineScope.launch {
+                                                                        if (uiState.settings.defaultFlipAnimation) {
+                                                                            pagerState.animateScrollToPage(next)
+                                                                        } else {
+                                                                            pagerState.scrollToPage(next)
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                             else -> viewModel.toggleChrome()
@@ -1047,19 +1101,19 @@ fun ReaderScreen(
                                         if (!selectedDocx.isNullOrEmpty() && boundsDocx != null) {
                                             val gapPx = with(density) { 26.dp.toPx() }
                                             val belowGapPx = with(density) { 34.dp.toPx() }
-                                            val minTopPx = with(density) { 12.dp.toPx() }
-                                            val bottomMarginPx = with(density) { 14.dp.toPx() }
+                                            val minTopPx = with(density) { (if (uiState.isChromeVisible) 76.dp else 12.dp).toPx() }
+                                            val bottomMarginPx = with(density) { (if (uiState.isChromeVisible) 168.dp else 14.dp).toPx() }
                                             val viewH = viewportHeightPx.floatValue.coerceAtLeast(1f)
                                             val localTop = boundsDocx.top.coerceIn(0f, viewH)
                                             val localBottom = boundsDocx.bottom.coerceIn(localTop, viewH)
                                             val maxBottomY = (viewH - docxBarHeightPx - bottomMarginPx)
                                                 .coerceAtLeast(minTopPx)
                                             val aboveY = localTop - docxBarHeightPx - gapPx
-                                            val anchorY = if (aboveY >= minTopPx) {
-                                                aboveY
-                                            } else {
-                                                (localBottom + belowGapPx).coerceIn(minTopPx, maxBottomY)
-                                            }
+                                            val anchorY = when {
+                                                aboveY >= minTopPx -> aboveY
+                                                localBottom + belowGapPx <= maxBottomY -> localBottom + belowGapPx
+                                                else -> maxBottomY
+                                            }.coerceIn(minTopPx, maxBottomY)
                                             val clearDocxSelection = {
                                                 docxSelectedText = null
                                                 docxSelectionBounds = null
@@ -1067,6 +1121,10 @@ fun ReaderScreen(
                                             }
                                             ReflowSelectionFloatingBar(
                                                 existingAnnotation = null,
+                                                surfaceColor = opaqueChromeBg,
+                                                borderColor = opaqueChromeBorder,
+                                                contentColor = pageColors.text,
+                                                secondaryContentColor = pageColors.secondaryText,
                                                 onSelectColor = { color ->
                                                     val text = selectedDocx
                                                     clearDocxSelection()
@@ -1134,15 +1192,7 @@ fun ReaderScreen(
                                                     val text = selectedDocx
                                                     clearDocxSelection()
                                                     viewModel.suppressNextLeaveHint()
-                                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                        type = "text/plain"
-                                                        putExtra(Intent.EXTRA_TEXT, text)
-                                                    }
-                                                    val chooser = Intent.createChooser(sendIntent, "Share text")
-                                                    if (context !is Activity) {
-                                                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    }
-                                                    runCatching { context.startActivity(chooser) }
+                                                    sharePlainText(context, text)
                                                 },
                                                 modifier = Modifier
                                                     .align(Alignment.TopCenter)
@@ -1350,26 +1400,31 @@ fun ReaderScreen(
                                         if (selection != null && selection.selectedText.isNotEmpty()) {
                                             val gapPx = with(density) { 26.dp.toPx() }
                                             val belowGapPx = with(density) { 34.dp.toPx() }
-                                            val minTopPx = with(density) { 12.dp.toPx() }
-                                            val bottomMarginPx = with(density) { 14.dp.toPx() }
+                                            val minTopPx = with(density) { (if (uiState.isChromeVisible) 76.dp else 12.dp).toPx() }
+                                            val bottomMarginPx = with(density) { (if (uiState.isChromeVisible) 168.dp else 14.dp).toPx() }
+                                            val viewH = viewportHeightPx.floatValue.coerceAtLeast(1f)
                                             val localTop = (selection.selectionBoundsInRoot.top - reflowBoxTopInRoot)
-                                                .coerceIn(0f, viewportHeightPx.floatValue.coerceAtLeast(1f))
+                                                .coerceIn(0f, viewH)
                                             val localBottom = (selection.selectionBoundsInRoot.bottom - reflowBoxTopInRoot)
-                                                .coerceIn(localTop, viewportHeightPx.floatValue.coerceAtLeast(1f))
-                                            val maxBottomY = (viewportHeightPx.floatValue - floatingBarHeightPx - bottomMarginPx)
+                                                .coerceIn(localTop, viewH)
+                                            val maxBottomY = (viewH - floatingBarHeightPx - bottomMarginPx)
                                                 .coerceAtLeast(minTopPx)
                                             val aboveY = localTop - floatingBarHeightPx - gapPx
-                                            val anchorY = if (aboveY >= minTopPx) {
-                                                aboveY
-                                            } else {
-                                                (localBottom + belowGapPx).coerceIn(minTopPx, maxBottomY)
-                                            }
+                                            val anchorY = when {
+                                                aboveY >= minTopPx -> aboveY
+                                                localBottom + belowGapPx <= maxBottomY -> localBottom + belowGapPx
+                                                else -> maxBottomY
+                                            }.coerceIn(minTopPx, maxBottomY)
                                             val clearActiveSelection = {
                                                 activeReflowSelection = null
                                                 activeSelectionSelectAll = null
                                             }
                                             ReflowSelectionFloatingBar(
                                                 existingAnnotation = selection.existingAnnotation,
+                                                surfaceColor = opaqueChromeBg,
+                                                borderColor = opaqueChromeBorder,
+                                                contentColor = pageColors.text,
+                                                secondaryContentColor = pageColors.secondaryText,
                                                 onSelectColor = { color ->
                                                     val existing = selection.existingAnnotation
                                                     if (existing != null) {
@@ -1412,7 +1467,16 @@ fun ReaderScreen(
                                                     {
                                                         viewModel.deleteAnnotation(existing.id)
                                                         clearActiveSelection()
-                                                        Toast.makeText(context, "Highlight deleted", Toast.LENGTH_SHORT).show()
+                                                        coroutineScope.launch {
+                                                            val res = snackbarHostState.showSnackbar(
+                                                                message = "Highlight deleted",
+                                                                actionLabel = "Undo",
+                                                                duration = SnackbarDuration.Short
+                                                            )
+                                                            if (res == SnackbarResult.ActionPerformed) {
+                                                                viewModel.restoreAnnotation(existing)
+                                                            }
+                                                        }
                                                     }
                                                 },
                                                 onTranslate = {
@@ -1460,15 +1524,7 @@ fun ReaderScreen(
                                                     clearActiveSelection()
                                                     if (text.isNotEmpty()) {
                                                         viewModel.suppressNextLeaveHint()
-                                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                            type = "text/plain"
-                                                            putExtra(Intent.EXTRA_TEXT, text)
-                                                        }
-                                                        val chooser = Intent.createChooser(sendIntent, "Share text")
-                                                        if (context !is Activity) {
-                                                            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        }
-                                                        runCatching { context.startActivity(chooser) }
+                                                        sharePlainText(context, text)
                                                     }
                                                 },
                                                 modifier = Modifier
@@ -1488,13 +1544,11 @@ fun ReaderScreen(
                             }
 
                             AnimatedVisibility(
-                                visible = !uiState.isChromeVisible,
+                                visible = !uiState.isChromeVisible &&
+                                    bookSettings.progressIndicatorMode != ProgressIndicatorMode.DISABLED,
                                 enter = fadeIn(),
                                 exit = fadeOut(),
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .zIndex(1f)
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 ReaderProgressIndicatorBar(
                                     mode = bookSettings.progressIndicatorMode,
@@ -1543,7 +1597,7 @@ fun ReaderScreen(
                             viewModel.flushReadingProgress()
                             onBack()
                         },
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -1574,15 +1628,42 @@ fun ReaderScreen(
                         )
                     }
                     if (uiState.settings.multiDocumentMode) {
-                        IconButton(
-                            onClick = viewModel::openDocumentSwitcher,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LibraryBooks,
-                                contentDescription = "Open documents switcher",
-                                tint = pageColors.text
-                            )
+                        Box(contentAlignment = Alignment.Center) {
+                            IconButton(
+                                onClick = viewModel::openDocumentSwitcher,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Layers,
+                                    contentDescription = if (openDocumentsCount > 1) {
+                                        "Open documents switcher ($openDocumentsCount open)"
+                                    } else {
+                                        "Open documents switcher"
+                                    },
+                                    tint = pageColors.text
+                                )
+                            }
+                            if (openDocumentsCount > 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 6.dp, end = 6.dp)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(pageColors.accent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (openDocumentsCount > 9) "9+" else openDocumentsCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = if (pageColors.accent.luminance() > 0.5f) Color(0xFF111317) else Color.White,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                     IconButton(
@@ -1590,7 +1671,7 @@ fun ReaderScreen(
                             val nextLabel = viewModel.cycleReaderOrientation().label
                             Toast.makeText(context, "Orientation: $nextLabel", Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ScreenRotation,
@@ -1605,7 +1686,7 @@ fun ReaderScreen(
                     Box {
                         IconButton(
                             onClick = { moreMenuExpanded = true },
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
@@ -1726,7 +1807,7 @@ fun ReaderScreen(
                             DropdownMenuItem(
                                 text = { Text("Add to Collection", color = pageColors.text) },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.LibraryBooks, null, tint = pageColors.text)
+                                    Icon(Icons.Rounded.CollectionsBookmark, null, tint = pageColors.text)
                                 },
                                 enabled = currentBook != null,
                                 onClick = {
@@ -1845,7 +1926,7 @@ fun ReaderScreen(
                                         onClick = { viewModel.adjustBookFontSize(-1f) },
                                         shape = CircleShape,
                                         color = pageColors.secondaryText.copy(alpha = 0.14f),
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier.size(44.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -1860,7 +1941,7 @@ fun ReaderScreen(
                                         onClick = { viewModel.adjustBookFontSize(1f) },
                                         shape = CircleShape,
                                         color = pageColors.secondaryText.copy(alpha = 0.14f),
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier.size(44.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -1928,6 +2009,28 @@ fun ReaderScreen(
                 }
 
                 if (scrubberTotal > 1) {
+                    var isScrubbing by remember(useOriginalDocx, useOriginalPdfPages, scrubberTotal) {
+                        mutableStateOf(false)
+                    }
+                    var scrubPreviewValue by remember(useOriginalDocx, useOriginalPdfPages, scrubberTotal) {
+                        mutableFloatStateOf(scrubberCurrent.toFloat())
+                    }
+                    val sliderDisplayValue = if (isScrubbing) scrubPreviewValue else scrubberCurrent.toFloat()
+                    val displayCurrentLabel = if (useOriginalDocx) {
+                        "${sliderDisplayValue.roundToInt().coerceIn(0, 100)}%"
+                    } else {
+                        "${sliderDisplayValue.roundToInt().coerceIn(0, scrubberTotal - 1) + 1}/$scrubberTotal"
+                    }
+                    val displayPercentLabel = if (isScrubbing) {
+                        if (useOriginalDocx) {
+                            "${sliderDisplayValue.roundToInt().coerceIn(0, 100)}%"
+                        } else {
+                            "${ChapterProgressHelper.computePageProgressPercent(sliderDisplayValue.roundToInt(), scrubberTotal)}%"
+                        }
+                    } else {
+                        "${displayedProgressPercent}%"
+                    }
+
                     Surface(
                         modifier = Modifier
                             .widthIn(max = if (isTablet) 520.dp else 400.dp)
@@ -1945,20 +2048,26 @@ fun ReaderScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = if (useOriginalDocx) "${scrubberCurrent}%" else "${scrubberCurrent + 1}/$scrubberTotal",
+                                text = displayCurrentLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = pageColors.text
                             )
                             Slider(
-                                value = scrubberCurrent.toFloat(),
+                                value = sliderDisplayValue,
                                 onValueChange = { raw ->
+                                    isScrubbing = true
+                                    scrubPreviewValue = raw
+                                },
+                                onValueChangeFinished = {
+                                    val committed = scrubPreviewValue
+                                    isScrubbing = false
                                     if (useOriginalDocx) {
-                                        val pct = raw.coerceIn(0f, 100f)
-                                        docxExternalTargetFraction = pct / 100f
-                                        viewModel.onDocxProgressFractionChanged(pct / 100f)
+                                        val fraction = (committed / 100f).coerceIn(0f, 1f)
+                                        docxExternalTargetFraction = fraction
+                                        viewModel.onDocxProgressFractionChanged(fraction)
                                     } else {
-                                        val target = raw.roundToInt().coerceIn(0, scrubberTotal - 1)
+                                        val target = committed.roundToInt().coerceIn(0, scrubberTotal - 1)
                                         if (target != scrubberCurrent) {
                                             if (useOriginalPdfPages) {
                                                 pdfExternalTargetPage = target
@@ -1980,7 +2089,7 @@ fun ReaderScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "${displayedProgressPercent}%",
+                                text = displayPercentLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = pageColors.accent
@@ -2071,20 +2180,13 @@ fun ReaderScreen(
             onSelectChapter = { chapter ->
                 val targetBlockIndex = viewModel.jumpToChapter(chapter, isOriginalPdf = useOriginalPdfPages)
                 if (targetBlockIndex != null) {
-                    if (useOriginalPdfPages && pdfPageCount > 0) {
-                        val targetPdfPage = chapter.blocks.firstNotNullOfOrNull { it.pdfPageIndex }
-                            ?.coerceIn(0, pdfPageCount - 1)
-                            ?: run {
-                                val docTotal = uiState.document?.totalCharacterCount ?: 0L
-                                if (docTotal > 0L) {
-                                    ((chapter.startOffset.toDouble() / docTotal.toDouble()) * (pdfPageCount - 1))
-                                        .toInt()
-                                        .coerceIn(0, pdfPageCount - 1)
-                                } else {
-                                    0
-                                }
-                            }
-                        pdfExternalTargetPage = targetPdfPage
+                    if (useOriginalDocx) {
+                        val doc = uiState.document
+                        if (doc != null) {
+                            docxExternalTargetFraction = doc.offsetToPercentage(chapter.startOffset).coerceIn(0f, 1f)
+                        }
+                    } else if (useOriginalPdfPages && pdfPageCount > 0) {
+                        pdfExternalTargetPage = viewModel.resolveTargetPdfPage(chapter)
                     } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
                         coroutineScope.launch {
                             verticalListState.scrollToItem(targetBlockIndex)
@@ -2104,12 +2206,28 @@ fun ReaderScreen(
             visible = isAnnotationsVisible,
             annotations = uiState.annotations,
             onSelectAnnotation = { annotation ->
-                if (useOriginalPdfPages && pdfPageCount > 0) {
+                if (useOriginalDocx) {
+                    val targetOffset = parseAnnotationOffset(annotation.position)
+                    val doc = uiState.document
+                    if (targetOffset != null && doc != null) {
+                        viewModel.recordJumpFrom(
+                            fromPage = uiState.currentPageIndex,
+                            toPage = ReaderPaginator.pageIndexForOffset(pages, targetOffset),
+                            isOriginalPdf = false
+                        )
+                        docxExternalTargetFraction = doc.offsetToPercentage(targetOffset).coerceIn(0f, 1f)
+                    }
+                } else if (useOriginalPdfPages && pdfPageCount > 0) {
                     val explicitPdfPage = annotation.position
                         .takeIf { it.startsWith("pdf_page:") }
                         ?.removePrefix("pdf_page:")
                         ?.toIntOrNull()
-                    val targetPdfPage = explicitPdfPage?.coerceIn(0, pdfPageCount - 1)
+                    val scannedBookmarkPage = if (isScannedPdf && annotation.position.startsWith("bookmark:")) {
+                        annotation.position.removePrefix("bookmark:").toIntOrNull()
+                    } else {
+                        null
+                    }
+                    val targetPdfPage = (explicitPdfPage ?: scannedBookmarkPage)?.coerceIn(0, pdfPageCount - 1)
                         ?: run {
                             val targetOffset = parseAnnotationOffset(annotation.position)
                             val matchedPdf = targetOffset?.let { off ->
@@ -2122,7 +2240,7 @@ fun ReaderScreen(
                                     val docTotal = uiState.document?.totalCharacterCount ?: 0L
                                     if (docTotal > 0L) {
                                         ((off.toDouble() / docTotal.toDouble()) * (pdfPageCount - 1))
-                                            .toInt()
+                                            .roundToInt()
                                             .coerceIn(0, pdfPageCount - 1)
                                     } else {
                                         null
@@ -2162,7 +2280,19 @@ fun ReaderScreen(
                 }
                 isAnnotationsVisible = false
             },
-            onDeleteAnnotation = viewModel::deleteAnnotation,
+            onDeleteAnnotation = { annotation ->
+                viewModel.deleteAnnotation(annotation.id)
+                coroutineScope.launch {
+                    val res = snackbarHostState.showSnackbar(
+                        message = "Highlight deleted",
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        viewModel.restoreAnnotation(annotation)
+                    }
+                }
+            },
             onUpdateAnnotationColor = viewModel::updateAnnotationColor,
             onDismiss = { isAnnotationsVisible = false }
         )
@@ -2186,48 +2316,60 @@ fun ReaderScreen(
                     shadowElevation = 6.dp
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(start = 14.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
                             text = "Return to Page ${returnPage + 1}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = glassColors.primaryAccent,
-                            modifier = Modifier.clickable {
-                                val returnIsPdf = uiState.jumpReturnIsPdf
-                                val target = viewModel.consumeJumpReturnPage() ?: return@clickable
-                                if (useOriginalPdfPages) {
-                                    val pdfTarget = if (returnIsPdf) {
-                                        target.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
+                            modifier = Modifier
+                                .clickable {
+                                    val (target, returnOffset, returnIsPdf) = viewModel.consumeJumpReturn()
+                                        ?: return@clickable
+                                    if (useOriginalDocx) {
+                                        val doc = uiState.document
+                                        if (doc != null && returnOffset != null) {
+                                            docxExternalTargetFraction = doc.offsetToPercentage(returnOffset).coerceIn(0f, 1f)
+                                        }
+                                    } else if (useOriginalPdfPages) {
+                                        val pdfTarget = if (returnIsPdf) {
+                                            target.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
+                                        } else {
+                                            uiState.currentPdfPageIndex.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
+                                        }
+                                        pdfExternalTargetPage = pdfTarget
+                                    } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                                        val maxIdx = (uiState.flattenedBlocks.size - 1).coerceAtLeast(0)
+                                        val blockTarget = when {
+                                            returnIsPdf -> uiState.flattenedBlocks
+                                                .indexOfFirst { (it.block.pdfPageIndex ?: -1) >= target }
+                                                .takeIf { it >= 0 } ?: 0
+                                            returnOffset != null -> uiState.flattenedBlocks
+                                                .indexOfLast { it.block.startOffset <= returnOffset }
+                                                .takeIf { it >= 0 } ?: target
+                                            else -> target
+                                        }.coerceIn(0, maxIdx)
+                                        coroutineScope.launch { verticalListState.scrollToItem(blockTarget) }
                                     } else {
-                                        uiState.currentPdfPageIndex.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0))
+                                        val pageTarget = when {
+                                            returnIsPdf -> {
+                                                val blk = uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= target }
+                                                if (blk >= 0) ReaderPaginator.pageIndexForBlockIndex(pages, blk) else 0
+                                            }
+                                            returnOffset != null -> ReaderPaginator.pageIndexForOffset(pages, returnOffset)
+                                            else -> target
+                                        }.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                                        coroutineScope.launch { pagerState.scrollToPage(pageTarget) }
                                     }
-                                    pdfExternalTargetPage = pdfTarget
-                                } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
-                                    val maxIdx = (uiState.flattenedBlocks.size - 1).coerceAtLeast(0)
-                                    val blockTarget = if (returnIsPdf) {
-                                        uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= target }
-                                            .takeIf { it >= 0 } ?: 0
-                                    } else {
-                                        target
-                                    }.coerceIn(0, maxIdx)
-                                    coroutineScope.launch { verticalListState.scrollToItem(blockTarget) }
-                                } else {
-                                    val pageTarget = if (returnIsPdf) {
-                                        val blk = uiState.flattenedBlocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= target }
-                                        if (blk >= 0) ReaderPaginator.pageIndexForBlockIndex(pages, blk) else 0
-                                    } else {
-                                        target
-                                    }.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-                                    coroutineScope.launch { pagerState.scrollToPage(pageTarget) }
                                 }
-                            }
+                                .padding(vertical = 8.dp)
                         )
                         IconButton(
                             onClick = viewModel::dismissJumpReturn,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -2240,6 +2382,15 @@ fun ReaderScreen(
                 }
             }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (uiState.isChromeVisible) 140.dp else 48.dp, start = 16.dp, end = 16.dp)
+                .zIndex(5f)
+        )
 
         // Dedicated per-book Reader Settings sheet
         BookReaderSettingsSheet(
@@ -2305,6 +2456,7 @@ fun ReaderScreen(
             HighlightAnnotationDialog(
                 blockText = targetItem.block.text,
                 initialText = uiState.highlightInitialText,
+                isBookmarked = uiState.isBookmarked,
                 translatorBaseUrl = uiState.settings.translatorBaseUrl,
                 useExternalDictionaryApp = uiState.settings.useExternalDictionaryApp,
                 onAddToDictionary = { word -> viewModel.addWord(word) },
@@ -2315,7 +2467,9 @@ fun ReaderScreen(
                         item = targetItem,
                         highlightedText = selectedText,
                         note = note,
-                        color = color
+                        color = color,
+                        isOriginalPdf = useOriginalPdfPages,
+                        pdfPageIndex = targetItem.block.pdfPageIndex ?: uiState.currentPdfPageIndex
                     )
                 }
             )
@@ -2327,6 +2481,7 @@ fun ReaderScreen(
                 initialText = existingAnnotation.highlightedText,
                 initialNote = existingAnnotation.note.orEmpty(),
                 initialColor = existingAnnotation.color,
+                isBookmarked = uiState.isBookmarked,
                 translatorBaseUrl = uiState.settings.translatorBaseUrl,
                 useExternalDictionaryApp = uiState.settings.useExternalDictionaryApp,
                 onAddToDictionary = { word -> viewModel.addWord(word) },
@@ -2523,18 +2678,25 @@ private fun ReaderBlockView(
                 isBookProseMode &&
                 isChapterOpening &&
                 block.type == BlockType.PARAGRAPH &&
-                block.text.isNotEmpty() &&
-                block.text.first().isLetter()
+                block.text.isNotEmpty()
             ) {
-                addStyle(
-                    SpanStyle(
-                        fontSize = (baseFontSizeSp * 1.55f).sp,
-                        fontWeight = FontWeight.Bold,
-                        color = dropCapColor
-                    ),
-                    0,
-                    1
-                )
+                val firstNonWsIdx = block.text.indexOfFirst { !it.isWhitespace() }
+                if (firstNonWsIdx >= 0) {
+                    val codePoint = Character.codePointAt(block.text, firstNonWsIdx)
+                    if (Character.isLetter(codePoint)) {
+                        val endIdx = (firstNonWsIdx + Character.charCount(codePoint))
+                            .coerceAtMost(block.text.length)
+                        addStyle(
+                            SpanStyle(
+                                fontSize = (baseFontSizeSp * 1.55f).sp,
+                                fontWeight = FontWeight.Bold,
+                                color = dropCapColor
+                            ),
+                            firstNonWsIdx,
+                            endIdx
+                        )
+                    }
+                }
             }
             for (range in blockHighlightRanges) {
                 val isTappedHighlight = isThisBlockSelected &&
@@ -2694,35 +2856,42 @@ private fun ReaderBlockView(
                 val startBox = layout.getBoundingBox(safeStart.coerceIn(0, (block.text.length - 1).coerceAtLeast(0)))
                 val endBox = layout.getBoundingBox((safeEnd - 1).coerceIn(0, (block.text.length - 1).coerceAtLeast(0)))
                 val densityLocal = LocalDensity.current
-                val handleTouchPx = with(densityLocal) { 36.dp.toPx() }
+                val handleTouchPx = with(densityLocal) { 44.dp.toPx() }
                 val handleVisualOffsetPx = with(densityLocal) { 2.dp.toPx() }
+                var startHandleCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
+                var endHandleCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
 
                 // Start teardrop handle (anchored at bottom-left of first selected char)
                 Box(
                     contentAlignment = Alignment.TopEnd,
                     modifier = Modifier
-                        .offset {
+                        .absoluteOffset {
                             IntOffset(
                                 x = (startBox.left - handleTouchPx + handleVisualOffsetPx).roundToInt(),
                                 y = (startBox.bottom - handleVisualOffsetPx).roundToInt()
                             )
                         }
-                        .size(36.dp)
+                        .size(44.dp)
+                        .onGloballyPositioned { startHandleCoords = it }
                         .pointerInput(item.id, block.text, sel.endCharIndex) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = true)
                                 down.consume()
                                 val fixedEnd = sel.endCharIndex.coerceIn(1, block.text.length)
-                                var lastPos = down.position
+                                val downRoot = startHandleCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
+                                    ?: down.position
+                                val anchorTextX = startBox.left
+                                val anchorTextY = startBox.top + startBox.height * 0.5f
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     change.consume()
                                     if (!change.pressed) break
-                                    lastPos = change.position
-                                    val textPoint = androidx.compose.ui.geometry.Offset(
-                                        x = (startBox.left + (lastPos.x - down.position.x)).coerceIn(0f, layout.size.width.toFloat()),
-                                        y = (startBox.top + startBox.height * 0.5f + (lastPos.y - down.position.y)).coerceIn(0f, layout.size.height.toFloat())
+                                    val curRoot = startHandleCoords?.takeIf { it.isAttached }?.localToRoot(change.position)
+                                        ?: change.position
+                                    val textPoint = Offset(
+                                        x = (anchorTextX + (curRoot.x - downRoot.x)).coerceIn(0f, layout.size.width.toFloat()),
+                                        y = (anchorTextY + (curRoot.y - downRoot.y)).coerceIn(0f, layout.size.height.toFloat())
                                     )
                                     val rawIdx = layout.getOffsetForPosition(textPoint).coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
                                     val (wordStart, _) = findWordBounds(block.text, rawIdx)
@@ -2752,28 +2921,33 @@ private fun ReaderBlockView(
                 Box(
                     contentAlignment = Alignment.TopStart,
                     modifier = Modifier
-                        .offset {
+                        .absoluteOffset {
                             IntOffset(
                                 x = (endBox.right - handleVisualOffsetPx).roundToInt(),
                                 y = (endBox.bottom - handleVisualOffsetPx).roundToInt()
                             )
                         }
-                        .size(36.dp)
+                        .size(44.dp)
+                        .onGloballyPositioned { endHandleCoords = it }
                         .pointerInput(item.id, block.text, sel.startCharIndex) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = true)
                                 down.consume()
                                 val fixedStart = sel.startCharIndex.coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
-                                var lastPos = down.position
+                                val downRoot = endHandleCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
+                                    ?: down.position
+                                val anchorTextX = endBox.right
+                                val anchorTextY = endBox.top + endBox.height * 0.5f
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     change.consume()
                                     if (!change.pressed) break
-                                    lastPos = change.position
-                                    val textPoint = androidx.compose.ui.geometry.Offset(
-                                        x = (endBox.right + (lastPos.x - down.position.x)).coerceIn(0f, layout.size.width.toFloat()),
-                                        y = (endBox.top + endBox.height * 0.5f + (lastPos.y - down.position.y)).coerceIn(0f, layout.size.height.toFloat())
+                                    val curRoot = endHandleCoords?.takeIf { it.isAttached }?.localToRoot(change.position)
+                                        ?: change.position
+                                    val textPoint = Offset(
+                                        x = (anchorTextX + (curRoot.x - downRoot.x)).coerceIn(0f, layout.size.width.toFloat()),
+                                        y = (anchorTextY + (curRoot.y - downRoot.y)).coerceIn(0f, layout.size.height.toFloat())
                                     )
                                     val rawIdx = layout.getOffsetForPosition(textPoint).coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
                                     val (_, wordEnd) = findWordBounds(block.text, rawIdx)
@@ -3012,12 +3186,22 @@ private fun ReaderTableBlockView(
     if (rows.isEmpty()) return
     val maxCols = rows.maxOf { it.size }.coerceAtLeast(1)
     val needsHorizontalScroll = maxCols >= 3
-    val colWidths = remember(rows, maxCols) {
+    val fontScale = (baseFontSizeSp / 16f).coerceAtLeast(0.75f)
+    val colWidths = remember(rows, maxCols, fontScale) {
         (0 until maxCols).map { colIdx ->
             val maxLen = rows.maxOfOrNull { row ->
                 row.getOrNull(colIdx)?.lines()?.maxOfOrNull { it.length } ?: 0
             } ?: 8
-            (maxLen * 7.5f + 24f).coerceIn(96f, 180f).dp
+            ((maxLen * 7.5f + 24f) * fontScale).coerceIn(96f * fontScale, 220f * fontScale).dp
+        }
+    }
+    val twoColWeights = remember(rows, maxCols) {
+        if (maxCols == 2) {
+            val w0 = (rows.maxOfOrNull { it.getOrNull(0)?.length ?: 0 } ?: 8).coerceIn(6, 40).toFloat()
+            val w1 = (rows.maxOfOrNull { it.getOrNull(1)?.length ?: 0 } ?: 8).coerceIn(6, 40).toFloat()
+            listOf(w0, w1)
+        } else {
+            emptyList()
         }
     }
     val borderColor = textColor.copy(alpha = 0.22f)
@@ -3034,14 +3218,14 @@ private fun ReaderTableBlockView(
         border = BorderStroke(1.dp, borderColor)
     ) {
         val tableContent: @Composable () -> Unit = {
-            Column(modifier = if (needsHorizontalScroll) Modifier else Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 rows.forEachIndexed { rowIdx, row ->
                     if (rowIdx > 0) {
                         HorizontalDivider(thickness = 1.dp, color = borderColor)
                     }
                     Row(
                         modifier = Modifier
-                            .then(if (needsHorizontalScroll) Modifier else Modifier.fillMaxWidth())
+                            .fillMaxWidth()
                             .height(IntrinsicSize.Min)
                             .background(if (rowIdx == 0) headerBg else Color.Transparent)
                     ) {
@@ -3058,10 +3242,10 @@ private fun ReaderTableBlockView(
                             Box(
                                 modifier = Modifier
                                     .then(
-                                        if (needsHorizontalScroll) {
-                                            Modifier.width(colWidths[colIdx])
-                                        } else {
-                                            Modifier.weight(1f)
+                                        when {
+                                            needsHorizontalScroll -> Modifier.widthIn(min = colWidths[colIdx])
+                                            maxCols == 2 && twoColWeights.size == 2 -> Modifier.weight(twoColWeights[colIdx])
+                                            else -> Modifier.weight(1f)
                                         }
                                     )
                                     .padding(horizontal = 8.dp, vertical = 7.dp)
@@ -3074,7 +3258,7 @@ private fun ReaderTableBlockView(
                                         fontWeight = if (rowIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
                                         fontFamily = fontFamily,
                                         color = textColor,
-                                        lineBreak = LineBreak.Heading
+                                        lineBreak = if (rowIdx == 0) LineBreak.Heading else LineBreak.Simple
                                     )
                                 )
                             }
@@ -3101,6 +3285,7 @@ private fun HighlightAnnotationDialog(
     initialText: String? = null,
     initialNote: String = "",
     initialColor: AnnotationColor = AnnotationColor.YELLOW,
+    isBookmarked: Boolean = false,
     translatorBaseUrl: String,
     useExternalDictionaryApp: Boolean,
     onAddToDictionary: (String) -> Unit,
@@ -3154,7 +3339,8 @@ private fun HighlightAnnotationDialog(
                     text = LocalAppStrings.current.highlightAndNote,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = glassColors.textPrimary
+                    color = glassColors.textPrimary,
+                    modifier = Modifier.semantics { heading() }
                 )
 
                 val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -3219,14 +3405,20 @@ private fun HighlightAnnotationDialog(
                     )
                     AssistChip(
                         onClick = {
+                            val wasBookmarked = isBookmarked
                             onToggleBookmark()
-                            Toast.makeText(context, "Bookmark toggled", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                if (wasBookmarked) "Bookmark removed" else "Bookmark added",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         },
-                        label = { Text("Bookmark") },
+                        label = { Text(if (isBookmarked) "Bookmarked" else "Bookmark") },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.BookmarkBorder,
+                                imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                 contentDescription = null,
+                                tint = if (isBookmarked) glassColors.primaryAccent else glassColors.textPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -3251,7 +3443,7 @@ private fun HighlightAnnotationDialog(
                         label = { Text("Dictionary") },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.LibraryBooks,
+                                imageVector = Icons.Rounded.MenuBook,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -3275,25 +3467,38 @@ private fun HighlightAnnotationDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AnnotationColor.entries.forEach { color ->
                         val isSelected = color == selectedColor
+                        val colorLabel = "${color.name.lowercase().replaceFirstChar { it.uppercase() }} highlight"
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
-                                .background(Color(color.argbHex))
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(2.5.dp, glassColors.textPrimary, CircleShape)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable { selectedColor = color }
-                        )
+                                .semantics {
+                                    contentDescription = colorLabel
+                                    role = Role.RadioButton
+                                    selected = isSelected
+                                }
+                                .clickable { selectedColor = color },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(color.argbHex))
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(2.5.dp, glassColors.textPrimary, CircleShape)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            )
+                        }
                     }
                 }
 
@@ -3339,7 +3544,7 @@ private fun AnnotationsOverlay(
     visible: Boolean,
     annotations: List<Annotation>,
     onSelectAnnotation: (Annotation) -> Unit,
-    onDeleteAnnotation: (Long) -> Unit,
+    onDeleteAnnotation: (Annotation) -> Unit,
     onUpdateAnnotationColor: (Annotation, AnnotationColor) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -3380,8 +3585,10 @@ private fun AnnotationsOverlay(
                 enter = slideInVertically(initialOffsetY = { it }),
                 exit = slideOutVertically(targetOffsetY = { it })
             ) {
+                var sheetDragY by remember(visible) { mutableFloatStateOf(0f) }
                 LiquidGlassPanel(
                     modifier = Modifier
+                        .offset { IntOffset(0, sheetDragY.roundToInt().coerceAtLeast(0)) }
                         .widthIn(max = 580.dp)
                         .fillMaxWidth()
                         .fillMaxHeight(0.70f)
@@ -3390,7 +3597,7 @@ private fun AnnotationsOverlay(
                             indication = null,
                             onClick = {}
                         ),
-                    shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     tintAlpha = 0.92f,
                     blurRadius = 26.dp,
                     shadowElevation = 20.dp,
@@ -3405,7 +3612,19 @@ private fun AnnotationsOverlay(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 10.dp),
+                                .draggable(
+                                    orientation = Orientation.Vertical,
+                                    state = rememberDraggableState { delta ->
+                                        sheetDragY = (sheetDragY + delta).coerceAtLeast(0f)
+                                    },
+                                    onDragStopped = {
+                                        if (sheetDragY > 140f) {
+                                            onDismiss()
+                                        }
+                                        sheetDragY = 0f
+                                    }
+                                )
+                                .padding(top = 12.dp, bottom = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
@@ -3419,7 +3638,11 @@ private fun AnnotationsOverlay(
                                     )
                                     .border(
                                         width = 0.5.dp,
-                                        color = Color.White.copy(alpha = 0.35f),
+                                        color = if (glassColors.isDark) {
+                                            Color.White.copy(alpha = 0.35f)
+                                        } else {
+                                            Color.Black.copy(alpha = 0.14f)
+                                        },
                                         shape = CircleShape
                                     )
                             )
@@ -3436,13 +3659,14 @@ private fun AnnotationsOverlay(
                                 text = "Notes & Highlights",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = glassColors.textPrimary
+                                color = glassColors.textPrimary,
+                                modifier = Modifier.semantics { heading() }
                             )
                             LiquidGlassCircleButton(
                                 icon = Icons.Rounded.Close,
                                 contentDescription = "Close Notes & Highlights",
                                 onClick = onDismiss,
-                                size = 36.dp
+                                size = 44.dp
                             )
                         }
 
@@ -3520,34 +3744,48 @@ private fun AnnotationsOverlay(
                                             }
                                             if (!isBookmark) {
                                                 Row(
-                                                    modifier = Modifier.padding(top = 4.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier.padding(top = 2.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     AnnotationColor.entries.forEach { colorOption ->
                                                         val isCurrent = annotation.color == colorOption
+                                                        val colorLabel = "${colorOption.name.lowercase().replaceFirstChar { it.uppercase() }} highlight"
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(if (isCurrent) 20.dp else 16.dp)
+                                                                .size(44.dp)
                                                                 .clip(CircleShape)
-                                                                .background(Color(colorOption.argbHex))
-                                                                .then(
-                                                                    if (isCurrent) {
-                                                                        Modifier.border(2.dp, glassColors.textPrimary, CircleShape)
-                                                                    } else {
-                                                                        Modifier
-                                                                    }
-                                                                )
+                                                                .semantics {
+                                                                    contentDescription = colorLabel
+                                                                    role = Role.RadioButton
+                                                                    selected = isCurrent
+                                                                }
                                                                 .clickable {
                                                                     onUpdateAnnotationColor(annotation, colorOption)
-                                                                }
-                                                        )
+                                                                },
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(if (isCurrent) 20.dp else 16.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color(colorOption.argbHex))
+                                                                    .then(
+                                                                        if (isCurrent) {
+                                                                            Modifier.border(2.dp, glassColors.textPrimary, CircleShape)
+                                                                        } else {
+                                                                            Modifier
+                                                                        }
+                                                                    )
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                         IconButton(
-                                            onClick = { onDeleteAnnotation(annotation.id) }
+                                            onClick = { onDeleteAnnotation(annotation) },
+                                            modifier = Modifier.size(44.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.DeleteOutline,
@@ -3592,12 +3830,16 @@ private data class BlockHighlightRange(
     val localEnd: Int
 )
 
-private fun computePageProgressPercent(pageIndex: Int, totalPages: Int): Int {
-    val safeTotal = totalPages.coerceAtLeast(1)
-    if (safeTotal <= 1) return 100
-    val fraction = (pageIndex.coerceIn(0, safeTotal - 1).toFloat() / (safeTotal - 1).toFloat())
-        .coerceIn(0f, 1f)
-    return (fraction * 100f).roundToInt().coerceIn(0, 100)
+private fun sharePlainText(context: Context, text: String) {
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    val chooser = Intent.createChooser(sendIntent, "Share text")
+    if (context !is Activity) {
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(chooser) }
 }
 
 private fun isRealChapterOpeningParagraph(
@@ -3685,6 +3927,10 @@ private fun computeSelectionBoundsInRoot(
 @Composable
 private fun ReflowSelectionFloatingBar(
     existingAnnotation: Annotation?,
+    surfaceColor: Color,
+    borderColor: Color,
+    contentColor: Color,
+    secondaryContentColor: Color,
     onSelectColor: (AnnotationColor) -> Unit,
     onCopy: () -> Unit,
     onNote: () -> Unit,
@@ -3698,63 +3944,78 @@ private fun ReflowSelectionFloatingBar(
     modifier: Modifier = Modifier
 ) {
     var moreExpanded by remember { mutableStateOf(false) }
+    val errorColor = MaterialTheme.colorScheme.error
 
     Surface(
         modifier = modifier
-            .widthIn(max = 368.dp)
+            .widthIn(max = 380.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {}
             ),
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF1F2125),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        color = surfaceColor,
+        border = BorderStroke(1.dp, borderColor),
         shadowElevation = 10.dp
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // Inline highlight color dots + optional Delete for saved highlights
             Row(
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AnnotationColor.entries.forEach { colorOption ->
                     val isCurrent = existingAnnotation?.color == colorOption
+                    val colorLabel = "${colorOption.name.lowercase().replaceFirstChar { it.uppercase() }} highlight"
                     Box(
                         modifier = Modifier
-                            .size(if (isCurrent) 24.dp else 20.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(colorOption.argbHex))
-                            .border(
-                                width = if (isCurrent) 2.5.dp else 1.2.dp,
-                                color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.55f),
-                                shape = CircleShape
-                            )
-                            .clickable { onSelectColor(colorOption) }
-                    )
+                            .semantics {
+                                contentDescription = colorLabel
+                                role = Role.RadioButton
+                                selected = isCurrent
+                            }
+                            .clickable { onSelectColor(colorOption) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isCurrent) 24.dp else 20.dp)
+                                .clip(CircleShape)
+                                .background(Color(colorOption.argbHex))
+                                .border(
+                                    width = if (isCurrent) 2.5.dp else 1.2.dp,
+                                    color = if (isCurrent) contentColor else contentColor.copy(alpha = 0.45f),
+                                    shape = CircleShape
+                                )
+                        )
+                    }
                 }
                 if (onDelete != null) {
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(18.dp)
-                            .background(Color.White.copy(alpha = 0.18f))
+                            .height(22.dp)
+                            .background(borderColor)
                     )
                     ReflowBarActionItem(
                         icon = Icons.Rounded.DeleteOutline,
                         label = "Delete",
-                        tint = Color(0xFFFF7A7A),
+                        tint = errorColor,
+                        secondaryTint = errorColor,
                         onClick = onDelete
                     )
                 }
             }
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            HorizontalDivider(color = borderColor)
 
             // Compact action strip: Copy, Note, Translate, Dictionary, Select All, More
             Row(
@@ -3765,51 +4026,63 @@ private fun ReflowSelectionFloatingBar(
                 ReflowBarActionItem(
                     icon = Icons.Rounded.ContentCopy,
                     label = "Copy",
+                    tint = contentColor,
+                    secondaryTint = secondaryContentColor,
                     onClick = onCopy
                 )
-                ReflowBarDivider()
+                ReflowBarDivider(borderColor)
                 ReflowBarActionItem(
                     icon = Icons.Rounded.EditNote,
                     label = "Note",
+                    tint = contentColor,
+                    secondaryTint = secondaryContentColor,
                     onClick = onNote
                 )
-                ReflowBarDivider()
+                ReflowBarDivider(borderColor)
                 ReflowBarActionItem(
                     icon = Icons.Rounded.Translate,
                     label = "Translate",
+                    tint = contentColor,
+                    secondaryTint = secondaryContentColor,
                     onClick = onTranslate
                 )
-                ReflowBarDivider()
+                ReflowBarDivider(borderColor)
                 ReflowBarActionItem(
                     icon = Icons.Rounded.MenuBook,
                     label = "Dictionary",
+                    tint = contentColor,
+                    secondaryTint = secondaryContentColor,
                     onClick = onDictionary
                 )
                 if (onSelectAll != null) {
-                    ReflowBarDivider()
+                    ReflowBarDivider(borderColor)
                     ReflowBarActionItem(
                         icon = Icons.Rounded.SelectAll,
                         label = "Select All",
+                        tint = contentColor,
+                        secondaryTint = secondaryContentColor,
                         onClick = onSelectAll
                     )
                 }
-                ReflowBarDivider()
+                ReflowBarDivider(borderColor)
                 Box {
                     ReflowBarActionItem(
                         icon = Icons.Rounded.MoreVert,
                         label = "More",
+                        tint = contentColor,
+                        secondaryTint = secondaryContentColor,
                         onClick = { moreExpanded = true }
                     )
                     DropdownMenu(
                         expanded = moreExpanded,
                         onDismissRequest = { moreExpanded = false },
                         shape = RoundedCornerShape(14.dp),
-                        containerColor = Color(0xFF26292F)
+                        containerColor = surfaceColor
                     ) {
                         DropdownMenuItem(
-                            text = { Text("All Highlights", color = Color.White) },
+                            text = { Text("All Highlights", color = contentColor) },
                             leadingIcon = {
-                                Icon(Icons.Rounded.Bookmark, null, tint = Color.White)
+                                Icon(Icons.Rounded.Bookmark, null, tint = contentColor)
                             },
                             onClick = {
                                 moreExpanded = false
@@ -3817,9 +4090,9 @@ private fun ReflowSelectionFloatingBar(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Web Search", color = Color.White) },
+                            text = { Text("Web Search", color = contentColor) },
                             leadingIcon = {
-                                Icon(Icons.Rounded.Search, null, tint = Color.White)
+                                Icon(Icons.Rounded.Search, null, tint = contentColor)
                             },
                             onClick = {
                                 moreExpanded = false
@@ -3827,9 +4100,9 @@ private fun ReflowSelectionFloatingBar(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Share", color = Color.White) },
+                            text = { Text("Share", color = contentColor) },
                             leadingIcon = {
-                                Icon(Icons.Rounded.Share, null, tint = Color.White)
+                                Icon(Icons.Rounded.Share, null, tint = contentColor)
                             },
                             onClick = {
                                 moreExpanded = false
@@ -3847,41 +4120,43 @@ private fun ReflowSelectionFloatingBar(
 private fun ReflowBarActionItem(
     icon: ImageVector,
     label: String,
-    onClick: () -> Unit,
-    tint: Color = Color.White
+    tint: Color,
+    secondaryTint: Color,
+    onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier.size(16.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             ),
-            color = if (tint == Color.White) Color(0xFFE5E7EB) else tint,
+            color = secondaryTint,
             maxLines = 1
         )
     }
 }
 
 @Composable
-private fun ReflowBarDivider() {
+private fun ReflowBarDivider(color: Color) {
     Box(
         modifier = Modifier
             .width(1.dp)
             .height(24.dp)
-            .background(Color.White.copy(alpha = 0.14f))
+            .background(color)
     )
 }

@@ -29,6 +29,7 @@ data class ReaderUiState(
     val initialScrollBlockIndex: Int = 0,
     val currentOffset: Long = 0L,
     val progressPercent: Int = 0,
+    val progressFraction: Float = 0f,
     val currentPageIndex: Int = 0,
     val currentPdfPageIndex: Int = 0,
     val totalPages: Int = 1,
