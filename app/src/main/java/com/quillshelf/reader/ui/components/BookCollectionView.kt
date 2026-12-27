@@ -40,9 +40,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -261,13 +263,31 @@ fun BookCoverCard(
                 item.progressPercent > 0 -> glassColors.secondaryTint
                 else -> glassColors.textSecondary
             }
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = statusColor,
-                maxLines = 1
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = statusColor,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onLongPress,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Book actions for ${book.displayTitle}",
+                        tint = glassColors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
 
             val coverBitmap = rememberBookCoverBitmap(book)
             Box(
@@ -322,7 +342,7 @@ fun BookCoverCard(
                         ) {
                             Text(
                                 text = "Error",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onError,
                                 maxLines = 1,
@@ -338,7 +358,7 @@ fun BookCoverCard(
                     ) {
                         Text(
                             text = book.format.name,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
                             maxLines = 1,
@@ -571,14 +591,14 @@ fun BookListRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    } else {
+                    } else if (item.progressPercent in 1..99 && !book.haveRead) {
                         LinearProgressIndicator(
                             progress = { item.progressFraction },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(999.dp)),
-                            color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent,
+                            color = glassColors.secondaryTint,
                             trackColor = glassColors.textSecondary.copy(alpha = 0.22f),
                             strokeCap = StrokeCap.Round
                         )
@@ -600,6 +620,18 @@ fun BookListRow(
                             color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent
                         )
                     }
+                }
+
+                IconButton(
+                    onClick = onLongPress,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Book actions for ${book.displayTitle}",
+                        tint = glassColors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 

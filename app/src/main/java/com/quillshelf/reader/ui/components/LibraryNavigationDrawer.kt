@@ -108,6 +108,7 @@ fun LibraryNavigationDrawer(
                     tintAlpha = 0.74f,
                     blurRadius = 26.dp,
                     shadowElevation = 20.dp,
+                    useFrostedGlass = true,
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     Column(

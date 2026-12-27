@@ -29,6 +29,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected as semanticsSelected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -129,6 +133,10 @@ fun FloatingGlassTabBar(
                                 .weight(1f)
                                 .clip(CircleShape)
                                 .background(if (selected) activePillBg else Color.Transparent)
+                                .semantics {
+                                    role = Role.Tab
+                                    semanticsSelected = selected
+                                }
                                 .clickable { onTabSelected(tab) }
                                 .padding(vertical = 7.dp, horizontal = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -136,7 +144,7 @@ fun FloatingGlassTabBar(
                         ) {
                             Icon(
                                 imageVector = tab.icon,
-                                contentDescription = tabLabel,
+                                contentDescription = null,
                                 tint = tint,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -160,7 +168,8 @@ fun FloatingGlassTabBar(
                 onClick = onSearchClick,
                 size = 56.dp,
                 tint = glassColors.textPrimary,
-                tintAlpha = if (glassColors.isDark) 0.84f else 0.90f
+                tintAlpha = if (glassColors.isDark) 0.84f else 0.90f,
+                useFrostedGlass = true
             )
         }
     }

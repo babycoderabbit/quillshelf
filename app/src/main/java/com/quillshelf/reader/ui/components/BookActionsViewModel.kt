@@ -16,12 +16,21 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+sealed interface BookActionUndoEvent {
+    data class MovedToTrash(val books: List<Book>) : BookActionUndoEvent
+    data class RemovedFromReading(
+        val book: Book,
+        val previousProgress: com.quillshelf.reader.domain.model.ReadingProgress?
+    ) : BookActionUndoEvent
+}
 
 /**
  * Shared ViewModel handling Phase 3 per-book actions, multi-select mode,
@@ -55,8 +64,15 @@ class BookActionsViewModel @Inject constructor(
     private val _collectionError = MutableStateFlow<String?>(null)
     val collectionError: StateFlow<String?> = _collectionError.asStateFlow()
 
+    private val _undoEvent = MutableStateFlow<BookActionUndoEvent?>(null)
+    val undoEvent: StateFlow<BookActionUndoEvent?> = _undoEvent.asStateFlow()
+
     fun clearCollectionError() {
         _collectionError.value = null
+    }
+
+    fun clearUndoEvent() {
+        _undoEvent.value = null
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -81,12 +97,7 @@ class BookActionsViewModel @Inject constructor(
         )
 
     fun onBookLongPress(bookId: Long) {
-        val current = _selectedBookIds.value
-        _selectedBookIds.value = if (bookId in current) {
-            current - bookId
-        } else {
-            current + bookId
-        }
+        onToggleSelection(bookId)
     }
 
     fun onToggleSelection(bookId: Long) {
@@ -137,10 +148,14 @@ class BookActionsViewModel @Inject constructor(
     fun addBooksToCollections(bookIds: Set<Long>, collectionIds: Set<Long>) {
         if (bookIds.isEmpty() || collectionIds.isEmpty()) return
         viewModelScope.launch {
-            collectionIds.forEach { collectionId ->
-                bookIds.forEach { bookId ->
-                    collectionRepository.addBookToCollection(collectionId, bookId)
+            runCatching {
+                collectionIds.forEach { collectionId ->
+                    bookIds.forEach { bookId ->
+                        collectionRepository.addBookToCollection(collectionId, bookId)
+                    }
                 }
+            }.onFailure { error ->
+                _collectionError.value = "Could not add to collection: ${error.message ?: "Unknown error"}"
             }
         }
     }
@@ -176,8 +191,12 @@ class BookActionsViewModel @Inject constructor(
     fun removeBooksFromCollection(bookIds: Set<Long>, collectionId: Long) {
         if (bookIds.isEmpty()) return
         viewModelScope.launch {
-            bookIds.forEach { bookId ->
-                collectionRepository.removeBookFromCollection(collectionId, bookId)
+            runCatching {
+                bookIds.forEach { bookId ->
+                    collectionRepository.removeBookFromCollection(collectionId, bookId)
+                }
+            }.onFailure { error ->
+                _collectionError.value = "Could not remove from collection: ${error.message ?: "Unknown error"}"
             }
         }
     }
@@ -209,18 +228,58 @@ class BookActionsViewModel @Inject constructor(
 
     fun moveBooksToTrash(books: List<Book>) {
         if (books.isEmpty()) return
+        val idsToRemove = books.map { it.id }.toSet()
+        _selectedBookIds.value = _selectedBookIds.value - idsToRemove
         viewModelScope.launch {
+            val trashed = mutableListOf<Book>()
             books.forEach { book ->
-                trashRepository.moveToTrash(book.id, book.filePath)
+                runCatching {
+                    trashRepository.moveToTrash(book.id, book.filePath)
+                }.onSuccess {
+                    trashed.add(book)
+                }.onFailure { error ->
+                    _collectionError.value = "Could not move \"${book.displayTitle}\" to Trash: ${error.message ?: "Unknown error"}"
+                }
             }
-            _selectedBookIds.value = _selectedBookIds.value - books.map { it.id }.toSet()
+            if (trashed.isNotEmpty()) {
+                _undoEvent.value = BookActionUndoEvent.MovedToTrash(trashed)
+            }
+        }
+    }
+
+    fun undoLastAction(event: BookActionUndoEvent) {
+        _undoEvent.value = null
+        viewModelScope.launch {
+            when (event) {
+                is BookActionUndoEvent.MovedToTrash -> {
+                    event.books.forEach { book ->
+                        runCatching { trashRepository.restoreFromTrash(book.id) }
+                    }
+                }
+                is BookActionUndoEvent.RemovedFromReading -> {
+                    val prev = event.previousProgress ?: return@launch
+                    runCatching { readingProgressRepository.saveProgress(prev) }
+                }
+            }
         }
     }
 
     fun removeFromReading(book: Book) {
+        _selectedBookIds.value = _selectedBookIds.value - book.id
         viewModelScope.launch {
-            readingProgressRepository.deleteProgress(book.id)
-            _selectedBookIds.value = _selectedBookIds.value - book.id
+            val previousProgress = runCatching {
+                readingProgressRepository.observeProgress(book.id).firstOrNull()
+            }.getOrNull()
+            runCatching {
+                readingProgressRepository.deleteProgress(book.id)
+            }.onSuccess {
+                _undoEvent.value = BookActionUndoEvent.RemovedFromReading(
+                    book = book,
+                    previousProgress = previousProgress
+                )
+            }.onFailure { error ->
+                _collectionError.value = "Could not remove from Reading: ${error.message ?: "Unknown error"}"
+            }
         }
     }
 }

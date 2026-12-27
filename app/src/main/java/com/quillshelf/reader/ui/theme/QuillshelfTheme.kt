@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -15,6 +16,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowInsetsControllerCompat
 import com.quillshelf.reader.domain.model.AccentPreset
 import com.quillshelf.reader.domain.model.ThemeMode
@@ -44,6 +47,43 @@ val LocalGlassColors = staticCompositionLocalOf {
 
 val LocalWindowWidthSizeClass = staticCompositionLocalOf {
     WindowWidthSizeClass.Compact
+}
+
+private val QuillshelfTypography = Typography().let { base ->
+    base.copy(
+        labelSmall = base.labelSmall.copy(
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Medium
+        ),
+        labelMedium = base.labelMedium.copy(
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        ),
+        bodySmall = base.bodySmall.copy(
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        ),
+        bodyMedium = base.bodyMedium.copy(
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        ),
+        titleSmall = base.titleSmall.copy(
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        titleMedium = base.titleMedium.copy(
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        titleLarge = base.titleLarge.copy(
+            fontSize = 20.sp,
+            lineHeight = 26.sp,
+            fontWeight = FontWeight.Bold
+        )
+    )
 }
 
 @Composable
@@ -124,6 +164,7 @@ fun QuillshelfTheme(
     CompositionLocalProvider(LocalGlassColors provides glassColors) {
         MaterialTheme(
             colorScheme = colorScheme,
+            typography = QuillshelfTypography,
             content = content
         )
     }

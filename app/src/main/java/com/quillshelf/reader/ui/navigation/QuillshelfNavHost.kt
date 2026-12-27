@@ -1,6 +1,7 @@
 package com.quillshelf.reader.ui.navigation
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -157,6 +158,12 @@ class QuillshelfNavHostViewModel @Inject constructor(
     private val _isRestoringBackup = MutableStateFlow(false)
     val isRestoringBackup: StateFlow<Boolean> = _isRestoringBackup.asStateFlow()
 
+    private val _restoreError = MutableStateFlow<String?>(null)
+    val restoreError: StateFlow<String?> = _restoreError.asStateFlow()
+
+    private val _restoreSuccessMessage = MutableStateFlow<String?>(null)
+    val restoreSuccessMessage: StateFlow<String?> = _restoreSuccessMessage.asStateFlow()
+
     init {
         viewModelScope.launch {
             runCatching {
@@ -190,8 +197,13 @@ class QuillshelfNavHostViewModel @Inject constructor(
         openDocumentsManager.closeSwitcher()
     }
 
+    fun consumeRestoreSuccessMessage() {
+        _restoreSuccessMessage.value = null
+    }
+
     fun dismissRestorePrompt() {
         _showRestorePrompt.value = false
+        _restoreError.value = null
         viewModelScope.launch {
             runCatching { backupManager.markAutoBackupPromptDismissed() }
         }
@@ -201,11 +213,16 @@ class QuillshelfNavHostViewModel @Inject constructor(
         if (_isRestoringBackup.value) return
         viewModelScope.launch {
             _isRestoringBackup.value = true
+            _restoreError.value = null
             runCatching {
                 backupManager.importAutoBackup()
+            }.onSuccess {
+                _showRestorePrompt.value = false
+                _restoreSuccessMessage.value = "Backup restored successfully"
+            }.onFailure { error ->
+                _restoreError.value = "Restore failed: ${error.message ?: "Unknown error"}"
             }
             _isRestoringBackup.value = false
-            _showRestorePrompt.value = false
         }
     }
 
@@ -223,7 +240,8 @@ class QuillshelfNavHostViewModel @Inject constructor(
         if (libraryRootRepository.isAllFilesAccessGranted()) {
             viewModelScope.launch {
                 val rootUri = libraryRootRepository.libraryRootUri.firstOrNull()
-                if (rootUri.isNullOrBlank() || !hasStoragePermission.value) {
+                val hasValid = libraryRootRepository.hasValidPermission.first()
+                if (rootUri.isNullOrBlank() || !hasValid) {
                     libraryRootRepository.enableFullDeviceScan()
                 }
             }
@@ -237,6 +255,7 @@ fun QuillshelfNavHost() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     var liveRoute by remember { mutableStateOf(navController.currentDestination?.route) }
+    var liveBookId by remember { mutableStateOf<Long?>(null) }
     var liveFromReader by remember { mutableStateOf(false) }
     var pendingReaderNavigation by remember { mutableStateOf(false) }
     var searchTriggerCount by remember { mutableIntStateOf(0) }
@@ -245,10 +264,13 @@ fun QuillshelfNavHost() {
         val listener = NavController.OnDestinationChangedListener { _, destination, arguments ->
             val route = destination.route
             liveRoute = route
-            liveFromReader = arguments?.getBoolean("fromReader") == true
-            if (route?.startsWith("reader/") != true) {
-                pendingReaderNavigation = false
+            liveBookId = if (route?.startsWith("reader/") == true) {
+                arguments?.getLong("bookId")
+            } else {
+                null
             }
+            liveFromReader = arguments?.getBoolean("fromReader") == true
+            pendingReaderNavigation = false
         }
         navController.addOnDestinationChangedListener(listener)
         onDispose {
@@ -258,8 +280,12 @@ fun QuillshelfNavHost() {
 
     fun openReader(bookId: Long) {
         pendingReaderNavigation = true
-        navController.navigate("reader/$bookId") {
-            launchSingleTop = true
+        runCatching {
+            navController.navigate("reader/$bookId") {
+                launchSingleTop = true
+            }
+        }.onFailure {
+            pendingReaderNavigation = false
         }
     }
     var isDrawerOpen by remember { mutableStateOf(false) }
@@ -279,10 +305,18 @@ fun QuillshelfNavHost() {
     val startupBookId by navHostViewModel.startupBookId.collectAsStateWithLifecycle()
     val showRestorePrompt by navHostViewModel.showRestorePrompt.collectAsStateWithLifecycle()
     val isRestoringBackup by navHostViewModel.isRestoringBackup.collectAsStateWithLifecycle()
+    val restoreError by navHostViewModel.restoreError.collectAsStateWithLifecycle()
+    val restoreSuccessMessage by navHostViewModel.restoreSuccessMessage.collectAsStateWithLifecycle()
     val collectionsCount by navHostViewModel.collectionsCount.collectAsStateWithLifecycle()
     val trashCount by navHostViewModel.trashCount.collectAsStateWithLifecycle()
     val hasStoragePermission by navHostViewModel.hasStoragePermission.collectAsStateWithLifecycle()
     var hasHandledStartupBook by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(restoreSuccessMessage) {
+        val msg = restoreSuccessMessage ?: return@LaunchedEffect
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        navHostViewModel.consumeRestoreSuccessMessage()
+    }
 
     val allFilesAccessLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -325,17 +359,8 @@ fun QuillshelfNavHost() {
             LibraryDrawerDestination.HAVE_READ to books.count { it.book.haveRead },
             LibraryDrawerDestination.COLLECTIONS to collectionsCount,
             LibraryDrawerDestination.FORMATS to books.map { it.book.format }.distinct().size,
-            LibraryDrawerDestination.FOLDERS to books.map { File(it.book.filePath).parent.orEmpty() }.distinct().size,
-            LibraryDrawerDestination.DOWNLOADS to books.count { item ->
-                val lower = item.book.filePath.lowercase()
-                val decoded = runCatching { Uri.decode(lower) }.getOrDefault(lower)
-                decoded.contains("/download/") ||
-                    decoded.contains("/downloads/") ||
-                    decoded.contains(":download/") ||
-                    decoded.contains(":downloads/") ||
-                    lower.contains("%3adownload%2f") ||
-                    lower.contains("%3adownloads%2f")
-            },
+            LibraryDrawerDestination.FOLDERS to books.map { folderKeyForPath(it.book.filePath) }.distinct().size,
+            LibraryDrawerDestination.DOWNLOADS to books.count { isDownloadsPath(it.book.filePath) },
             LibraryDrawerDestination.TRASH to trashCount
         )
     }
@@ -351,7 +376,7 @@ fun QuillshelfNavHost() {
 
     val activeRoute = liveRoute ?: currentRoute
     val currentReaderBookId = if (activeRoute?.startsWith("reader/") == true) {
-        backStackEntry?.arguments?.getLong("bookId")
+        liveBookId ?: backStackEntry?.arguments?.getLong("bookId")
     } else {
         null
     }
@@ -393,9 +418,11 @@ fun QuillshelfNavHost() {
     }
 
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val isDrawerSwipeAllowed = currentRoute == TopLevelTab.LIBRARY.route ||
-        currentRoute?.startsWith("drawer/") == true
-    val drawerZoneMinX = with(LocalDensity.current) { 32.dp.toPx() }
+    val isDrawerSwipeAllowed = (activeRoute == TopLevelTab.LIBRARY.route ||
+        activeRoute?.startsWith("drawer/") == true) &&
+        !MultiSelectDockState.isActive &&
+        !isFormatFilterOpen
+    val drawerEdgeWidthPx = with(LocalDensity.current) { 40.dp.toPx() }
     val dragTriggerPx = with(LocalDensity.current) { 56.dp.toPx() }
 
     Box(
@@ -403,15 +430,15 @@ fun QuillshelfNavHost() {
             .fillMaxSize()
             .then(
                 if (isDrawerSwipeAllowed && !isDrawerOpen) {
-                    Modifier.pointerInput(isRtl) {
+                    Modifier.pointerInput(isRtl, drawerEdgeWidthPx, dragTriggerPx) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val startX = down.position.x
                             val startY = down.position.y
                             val eligibleStart = if (isRtl) {
-                                startX <= size.width - drawerZoneMinX && startX >= size.width * 0.35f
+                                startX >= size.width - drawerEdgeWidthPx
                             } else {
-                                startX >= drawerZoneMinX && startX <= size.width * 0.65f
+                                startX <= drawerEdgeWidthPx
                             }
                             if (!eligibleStart) return@awaitEachGesture
                             var triggered = false
@@ -609,12 +636,12 @@ fun QuillshelfNavHost() {
 
             if (showBottomTabBar && !MultiSelectDockState.isActive) {
                 FloatingGlassTabBar(
-                    currentRoute = currentRoute,
+                    currentRoute = activeRoute,
                     onTabSelected = { tab ->
                         navigateTopLevelOrDrawer(tab.route)
                     },
                     onSearchClick = {
-                        if (currentRoute != TopLevelTab.LIBRARY.route) {
+                        if (activeRoute != TopLevelTab.LIBRARY.route) {
                             navigateTopLevelOrDrawer(TopLevelTab.LIBRARY.route)
                         }
                         searchTriggerCount++
@@ -695,6 +722,7 @@ fun QuillshelfNavHost() {
         if (showRestorePrompt) {
             RestoreBackupPromptDialog(
                 isRestoring = isRestoringBackup,
+                errorMessage = restoreError,
                 onRestore = navHostViewModel::restoreAutoBackup,
                 onDismiss = navHostViewModel::dismissRestorePrompt
             )
@@ -702,9 +730,31 @@ fun QuillshelfNavHost() {
     }
 }
 
+private fun folderKeyForPath(filePath: String): String {
+    if (filePath.startsWith("content://", ignoreCase = true)) {
+        val decoded = runCatching { Uri.decode(filePath) }.getOrDefault(filePath)
+        val afterDoc = decoded.substringAfterLast("/document/", missingDelimiterValue = decoded)
+        val relative = afterDoc.substringAfter(':', missingDelimiterValue = afterDoc)
+        return relative.substringBeforeLast('/', missingDelimiterValue = "").ifBlank { "Documents" }
+    }
+    return File(filePath).parent.orEmpty().ifBlank { "Documents" }
+}
+
+private fun isDownloadsPath(filePath: String): Boolean {
+    val lower = filePath.lowercase()
+    val decoded = runCatching { Uri.decode(lower) }.getOrDefault(lower)
+    return decoded.contains("/download/") ||
+        decoded.contains("/downloads/") ||
+        decoded.contains(":download/") ||
+        decoded.contains(":downloads/") ||
+        lower.contains("%3adownload%2f") ||
+        lower.contains("%3adownloads%2f")
+}
+
 @Composable
 private fun RestoreBackupPromptDialog(
     isRestoring: Boolean,
+    errorMessage: String?,
     onRestore: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -730,6 +780,13 @@ private fun RestoreBackupPromptDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = glassColors.textSecondary
                 )
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
@@ -745,7 +802,13 @@ private fun RestoreBackupPromptDialog(
                         enabled = !isRestoring,
                         colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent)
                     ) {
-                        Text(if (isRestoring) "Restoring..." else "Restore")
+                        Text(
+                            when {
+                                isRestoring -> "Restoring..."
+                                !errorMessage.isNullOrBlank() -> "Retry"
+                                else -> "Restore"
+                            }
+                        )
                     }
                 }
             }

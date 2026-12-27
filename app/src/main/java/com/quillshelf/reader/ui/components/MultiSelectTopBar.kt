@@ -32,14 +32,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import kotlin.math.roundToInt
@@ -215,8 +219,24 @@ fun MultiSelectTopBar(
  * Floating, draggable multi-select action bar reachable from anywhere on screen
  * without scrolling back to the top of the list.
  */
+/**
+ * Owner-keyed, ref-counted active state for multi-select mode so navigation
+ * transitions cannot race when an outgoing screen disposes after an incoming
+ * screen enters selection mode.
+ */
 object MultiSelectDockState {
-    var isActive by mutableStateOf(false)
+    private val activeOwners = mutableStateMapOf<Any, Boolean>()
+
+    val isActive: Boolean
+        get() = activeOwners.isNotEmpty()
+
+    fun setActive(owner: Any, active: Boolean) {
+        if (active) {
+            activeOwners[owner] = true
+        } else {
+            activeOwners.remove(owner)
+        }
+    }
 }
 
 @Composable
@@ -233,15 +253,23 @@ fun FloatingMultiSelectBar(
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
+    val density = LocalDensity.current
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var barSize by remember { mutableStateOf(IntSize.Zero) }
     var menuExpanded by remember { mutableStateOf(false) }
+
+    val horizontalMarginPx = with(density) { 16.dp.toPx() }
+    val bottomMarginPx = with(density) { 18.dp.toPx() }
+    val topMarginPx = with(density) { 72.dp.toPx() }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 18.dp),
+            .padding(horizontal = 16.dp, vertical = 18.dp)
+            .onSizeChanged { containerSize = it },
         contentAlignment = Alignment.BottomCenter
     ) {
         LiquidGlassPanel(
@@ -249,17 +277,30 @@ fun FloatingMultiSelectBar(
                 .offset { IntOffset(dragOffsetX.roundToInt(), dragOffsetY.roundToInt()) }
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
-                .pointerInput(Unit) {
+                .onSizeChanged { barSize = it }
+                .pointerInput(containerSize, barSize, horizontalMarginPx, bottomMarginPx, topMarginPx) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
-                        dragOffsetX = (dragOffsetX + dragAmount.x).coerceIn(-300f, 300f)
-                        dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(-900f, 160f)
+                        val maxX = if (containerSize.width > 0 && barSize.width > 0) {
+                            ((containerSize.width - barSize.width) / 2f).coerceAtLeast(horizontalMarginPx)
+                        } else {
+                            with(density) { 120.dp.toPx() }
+                        }
+                        val maxUp = if (containerSize.height > 0 && barSize.height > 0) {
+                            (containerSize.height - barSize.height - topMarginPx).coerceAtLeast(0f)
+                        } else {
+                            with(density) { 360.dp.toPx() }
+                        }
+                        val maxDown = bottomMarginPx
+                        dragOffsetX = (dragOffsetX + dragAmount.x).coerceIn(-maxX, maxX)
+                        dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(-maxUp, maxDown)
                     }
                 },
             shape = RoundedCornerShape(24.dp),
             tintAlpha = 0.90f,
             blurRadius = 24.dp,
             shadowElevation = 16.dp,
+            useFrostedGlass = true,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Row(
@@ -285,7 +326,7 @@ fun FloatingMultiSelectBar(
                         tint = glassColors.textPrimary
                     )
                     Text(
-                        text = "$selectedCount",
+                        text = "$selectedCount selected",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = glassColors.textPrimary
@@ -327,6 +368,38 @@ fun FloatingMultiSelectBar(
                             shape = RoundedCornerShape(16.dp),
                             containerColor = glassColors.glassTint.copy(alpha = 0.96f)
                         ) {
+                            if (onRemoveFromReadingSelected != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Remove from Reading", color = glassColors.textPrimary) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.HistoryToggleOff,
+                                            contentDescription = null,
+                                            tint = glassColors.textPrimary
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onRemoveFromReadingSelected()
+                                    }
+                                )
+                            }
+                            if (onEditSelected != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Edit", color = glassColors.textPrimary) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = null,
+                                            tint = glassColors.textPrimary
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onEditSelected()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = {

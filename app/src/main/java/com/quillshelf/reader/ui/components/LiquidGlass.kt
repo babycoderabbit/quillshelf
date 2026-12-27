@@ -42,6 +42,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,7 +56,7 @@ import com.quillshelf.reader.ui.theme.LocalGlassColors
 
 /**
  * Ambient tonal backdrop so frosted Liquid Glass panels visibly catch light and depth
- * while preserving the exact light (#F9F9FE) and dark (#121317) base surface.
+ * while preserving the exact light (#FAF7F2) and dark (#111317) base surface.
  */
 @Composable
 fun LiquidGlassBackdrop(
@@ -151,13 +155,21 @@ fun LiquidGlassPanel(
             .clip(shape)
             .then(
                 if (useFrostedGlass) {
+                    val highlightColor = if (glassColors.isDark) {
+                        Color.White.copy(alpha = 0.20f)
+                    } else {
+                        Color.Black.copy(alpha = 0.08f)
+                    }
                     Modifier.drawWithContent {
                         drawContent()
+                        val insetPx = 12.dp.toPx()
+                        val strokePx = 1.dp.toPx()
+                        val yPx = strokePx / 2f
                         drawLine(
-                            color = Color.White.copy(alpha = 0.18f),
-                            start = Offset(12f, 0.5f),
-                            end = Offset((size.width - 12f).coerceAtLeast(12f), 0.5f),
-                            strokeWidth = 1f
+                            color = highlightColor,
+                            start = Offset(insetPx, yPx),
+                            end = Offset((size.width - insetPx).coerceAtLeast(insetPx), yPx),
+                            strokeWidth = strokePx
                         )
                     }
                 } else {
@@ -196,7 +208,8 @@ fun LiquidGlassCircleButton(
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
     tint: Color? = null,
-    tintAlpha: Float = 0.72f
+    tintAlpha: Float = 0.72f,
+    useFrostedGlass: Boolean = false
 ) {
     val glassColors = LocalGlassColors.current
     LiquidGlassPanel(
@@ -208,6 +221,7 @@ fun LiquidGlassCircleButton(
         tintAlpha = tintAlpha,
         blurRadius = 24.dp,
         shadowElevation = 10.dp,
+        useFrostedGlass = useFrostedGlass,
         contentPadding = PaddingValues(0.dp)
     ) {
         Box(
@@ -244,6 +258,7 @@ fun LiquidGlassSearchBar(
         tintAlpha = 0.72f,
         blurRadius = 22.dp,
         shadowElevation = 6.dp,
+        useFrostedGlass = true,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
     ) {
         Row(
@@ -364,6 +379,10 @@ fun <T> LiquidGlassSegmentedControl(
                                 Modifier
                             }
                         )
+                        .semantics {
+                            role = Role.RadioButton
+                            selected = isSelected
+                        }
                         .clickable { onOptionSelected(option) }
                         .padding(vertical = 8.dp, horizontal = 10.dp),
                     contentAlignment = Alignment.Center
@@ -399,7 +418,7 @@ fun ComingSoonBadge(
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
-    val badgeColor = if (glassColors.isDark) glassColors.primaryAccent else glassColors.secondaryTint
+    val badgeColor = if (glassColors.isDark) glassColors.primaryAccent else Color(0xFF92400E)
     val bgAlpha = if (glassColors.isDark) 0.16f else 0.14f
     val borderAlpha = if (glassColors.isDark) 0.45f else 0.4f
     Box(
