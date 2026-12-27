@@ -96,8 +96,12 @@ class DocumentRepositoryImpl @Inject constructor(
             )
         )
 
-        if (previousPct < 0.98f && percentage >= 0.98f) {
+        if (previousPct < HAVE_READ_THRESHOLD && percentage >= HAVE_READ_THRESHOLD) {
             bookRepository.setHaveRead(bookId, true)
         }
+    }
+
+    companion object {
+        const val HAVE_READ_THRESHOLD = 0.98f
     }
 }

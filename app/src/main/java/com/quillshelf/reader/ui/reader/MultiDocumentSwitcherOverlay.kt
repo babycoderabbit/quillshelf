@@ -9,6 +9,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,14 +40,21 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.theme.LocalGlassColors
@@ -91,8 +102,10 @@ fun MultiDocumentSwitcherOverlay(
                 enter = slideInVertically(initialOffsetY = { it }),
                 exit = slideOutVertically(targetOffsetY = { it })
             ) {
+                var sheetDragY by remember(visible) { mutableFloatStateOf(0f) }
                 LiquidGlassPanel(
                     modifier = Modifier
+                        .offset { IntOffset(0, sheetDragY.roundToInt().coerceAtLeast(0)) }
                         .widthIn(max = 580.dp)
                         .fillMaxWidth()
                         .fillMaxHeight(0.65f)
@@ -101,7 +114,7 @@ fun MultiDocumentSwitcherOverlay(
                             indication = null,
                             onClick = {}
                         ),
-                    shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     tintAlpha = 0.92f,
                     blurRadius = 26.dp,
                     shadowElevation = 20.dp,
@@ -117,7 +130,19 @@ fun MultiDocumentSwitcherOverlay(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 10.dp),
+                                .draggable(
+                                    orientation = Orientation.Vertical,
+                                    state = rememberDraggableState { delta ->
+                                        sheetDragY = (sheetDragY + delta).coerceAtLeast(0f)
+                                    },
+                                    onDragStopped = {
+                                        if (sheetDragY > 140f) {
+                                            onDismiss()
+                                        }
+                                        sheetDragY = 0f
+                                    }
+                                )
+                                .padding(top = 12.dp, bottom = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
@@ -148,13 +173,14 @@ fun MultiDocumentSwitcherOverlay(
                                 text = "Open Documents",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = glassColors.textPrimary
+                                color = glassColors.textPrimary,
+                                modifier = Modifier.semantics { heading() }
                             )
                             LiquidGlassCircleButton(
                                 icon = Icons.Rounded.Close,
                                 contentDescription = "Close switcher",
                                 onClick = onDismiss,
-                                size = 36.dp,
+                                size = 44.dp,
                                 tint = glassColors.textPrimary
                             )
                         }
@@ -228,27 +254,41 @@ fun MultiDocumentSwitcherOverlay(
                                             }
 
                                             if (isCurrent) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(glassColors.primaryAccent.copy(alpha = 0.14f))
-                                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
-                                                    Text(
-                                                        text = "Active",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = glassColors.primaryAccent
-                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(glassColors.primaryAccent.copy(alpha = 0.14f))
+                                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "Active",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = glassColors.primaryAccent
+                                                        )
+                                                    }
+                                                    if (openDocuments.size > 1) {
+                                                        IconButton(
+                                                            onClick = { onCloseDocument(doc.bookId) },
+                                                            modifier = Modifier.size(44.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Close,
+                                                                contentDescription = "Close ${doc.title}",
+                                                                tint = glassColors.textSecondary,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             } else {
                                                 IconButton(
-                                                    onClick = {
-                                                        if (doc.bookId != currentBookId) {
-                                                            onCloseDocument(doc.bookId)
-                                                        }
-                                                    },
-                                                    modifier = Modifier.size(36.dp)
+                                                    onClick = { onCloseDocument(doc.bookId) },
+                                                    modifier = Modifier.size(44.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Close,

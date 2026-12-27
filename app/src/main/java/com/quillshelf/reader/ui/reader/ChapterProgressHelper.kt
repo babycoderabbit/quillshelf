@@ -1,6 +1,7 @@
 package com.quillshelf.reader.ui.reader
 
 import com.quillshelf.reader.domain.model.document.DocumentChapter
+import kotlin.math.roundToInt
 
 enum class ChapterStatus {
     COMPLETED,
@@ -15,6 +16,19 @@ data class ChapterProgressInfo(
 )
 
 object ChapterProgressHelper {
+
+    fun computePageProgressFraction(pageIndex: Int, totalPages: Int): Float {
+        val safeTotal = totalPages.coerceAtLeast(1)
+        if (safeTotal <= 1) return 1f
+        return (pageIndex.coerceIn(0, safeTotal - 1).toFloat() / (safeTotal - 1).toFloat())
+            .coerceIn(0f, 1f)
+    }
+
+    fun computePageProgressPercent(pageIndex: Int, totalPages: Int): Int {
+        return (computePageProgressFraction(pageIndex, totalPages) * 100f)
+            .roundToInt()
+            .coerceIn(0, 100)
+    }
 
     fun computeChapterProgress(
         chapters: List<DocumentChapter>,
@@ -32,7 +46,7 @@ object ChapterProgressHelper {
                 }
                 currentOffset >= chapter.startOffset && currentOffset < chapter.endOffset -> {
                     val pct = (((currentOffset - chapter.startOffset).toDouble() / length.toDouble()) * 100.0)
-                        .toInt()
+                        .roundToInt()
                         .coerceIn(1, 99)
                     ChapterProgressInfo(
                         chapter = chapter,
@@ -85,7 +99,7 @@ object ChapterProgressHelper {
                     clampedPage in startPage..safeEnd -> {
                         val span = (safeEnd - startPage + 1).coerceAtLeast(1)
                         val pct = (((clampedPage - startPage + 1).toDouble() / span.toDouble()) * 100.0)
-                            .toInt()
+                            .roundToInt()
                             .coerceIn(1, 99)
                         ChapterProgressInfo(
                             chapter = chapter,
