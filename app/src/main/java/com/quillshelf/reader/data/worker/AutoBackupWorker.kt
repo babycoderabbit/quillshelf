@@ -35,12 +35,18 @@ class AutoBackupWorker @AssistedInject constructor(
             }
             Result.success()
         }.getOrElse {
-            Result.retry()
+            if (runAttemptCount >= MAX_RETRY_ATTEMPTS) {
+                Result.failure()
+            } else {
+                Result.retry()
+            }
         }
     }
 
     companion object {
         const val WORK_NAME = "quillshelf_periodic_auto_backup"
+        private const val MAX_RETRY_ATTEMPTS = 3
+        private const val INITIAL_DELAY_MINUTES = 15L
 
         fun schedule(
             context: Context,
@@ -55,7 +61,7 @@ class AutoBackupWorker @AssistedInject constructor(
                 TimeUnit.HOURS
             )
                 .setConstraints(constraints)
-                .setInitialDelay(frequency.hours, TimeUnit.HOURS)
+                .setInitialDelay(INITIAL_DELAY_MINUTES, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,

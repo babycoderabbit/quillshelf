@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,11 +37,9 @@ class QuillshelfBackupManager @Inject constructor(
     private val annotationDao: AnnotationDao,
     private val collectionDao: CollectionDao,
     private val dictionaryDao: DictionaryDao,
-    private val readerPreferencesDataStore: ReaderPreferencesDataStore
+    private val readerPreferencesDataStore: ReaderPreferencesDataStore,
+    private val bookReaderSettingsDao: BookReaderSettingsDao
 ) {
-
-    @Inject
-    lateinit var bookReaderSettingsDao: BookReaderSettingsDao
 
     fun autoBackupFile(): File = File(context.filesDir, AUTO_BACKUP_RELATIVE_PATH)
 
@@ -68,13 +67,10 @@ class QuillshelfBackupManager @Inject constructor(
                 !book.series.isNullOrBlank()
         }
         if (hasFlagsOrOverrides) return true
-        if (::bookReaderSettingsDao.isInitialized) {
-            val hasBookSettings = books.any { book ->
-                bookReaderSettingsDao.getSettingsOnce(book.id) != null
-            }
-            if (hasBookSettings) return true
+        val hasBookSettings = books.any { book ->
+            bookReaderSettingsDao.getSettingsOnce(book.id) != null
         }
-        return false
+        return hasBookSettings
     }
 
     suspend fun shouldPromptRestoreOnLaunch(): Boolean = withContext(Dispatchers.IO) {
@@ -205,28 +201,26 @@ class QuillshelfBackupManager @Inject constructor(
                     }
                 )
             }
-            if (::bookReaderSettingsDao.isInitialized) {
-                val settings = bookReaderSettingsDao.getSettingsOnce(book.id)
-                if (settings != null) {
-                    bookSettingsArray.put(
-                        JSONObject().apply {
-                            put("filePath", book.filePath)
-                            if (!book.contentHash.isNullOrBlank()) {
-                                put("contentHash", book.contentHash)
-                            }
-                            put("fileName", fileName)
-                            put("fileSizeBytes", book.fileSizeBytes)
-                            put("colorMode", settings.colorMode)
-                            put("pageFlipStyle", settings.pageFlipStyle)
-                            put("volumeButtonsFlip", settings.volumeButtonsFlip)
-                            put("fontSizeSp", settings.fontSizeSp.toDouble())
-                            put("fontFamily", settings.fontFamily)
-                            put("textDirection", settings.textDirection)
-                            put("pageMarginDp", settings.pageMarginDp)
-                            put("progressIndicatorMode", settings.progressIndicatorMode)
+            val settings = bookReaderSettingsDao.getSettingsOnce(book.id)
+            if (settings != null) {
+                bookSettingsArray.put(
+                    JSONObject().apply {
+                        put("filePath", book.filePath)
+                        if (!book.contentHash.isNullOrBlank()) {
+                            put("contentHash", book.contentHash)
                         }
-                    )
-                }
+                        put("fileName", fileName)
+                        put("fileSizeBytes", book.fileSizeBytes)
+                        put("colorMode", settings.colorMode)
+                        put("pageFlipStyle", settings.pageFlipStyle)
+                        put("volumeButtonsFlip", settings.volumeButtonsFlip)
+                        put("fontSizeSp", settings.fontSizeSp.toDouble())
+                        put("fontFamily", settings.fontFamily)
+                        put("textDirection", settings.textDirection)
+                        put("pageMarginDp", settings.pageMarginDp)
+                        put("progressIndicatorMode", settings.progressIndicatorMode)
+                    }
+                )
             }
         }
 
@@ -255,7 +249,12 @@ class QuillshelfBackupManager @Inject constructor(
             readerPreferencesDataStore.settings.first().backupFolderUri
         }.getOrNull()
         if (!folderUriRaw.isNullOrBlank()) {
-            writeBackupToFolderUri(Uri.parse(folderUriRaw), json)
+            val wroteToFolder = writeBackupToFolderUri(Uri.parse(folderUriRaw), json)
+            if (!wroteToFolder) {
+                throw IOException(
+                    "Saved local backup, but failed to write to the selected backup folder. Check folder permissions."
+                )
+            }
         }
         file
     }
@@ -319,14 +318,16 @@ class QuillshelfBackupManager @Inject constructor(
 
     suspend fun importBackupFromJson(json: String): Int {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return -1
-        val allBooks = bookDao.getAllBooksOnce()
-        val booksByHash = allBooks
+        val orderedBooks = bookDao.getAllBooksOnce().sortedBy { it.id }
+        val booksByPath = orderedBooks.associateBy { it.filePath }
+        val booksByHash = orderedBooks
             .filter { !it.contentHash.isNullOrBlank() }
-            .associateBy { it.contentHash!!.lowercase() }
-        val booksByPath = allBooks.associateBy { it.filePath }
-        val booksByNameAndSize = allBooks
+            .groupBy { it.contentHash!!.lowercase() }
+            .mapValues { it.value.first() }
+        val booksByNameAndSize = orderedBooks
             .filter { it.fileSizeBytes > 0L }
-            .associateBy { File(it.filePath).name.lowercase() to it.fileSizeBytes }
+            .groupBy { File(it.filePath).name.lowercase() to it.fileSizeBytes }
+            .mapValues { it.value.first() }
 
         fun resolveBook(
             filePath: String,
@@ -334,11 +335,11 @@ class QuillshelfBackupManager @Inject constructor(
             fileName: String?,
             fileSizeBytes: Long
         ): BookEntity? {
-            if (!contentHash.isNullOrBlank()) {
-                booksByHash[contentHash.lowercase()]?.let { return it }
-            }
             if (filePath.isNotBlank()) {
                 booksByPath[filePath]?.let { return it }
+            }
+            if (!contentHash.isNullOrBlank()) {
+                booksByHash[contentHash.lowercase()]?.let { return it }
             }
             val effectiveName = fileName?.takeIf { it.isNotBlank() }
                 ?: filePath.takeIf { it.isNotBlank() }?.let { File(it).name }
@@ -574,36 +575,34 @@ class QuillshelfBackupManager @Inject constructor(
             }
         }
 
-        if (::bookReaderSettingsDao.isInitialized) {
-            val bookSettingsArray = root.optJSONArray("bookReaderSettings")
-            if (bookSettingsArray != null) {
-                for (i in 0 until bookSettingsArray.length()) {
-                    val obj = bookSettingsArray.optJSONObject(i) ?: continue
-                    val book = resolveBook(
-                        filePath = obj.optString("filePath", ""),
-                        contentHash = obj.optString("contentHash", "").takeIf { it.isNotBlank() },
-                        fileName = obj.optString("fileName", "").takeIf { it.isNotBlank() },
-                        fileSizeBytes = obj.optLong("fileSizeBytes", 0L)
-                    ) ?: continue
-                    val existing = bookReaderSettingsDao.getSettingsOnce(book.id)
-                    bookReaderSettingsDao.upsertSettings(
-                        BookReaderSettingsEntity(
-                            bookId = book.id,
-                            colorMode = obj.optString("colorMode", existing?.colorMode ?: "DAY"),
-                            pageFlipStyle = obj.optString("pageFlipStyle", existing?.pageFlipStyle ?: "HORIZONTAL"),
-                            volumeButtonsFlip = obj.optBoolean("volumeButtonsFlip", existing?.volumeButtonsFlip ?: false),
-                            fontSizeSp = obj.optDouble("fontSizeSp", existing?.fontSizeSp?.toDouble() ?: 17.0).toFloat(),
-                            fontFamily = obj.optString("fontFamily", existing?.fontFamily ?: "SERIF"),
-                            textDirection = obj.optString("textDirection", existing?.textDirection ?: "LTR"),
-                            pageMarginDp = obj.optInt("pageMarginDp", existing?.pageMarginDp ?: 16),
-                            progressIndicatorMode = obj.optString(
-                                "progressIndicatorMode",
-                                existing?.progressIndicatorMode ?: "LINE"
-                            )
+        val bookSettingsArray = root.optJSONArray("bookReaderSettings")
+        if (bookSettingsArray != null) {
+            for (i in 0 until bookSettingsArray.length()) {
+                val obj = bookSettingsArray.optJSONObject(i) ?: continue
+                val book = resolveBook(
+                    filePath = obj.optString("filePath", ""),
+                    contentHash = obj.optString("contentHash", "").takeIf { it.isNotBlank() },
+                    fileName = obj.optString("fileName", "").takeIf { it.isNotBlank() },
+                    fileSizeBytes = obj.optLong("fileSizeBytes", 0L)
+                ) ?: continue
+                val existing = bookReaderSettingsDao.getSettingsOnce(book.id)
+                bookReaderSettingsDao.upsertSettings(
+                    BookReaderSettingsEntity(
+                        bookId = book.id,
+                        colorMode = obj.optString("colorMode", existing?.colorMode ?: "DAY"),
+                        pageFlipStyle = obj.optString("pageFlipStyle", existing?.pageFlipStyle ?: "HORIZONTAL"),
+                        volumeButtonsFlip = obj.optBoolean("volumeButtonsFlip", existing?.volumeButtonsFlip ?: false),
+                        fontSizeSp = obj.optDouble("fontSizeSp", existing?.fontSizeSp?.toDouble() ?: 17.0).toFloat(),
+                        fontFamily = obj.optString("fontFamily", existing?.fontFamily ?: "SERIF"),
+                        textDirection = obj.optString("textDirection", existing?.textDirection ?: "LTR"),
+                        pageMarginDp = obj.optInt("pageMarginDp", existing?.pageMarginDp ?: 16),
+                        progressIndicatorMode = obj.optString(
+                            "progressIndicatorMode",
+                            existing?.progressIndicatorMode ?: "LINE"
                         )
                     )
-                    restoredCount++
-                }
+                )
+                restoredCount++
             }
         }
 

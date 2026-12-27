@@ -92,7 +92,7 @@ fun ScanExclusionsDialog(
                         placeholder = {
                             Text(
                                 text = "e.g. WhatsApp, .thumbnails",
-                                color = glassColors.textSecondary.copy(alpha = 0.7f),
+                                color = glassColors.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
@@ -31,6 +32,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarDuration
@@ -49,10 +51,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.DictionaryEntry
@@ -78,6 +83,7 @@ fun DictionaryScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var newWord by rememberSaveable { mutableStateOf("") }
     var newDefinition by rememberSaveable { mutableStateOf("") }
+    var editingEntry by remember { mutableStateOf<DictionaryEntry?>(null) }
 
     val filteredWords = remember(uiState.dictionaryWords, searchQuery) {
         val query = searchQuery.trim()
@@ -139,7 +145,8 @@ fun DictionaryScreen(
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Bold,
-                                color = glassColors.textPrimary
+                                color = glassColors.textPrimary,
+                                modifier = Modifier.semantics { heading() }
                             )
                             Text(
                                 text = "${uiState.dictionaryWordCount} saved word(s)",
@@ -157,7 +164,7 @@ fun DictionaryScreen(
                         placeholder = {
                             Text(
                                 text = "Search saved words or definitions",
-                                color = glassColors.textSecondary.copy(alpha = 0.7f),
+                                color = glassColors.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -293,6 +300,7 @@ fun DictionaryScreen(
                     items(items = filteredWords, key = { it.id }) { entry ->
                         DictionaryWordCard(
                             entry = entry,
+                            onEdit = { editingEntry = entry },
                             onLookup = {
                                 ExternalLookupHelper.lookupInExternalDictionary(context, entry.word)
                             },
@@ -325,12 +333,94 @@ fun DictionaryScreen(
                     .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
             )
         }
+
+        editingEntry?.let { entry ->
+            EditDictionaryWordDialog(
+                entry = entry,
+                onSave = { updatedWord, updatedDefinition ->
+                    viewModel.updateDictionaryWord(entry.id, updatedWord, updatedDefinition)
+                    editingEntry = null
+                },
+                onDismiss = { editingEntry = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditDictionaryWordDialog(
+    entry: DictionaryEntry,
+    onSave: (word: String, definition: String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    var word by remember(entry.id) { mutableStateOf(entry.word) }
+    var definition by remember(entry.id) { mutableStateOf(entry.definition.orEmpty()) }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = glassColors.textPrimary,
+        unfocusedTextColor = glassColors.textPrimary,
+        cursorColor = glassColors.primaryAccent,
+        focusedBorderColor = glassColors.primaryAccent,
+        unfocusedBorderColor = glassColors.textSecondary.copy(alpha = 0.30f)
+    )
+
+    Dialog(onDismissRequest = onDismiss) {
+        LiquidGlassPanel(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            tintAlpha = 0.75f,
+            contentPadding = PaddingValues(20.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Edit word",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = glassColors.textPrimary
+                )
+                OutlinedTextField(
+                    value = word,
+                    onValueChange = { word = it },
+                    label = { Text("Word or phrase") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = definition,
+                    onValueChange = { definition = it },
+                    label = { Text("Definition (optional)") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 4
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                ) {
+                    OutlinedButton(onClick = onDismiss) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = { onSave(word, definition) },
+                        enabled = word.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = glassColors.primaryAccent)
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun DictionaryWordCard(
     entry: DictionaryEntry,
+    onEdit: () -> Unit,
     onLookup: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -366,9 +456,17 @@ private fun DictionaryWordCard(
                     Text(
                         text = "No definition saved yet",
                         style = MaterialTheme.typography.labelSmall,
-                        color = glassColors.textSecondary.copy(alpha = 0.72f)
+                        color = glassColors.textSecondary
                     )
                 }
+            }
+            IconButton(onClick = onEdit) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Edit ${entry.word}",
+                    tint = glassColors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
             IconButton(onClick = onLookup) {
                 Icon(
