@@ -31,10 +31,10 @@ class SecurityAndHardeningTest {
         <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
                     xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
           <w:body>
-            $bodyXml
+            __BODY__
           </w:body>
         </w:document>
-    """.trimIndent().toByteArray(Charsets.UTF_8)
+    """.trimIndent().replace("__BODY__", bodyXml).toByteArray(Charsets.UTF_8)
 
     @Test
     fun `renderToHtml blocks Zip-Slip traversal and double-dot media entries`() {
