@@ -2,9 +2,12 @@ package com.quillshelf.reader.ui.reader
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 
 /**
@@ -13,7 +16,73 @@ import android.widget.Toast
  */
 object ExternalLookupHelper {
 
+    data class ProcessTextApp(
+        val label: String,
+        val packageName: String,
+        val activityName: String
+    )
+
     private const val GOOGLE_SEARCH_BASE_URL = "https://www.google.com/search?q="
+
+    fun queryProcessTextApps(context: Context): List<ProcessTextApp> {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+            type = "text/plain"
+        }
+        val resolveInfos = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, 0)
+            }
+        }.getOrDefault(emptyList())
+
+        val ownPackage = context.packageName
+        return resolveInfos
+            .mapNotNull { info ->
+                val activityInfo = info.activityInfo ?: return@mapNotNull null
+                val pkg = activityInfo.packageName ?: return@mapNotNull null
+                val activity = activityInfo.name ?: return@mapNotNull null
+                if (pkg == ownPackage) return@mapNotNull null
+                val label = runCatching { info.loadLabel(pm)?.toString()?.trim() }
+                    .getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: return@mapNotNull null
+                ProcessTextApp(
+                    label = label,
+                    packageName = pkg,
+                    activityName = activity
+                )
+            }
+            .distinctBy { it.packageName to it.label.lowercase() }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+    }
+
+    fun launchProcessTextApp(context: Context, app: ProcessTextApp, text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val intent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+            type = "text/plain"
+            component = ComponentName(app.packageName, app.activityName)
+            putExtra(Intent.EXTRA_PROCESS_TEXT, trimmed)
+            putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching {
+            context.startActivity(intent)
+        }.onFailure { throwable ->
+            if (throwable is ActivityNotFoundException) {
+                Toast.makeText(
+                    context,
+                    "Unable to open ${app.label}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     fun openTranslator(context: Context, text: String, baseUrl: String) {
         val trimmed = text.trim()
