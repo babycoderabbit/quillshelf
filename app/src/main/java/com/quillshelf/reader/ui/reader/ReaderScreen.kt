@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.provider.Settings
@@ -180,6 +181,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -322,6 +324,8 @@ fun ReaderScreen(
     var isTransitioningMode by remember { mutableStateOf(false) }
     var activeReflowSelection by remember { mutableStateOf<ActiveReflowSelection?>(null) }
     var activeSelectionSelectAll by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var isDraggingReflowHandle by remember { mutableStateOf(false) }
+    var dragLoupeState by remember { mutableStateOf<ReflowDragLoupeState?>(null) }
     var editingExistingAnnotation by remember { mutableStateOf<Annotation?>(null) }
     var docxSelectedText by remember(uiState.document?.bookId) { mutableStateOf<String?>(null) }
     var docxSelectionBounds by remember(uiState.document?.bookId) { mutableStateOf<Rect?>(null) }
@@ -456,6 +460,8 @@ fun ReaderScreen(
             reflowPanOffset = Offset.Zero
             activeReflowSelection = null
             activeSelectionSelectAll = null
+            isDraggingReflowHandle = false
+            dragLoupeState = null
             docxSelectedText = null
             docxSelectionBounds = null
             viewModel.dismissJumpReturn()
@@ -573,13 +579,17 @@ fun ReaderScreen(
     }
 
     LaunchedEffect(pagerState.currentPage, verticalListState.isScrollInProgress) {
-        activeReflowSelection = null
-        activeSelectionSelectAll = null
+        if (!isDraggingReflowHandle) {
+            activeReflowSelection = null
+            activeSelectionSelectAll = null
+        }
     }
 
     BackHandler(enabled = activeReflowSelection != null || docxSelectedText != null) {
         activeReflowSelection = null
         activeSelectionSelectAll = null
+        isDraggingReflowHandle = false
+        dragLoupeState = null
         if (docxSelectedText != null) {
             docxSelectedText = null
             docxSelectionBounds = null
@@ -703,10 +713,13 @@ fun ReaderScreen(
     } else {
         pages.size.coerceAtLeast(1)
     }
-    val displayedProgressPercent = if (useOriginalDocx) {
-        uiState.progressPercent.coerceIn(0, 100)
-    } else {
-        ChapterProgressHelper.computePageProgressPercent(activeCurrentPage, activeTotalPages)
+    val displayedProgressPercent = when {
+        useOriginalDocx -> uiState.progressPercent.coerceIn(0, 100)
+        isPdf && pdfPageCount > 0 -> ChapterProgressHelper.computePageProgressPercent(
+            uiState.currentPdfPageIndex.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0)),
+            pdfPageCount
+        )
+        else -> ChapterProgressHelper.computePageProgressPercent(activeCurrentPage, activeTotalPages)
     }
 
     val collectionsSheetIds by actionsViewModel.collectionsSheetBookIds.collectAsStateWithLifecycle()
@@ -850,6 +863,9 @@ fun ReaderScreen(
                         val blockIndexById = remember(uiState.flattenedBlocks) {
                             uiState.flattenedBlocks.withIndex().associate { it.value.id to it.index }
                         }
+                        val visibleBlockRegistry = remember(uiState.document?.bookId) {
+                            mutableMapOf<Int, BlockLayoutEntry>()
+                        }
                         Column(
                             modifier = Modifier
                                 .widthIn(max = 720.dp)
@@ -864,7 +880,10 @@ fun ReaderScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .verticalScroll(rememberScrollState())
+                                        .verticalScroll(
+                                            state = rememberScrollState(),
+                                            enabled = !isDraggingReflowHandle
+                                        )
                                         .padding(
                                             horizontal = bookSettings.pageMarginDp.dp,
                                             vertical = if (isLandscape) 44.dp else 56.dp
@@ -895,8 +914,9 @@ fun ReaderScreen(
                                     }
                                     val pageBlocks = page?.blocks.orEmpty()
                                     pageBlocks.forEach { item ->
-                                        val prevIdx = blockIndexById[item.id]?.minus(1)
-                                        val prevType = if (prevIdx != null && prevIdx >= 0) {
+                                        val bIdx = blockIndexById[item.id] ?: 0
+                                        val prevIdx = bIdx - 1
+                                        val prevType = if (prevIdx >= 0) {
                                             uiState.flattenedBlocks.getOrNull(prevIdx)?.block?.type
                                         } else {
                                             null
@@ -907,6 +927,7 @@ fun ReaderScreen(
                                         )
                                         ReaderBlockView(
                                             item = item,
+                                            blockIndex = bIdx,
                                             filePath = currentFilePath,
                                             baseFontSizeSp = bookSettings.fontSizeSp,
                                             fontFamily = composeFontFamily,
@@ -918,29 +939,27 @@ fun ReaderScreen(
                                             isChapterOpening = isChapterOpening,
                                             annotations = uiState.annotations,
                                             activeSelection = activeReflowSelection,
-                                            onSelectionChanged = { selectedItem, startIdx, endIdx, bounds, selectAll ->
-                                                activeReflowSelection = ActiveReflowSelection(
-                                                    blockItem = selectedItem,
-                                                    startCharIndex = startIdx,
-                                                    endCharIndex = endIdx,
-                                                    selectionBoundsInRoot = bounds,
-                                                    existingAnnotation = null
-                                                )
+                                            flattenedBlocks = uiState.flattenedBlocks,
+                                            visibleBlockRegistry = visibleBlockRegistry,
+                                            onBlockLayoutUpdated = { id, entry ->
+                                                visibleBlockRegistry[id] = entry
+                                            },
+                                            onBlockDisposed = { id ->
+                                                visibleBlockRegistry.remove(id)
+                                            },
+                                            onSelectionStateChanged = { newSel, selectAll ->
+                                                activeReflowSelection = newSel
                                                 activeSelectionSelectAll = selectAll
                                             },
-                                            onSelectHighlight = { selectedItem, startIdx, endIdx, bounds, annotation, selectAll ->
-                                                activeReflowSelection = ActiveReflowSelection(
-                                                    blockItem = selectedItem,
-                                                    startCharIndex = startIdx,
-                                                    endCharIndex = endIdx,
-                                                    selectionBoundsInRoot = bounds,
-                                                    existingAnnotation = annotation
-                                                )
-                                                activeSelectionSelectAll = selectAll
+                                            onDragLoupeChanged = { dragging, loupe ->
+                                                isDraggingReflowHandle = dragging
+                                                dragLoupeState = loupe
                                             },
                                             onClearSelection = {
                                                 activeReflowSelection = null
                                                 activeSelectionSelectAll = null
+                                                isDraggingReflowHandle = false
+                                                dragLoupeState = null
                                             }
                                         )
                                     }
@@ -1197,6 +1216,12 @@ fun ReaderScreen(
                                                     viewModel.suppressNextLeaveHint()
                                                     sharePlainText(context, text)
                                                 },
+                                                onProcessTextApp = { app ->
+                                                    val text = selectedDocx
+                                                    clearDocxSelection()
+                                                    viewModel.suppressNextLeaveHint()
+                                                    launchProcessTextAppLocal(context, app, text)
+                                                },
                                                 modifier = Modifier
                                                     .align(Alignment.TopCenter)
                                                     .offset { IntOffset(0, anchorY.roundToInt()) }
@@ -1290,7 +1315,7 @@ fun ReaderScreen(
                                     )
                                 } else {
                                     val clipboardManager = LocalClipboardManager.current
-                                    var reflowBoxTopInRoot by remember { mutableFloatStateOf(0f) }
+                                    var reflowBoxOriginInRoot by remember { mutableStateOf(Offset.Zero) }
                                     var floatingBarHeightPx by remember {
                                         mutableFloatStateOf(with(density) { 124.dp.toPx() })
                                     }
@@ -1298,7 +1323,7 @@ fun ReaderScreen(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .onGloballyPositioned { coords ->
-                                                reflowBoxTopInRoot = coords.positionInRoot().y
+                                                reflowBoxOriginInRoot = coords.positionInRoot()
                                             }
                                     ) {
                                         Box(
@@ -1323,7 +1348,7 @@ fun ReaderScreen(
                                                             state = pagerState,
                                                             pagerSnapDistance = PagerSnapDistance.atMost(1)
                                                         ),
-                                                        userScrollEnabled = reflowZoomScale <= 1.05f,
+                                                        userScrollEnabled = reflowZoomScale <= 1.05f && !isDraggingReflowHandle,
                                                         modifier = Modifier.fillMaxSize()
                                                     ) { pageIndex ->
                                                         Box(modifier = Modifier.fillMaxSize()) {
@@ -1334,7 +1359,7 @@ fun ReaderScreen(
                                                 PageFlipStyle.VERTICAL -> {
                                                     LazyColumn(
                                                         state = verticalListState,
-                                                        userScrollEnabled = true,
+                                                        userScrollEnabled = !isDraggingReflowHandle,
                                                         contentPadding = PaddingValues(
                                                             horizontal = bookSettings.pageMarginDp.dp,
                                                             vertical = if (isLandscape) 44.dp else 56.dp
@@ -1357,6 +1382,7 @@ fun ReaderScreen(
                                                             )
                                                             ReaderBlockView(
                                                                 item = item,
+                                                                blockIndex = idx,
                                                                 filePath = currentFilePath,
                                                                 baseFontSizeSp = bookSettings.fontSizeSp,
                                                                 fontFamily = composeFontFamily,
@@ -1368,29 +1394,27 @@ fun ReaderScreen(
                                                                 isChapterOpening = isChapterOpening,
                                                                 annotations = uiState.annotations,
                                                                 activeSelection = activeReflowSelection,
-                                                                onSelectionChanged = { selectedItem, startIdx, endIdx, bounds, selectAll ->
-                                                                    activeReflowSelection = ActiveReflowSelection(
-                                                                        blockItem = selectedItem,
-                                                                        startCharIndex = startIdx,
-                                                                        endCharIndex = endIdx,
-                                                                        selectionBoundsInRoot = bounds,
-                                                                        existingAnnotation = null
-                                                                    )
+                                                                flattenedBlocks = uiState.flattenedBlocks,
+                                                                visibleBlockRegistry = visibleBlockRegistry,
+                                                                onBlockLayoutUpdated = { id, entry ->
+                                                                    visibleBlockRegistry[id] = entry
+                                                                },
+                                                                onBlockDisposed = { id ->
+                                                                    visibleBlockRegistry.remove(id)
+                                                                },
+                                                                onSelectionStateChanged = { newSel, selectAll ->
+                                                                    activeReflowSelection = newSel
                                                                     activeSelectionSelectAll = selectAll
                                                                 },
-                                                                onSelectHighlight = { selectedItem, startIdx, endIdx, bounds, annotation, selectAll ->
-                                                                    activeReflowSelection = ActiveReflowSelection(
-                                                                        blockItem = selectedItem,
-                                                                        startCharIndex = startIdx,
-                                                                        endCharIndex = endIdx,
-                                                                        selectionBoundsInRoot = bounds,
-                                                                        existingAnnotation = annotation
-                                                                    )
-                                                                    activeSelectionSelectAll = selectAll
+                                                                onDragLoupeChanged = { dragging, loupe ->
+                                                                    isDraggingReflowHandle = dragging
+                                                                    dragLoupeState = loupe
                                                                 },
                                                                 onClearSelection = {
                                                                     activeReflowSelection = null
                                                                     activeSelectionSelectAll = null
+                                                                    isDraggingReflowHandle = false
+                                                                    dragLoupeState = null
                                                                 }
                                                             )
                                                         }
@@ -1400,15 +1424,51 @@ fun ReaderScreen(
                                         }
 
                                         val selection = activeReflowSelection
-                                        if (selection != null && selection.selectedText.isNotEmpty()) {
+                                        if (selection != null) {
+                                            ReflowTeardropHandleOverlay(
+                                                selection = selection,
+                                                visibleBlockRegistry = visibleBlockRegistry,
+                                                flattenedBlocks = uiState.flattenedBlocks,
+                                                reflowBoxOriginInRoot = reflowBoxOriginInRoot,
+                                                viewportWidthPx = viewportWidthPx.floatValue,
+                                                accentColor = pageColors.accent,
+                                                onSelectionUpdated = { newSel ->
+                                                    activeReflowSelection = newSel
+                                                },
+                                                onSelectAllUpdated = { selectAll ->
+                                                    activeSelectionSelectAll = selectAll
+                                                },
+                                                onDragLoupeChanged = { dragging, loupe ->
+                                                    isDraggingReflowHandle = dragging
+                                                    dragLoupeState = loupe
+                                                }
+                                            )
+                                        }
+
+                                        val activeLoupe = dragLoupeState
+                                        if (isDraggingReflowHandle && activeLoupe != null) {
+                                            ReflowDragLoupeBubble(
+                                                loupe = activeLoupe,
+                                                reflowBoxOriginInRoot = reflowBoxOriginInRoot,
+                                                viewportWidthPx = viewportWidthPx.floatValue,
+                                                surfaceColor = opaqueChromeBg,
+                                                accentColor = pageColors.accent,
+                                                textColor = pageColors.text,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .zIndex(6f)
+                                            )
+                                        }
+
+                                        if (selection != null && selection.selectedText.isNotEmpty() && !isDraggingReflowHandle) {
                                             val gapPx = with(density) { 26.dp.toPx() }
                                             val belowGapPx = with(density) { 34.dp.toPx() }
                                             val minTopPx = with(density) { (if (uiState.isChromeVisible) 76.dp else 12.dp).toPx() }
                                             val bottomMarginPx = with(density) { (if (uiState.isChromeVisible) 168.dp else 14.dp).toPx() }
                                             val viewH = viewportHeightPx.floatValue.coerceAtLeast(1f)
-                                            val localTop = (selection.selectionBoundsInRoot.top - reflowBoxTopInRoot)
+                                            val localTop = (selection.selectionBoundsInRoot.top - reflowBoxOriginInRoot.y)
                                                 .coerceIn(0f, viewH)
-                                            val localBottom = (selection.selectionBoundsInRoot.bottom - reflowBoxTopInRoot)
+                                            val localBottom = (selection.selectionBoundsInRoot.bottom - reflowBoxOriginInRoot.y)
                                                 .coerceIn(localTop, viewH)
                                             val maxBottomY = (viewH - floatingBarHeightPx - bottomMarginPx)
                                                 .coerceAtLeast(minTopPx)
@@ -1421,6 +1481,8 @@ fun ReaderScreen(
                                             val clearActiveSelection = {
                                                 activeReflowSelection = null
                                                 activeSelectionSelectAll = null
+                                                isDraggingReflowHandle = false
+                                                dragLoupeState = null
                                             }
                                             ReflowSelectionFloatingBar(
                                                 existingAnnotation = selection.existingAnnotation,
@@ -1437,10 +1499,12 @@ fun ReaderScreen(
                                                         )
                                                         Toast.makeText(context, "Highlight updated", Toast.LENGTH_SHORT).show()
                                                     } else {
-                                                        viewModel.saveExactHighlight(
-                                                            item = selection.blockItem,
+                                                        viewModel.saveMultiBlockHighlight(
+                                                            startItem = selection.startBlockItem,
                                                             startCharIndex = selection.startCharIndex,
+                                                            endItem = selection.endBlockItem,
                                                             endCharIndex = selection.endCharIndex,
+                                                            combinedText = selection.selectedText,
                                                             color = color
                                                         )
                                                         clearActiveSelection()
@@ -1458,12 +1522,23 @@ fun ReaderScreen(
                                                 onNote = {
                                                     val existing = selection.existingAnnotation
                                                     val text = selection.selectedText
-                                                    val blockItem = selection.blockItem
+                                                    val blockItem = selection.startBlockItem
+                                                    val explicitPos = if (selection.isMultiBlock) {
+                                                        val sp = selection.startBlockItem.block.startOffset + selection.startCharIndex
+                                                        val ep = selection.endBlockItem.block.startOffset + selection.endCharIndex
+                                                        if (ep > sp) "$sp:$ep" else null
+                                                    } else {
+                                                        null
+                                                    }
                                                     clearActiveSelection()
                                                     if (existing != null) {
                                                         editingExistingAnnotation = existing
                                                     } else if (text.isNotEmpty()) {
-                                                        viewModel.onRequestHighlight(blockItem, initialText = text)
+                                                        viewModel.onRequestHighlight(
+                                                            blockItem,
+                                                            initialText = text,
+                                                            explicitPosition = explicitPos
+                                                        )
                                                     }
                                                 },
                                                 onDelete = selection.existingAnnotation?.let { existing ->
@@ -1528,6 +1603,14 @@ fun ReaderScreen(
                                                     if (text.isNotEmpty()) {
                                                         viewModel.suppressNextLeaveHint()
                                                         sharePlainText(context, text)
+                                                    }
+                                                },
+                                                onProcessTextApp = { app ->
+                                                    val text = selection.selectedText
+                                                    clearActiveSelection()
+                                                    if (text.isNotEmpty()) {
+                                                        viewModel.suppressNextLeaveHint()
+                                                        launchProcessTextAppLocal(context, app, text)
                                                     }
                                                 },
                                                 modifier = Modifier
@@ -2027,6 +2110,12 @@ fun ReaderScreen(
                     val displayPercentLabel = if (isScrubbing) {
                         if (useOriginalDocx) {
                             "${sliderDisplayValue.roundToInt().coerceIn(0, 100)}%"
+                        } else if (isPdf && pdfPageCount > 0 && !useOriginalPdfPages) {
+                            val scrubPage = sliderDisplayValue.roundToInt().coerceIn(0, scrubberTotal - 1)
+                            val scrubPdfPage = pages.getOrNull(scrubPage)?.blocks
+                                ?.firstNotNullOfOrNull { it.block.pdfPageIndex }
+                                ?: uiState.currentPdfPageIndex
+                            "${ChapterProgressHelper.computePageProgressPercent(scrubPdfPage.coerceIn(0, pdfPageCount - 1), pdfPageCount)}%"
                         } else {
                             "${ChapterProgressHelper.computePageProgressPercent(sliderDisplayValue.roundToInt(), scrubberTotal)}%"
                         }
@@ -2472,7 +2561,8 @@ fun ReaderScreen(
                         note = note,
                         color = color,
                         isOriginalPdf = useOriginalPdfPages,
-                        pdfPageIndex = targetItem.block.pdfPageIndex ?: uiState.currentPdfPageIndex
+                        pdfPageIndex = targetItem.block.pdfPageIndex ?: uiState.currentPdfPageIndex,
+                        explicitPosition = uiState.highlightExplicitPosition
                     )
                 }
             )
@@ -2573,6 +2663,7 @@ private fun ReaderProgressIndicatorBar(
 @Composable
 private fun ReaderBlockView(
     item: ReaderBlockItem,
+    blockIndex: Int,
     filePath: String,
     baseFontSizeSp: Float,
     fontFamily: FontFamily,
@@ -2584,21 +2675,12 @@ private fun ReaderBlockView(
     isChapterOpening: Boolean,
     annotations: List<Annotation>,
     activeSelection: ActiveReflowSelection?,
-    onSelectionChanged: (
-        item: ReaderBlockItem,
-        startIdx: Int,
-        endIdx: Int,
-        boundsInRoot: Rect,
-        selectAll: () -> Unit
-    ) -> Unit,
-    onSelectHighlight: (
-        item: ReaderBlockItem,
-        startIdx: Int,
-        endIdx: Int,
-        boundsInRoot: Rect,
-        annotation: Annotation,
-        selectAll: () -> Unit
-    ) -> Unit,
+    flattenedBlocks: List<ReaderBlockItem>,
+    visibleBlockRegistry: Map<Int, BlockLayoutEntry>,
+    onBlockLayoutUpdated: (Int, BlockLayoutEntry) -> Unit,
+    onBlockDisposed: (Int) -> Unit,
+    onSelectionStateChanged: (ActiveReflowSelection, (() -> Unit)?) -> Unit,
+    onDragLoupeChanged: (Boolean, ReflowDragLoupeState?) -> Unit,
     onClearSelection: () -> Unit
 ) {
     val block = item.block
@@ -2637,7 +2719,28 @@ private fun ReaderBlockView(
         ranges
     }
 
-    val isThisBlockSelected = activeSelection?.blockItem?.id == item.id
+    val isInActiveSelectionRange = activeSelection != null &&
+        blockIndex in activeSelection.startBlockIndex..activeSelection.endBlockIndex
+    val activeLocalRange: Pair<Int, Int>? = if (isInActiveSelectionRange && activeSelection != null && block.text.isNotEmpty()) {
+        val s = when {
+            activeSelection.startBlockIndex == activeSelection.endBlockIndex ->
+                activeSelection.startCharIndex.coerceIn(0, block.text.length)
+            blockIndex == activeSelection.startBlockIndex ->
+                activeSelection.startCharIndex.coerceIn(0, block.text.length)
+            else -> 0
+        }
+        val e = when {
+            activeSelection.startBlockIndex == activeSelection.endBlockIndex ->
+                activeSelection.endCharIndex.coerceIn(s, block.text.length)
+            blockIndex == activeSelection.endBlockIndex ->
+                activeSelection.endCharIndex.coerceIn(0, block.text.length)
+            else -> block.text.length
+        }
+        if (s < e) s to e else null
+    } else {
+        null
+    }
+
     val styledText: AnnotatedString = remember(
         block,
         textColor,
@@ -2647,9 +2750,7 @@ private fun ReaderBlockView(
         isBookProseMode,
         isChapterOpening,
         baseFontSizeSp,
-        isThisBlockSelected,
-        activeSelection?.startCharIndex,
-        activeSelection?.endCharIndex,
+        activeLocalRange,
         activeSelection?.existingAnnotation?.id
     ) {
         buildAnnotatedString {
@@ -2702,7 +2803,7 @@ private fun ReaderBlockView(
                 }
             }
             for (range in blockHighlightRanges) {
-                val isTappedHighlight = isThisBlockSelected &&
+                val isTappedHighlight = isInActiveSelectionRange &&
                     activeSelection?.existingAnnotation?.id == range.annotation.id
                 addStyle(
                     SpanStyle(
@@ -2713,16 +2814,12 @@ private fun ReaderBlockView(
                     range.localEnd
                 )
             }
-            if (isThisBlockSelected && activeSelection != null && activeSelection.existingAnnotation == null) {
-                val s = activeSelection.startCharIndex.coerceIn(0, block.text.length)
-                val e = activeSelection.endCharIndex.coerceIn(s, block.text.length)
-                if (s < e) {
-                    addStyle(
-                        SpanStyle(background = accentColor.copy(alpha = 0.28f)),
-                        s,
-                        e
-                    )
-                }
+            if (activeLocalRange != null && activeSelection?.existingAnnotation == null) {
+                addStyle(
+                    SpanStyle(background = accentColor.copy(alpha = 0.28f)),
+                    activeLocalRange.first,
+                    activeLocalRange.second
+                )
             }
         }
     }
@@ -2731,12 +2828,37 @@ private fun ReaderBlockView(
     var textCoordinates by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
     val latestActiveSelection by rememberUpdatedState(activeSelection)
     val latestHighlightRanges by rememberUpdatedState(blockHighlightRanges)
-    val latestOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
-    val latestOnSelectHighlight by rememberUpdatedState(onSelectHighlight)
+    val latestFlattenedBlocks by rememberUpdatedState(flattenedBlocks)
+    val latestRegistry by rememberUpdatedState(visibleBlockRegistry)
+    val latestBlockIndex by rememberUpdatedState(blockIndex)
+    val latestOnSelectionStateChanged by rememberUpdatedState(onSelectionStateChanged)
+    val latestOnDragLoupeChanged by rememberUpdatedState(onDragLoupeChanged)
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
+    val latestOnBlockLayoutUpdated by rememberUpdatedState(onBlockLayoutUpdated)
+    val latestOnBlockDisposed by rememberUpdatedState(onBlockDisposed)
+
+    DisposableEffect(item.id) {
+        onDispose {
+            latestOnBlockDisposed(item.id)
+        }
+    }
+
+    LaunchedEffect(item.id, blockIndex, textLayoutResult, textCoordinates) {
+        val layout = textLayoutResult
+        val coords = textCoordinates
+        if (layout != null && coords != null && coords.isAttached) {
+            latestOnBlockLayoutUpdated(item.id, BlockLayoutEntry(item, blockIndex, layout, coords))
+        }
+    }
 
     val selectableTextModifier = Modifier
-        .onGloballyPositioned { coords -> textCoordinates = coords }
+        .onGloballyPositioned { coords ->
+            textCoordinates = coords
+            val layout = textLayoutResult
+            if (layout != null && coords.isAttached) {
+                latestOnBlockLayoutUpdated(item.id, BlockLayoutEntry(item, latestBlockIndex, layout, coords))
+            }
+        }
         .pointerInput(item.id, block.text) {
             if (block.text.isEmpty()) return@pointerInput
             val touchSlop = viewConfiguration.touchSlop
@@ -2784,14 +2906,22 @@ private fun ReaderBlockView(
                     }
 
                     if (currentSel != null) {
-                        val tappedInsideActive = currentSel.blockItem.id == item.id &&
-                            tappedChar in currentSel.startCharIndex until currentSel.endCharIndex
+                        val bIdx = latestBlockIndex
+                        val tappedInsideActive = bIdx in currentSel.startBlockIndex..currentSel.endBlockIndex &&
+                            tappedChar >= 0 &&
+                            when {
+                                currentSel.startBlockIndex == currentSel.endBlockIndex ->
+                                    tappedChar in currentSel.startCharIndex until currentSel.endCharIndex
+                                bIdx == currentSel.startBlockIndex ->
+                                    tappedChar >= currentSel.startCharIndex
+                                bIdx == currentSel.endBlockIndex ->
+                                    tappedChar < currentSel.endCharIndex
+                                else -> true
+                            }
                         if (!tappedInsideActive) {
                             latestOnClearSelection()
-                            pointerUpEvent!!.consume()
-                        } else {
-                            pointerUpEvent!!.consume()
                         }
+                        pointerUpEvent!!.consume()
                         return@awaitEachGesture
                     }
 
@@ -2800,19 +2930,32 @@ private fun ReaderBlockView(
                             tappedChar in it.localStart until it.localEnd
                         }
                         if (hit != null) {
-                            val bounds = computeSelectionBoundsInRoot(layout, coords, hit.localStart, hit.localEnd)
-                            val selectAllAction = {
-                                val fullBounds = computeSelectionBoundsInRoot(layout, coords, 0, block.text.length)
-                                latestOnSelectionChanged(item, 0, block.text.length, fullBounds) {}
-                            }
-                            latestOnSelectHighlight(
-                                item,
-                                hit.localStart,
-                                hit.localEnd,
-                                bounds,
-                                hit.annotation,
-                                selectAllAction
+                            val bIdx = latestBlockIndex
+                            val sel = buildReflowSelection(
+                                flattenedBlocks = latestFlattenedBlocks,
+                                aItem = item,
+                                aBlockIndex = bIdx,
+                                aChar = hit.localStart,
+                                bItem = item,
+                                bBlockIndex = bIdx,
+                                bChar = hit.localEnd,
+                                registry = latestRegistry,
+                                existingAnnotation = hit.annotation
                             )
+                            val selectAllAction: () -> Unit = {
+                                val fullSel = buildReflowSelection(
+                                    flattenedBlocks = latestFlattenedBlocks,
+                                    aItem = item,
+                                    aBlockIndex = bIdx,
+                                    aChar = 0,
+                                    bItem = item,
+                                    bBlockIndex = bIdx,
+                                    bChar = block.text.length,
+                                    registry = latestRegistry
+                                )
+                                latestOnSelectionStateChanged(fullSel, null)
+                            }
+                            latestOnSelectionStateChanged(sel, selectAllAction)
                             pointerUpEvent!!.consume()
                         }
                     }
@@ -2820,28 +2963,79 @@ private fun ReaderBlockView(
                 }
 
                 if (timedOut && !movedBeyondSlop && layout != null && coords != null && coords.isAttached) {
+                    val bIdx = latestBlockIndex
                     val anchorChar = layout.getOffsetForPosition(downPos)
                         .coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
                     val (anchorStart, anchorEnd) = findWordBounds(block.text, anchorChar)
                     val selectAllAction: () -> Unit = {
-                        val fullBounds = computeSelectionBoundsInRoot(layout, coords, 0, block.text.length)
-                        latestOnSelectionChanged(item, 0, block.text.length, fullBounds) {}
+                        val fullSel = buildReflowSelection(
+                            flattenedBlocks = latestFlattenedBlocks,
+                            aItem = item,
+                            aBlockIndex = bIdx,
+                            aChar = 0,
+                            bItem = item,
+                            bBlockIndex = bIdx,
+                            bChar = block.text.length,
+                            registry = latestRegistry
+                        )
+                        latestOnSelectionStateChanged(fullSel, null)
                     }
-                    val initialBounds = computeSelectionBoundsInRoot(layout, coords, anchorStart, anchorEnd)
-                    latestOnSelectionChanged(item, anchorStart, anchorEnd, initialBounds, selectAllAction)
-
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                        change.consume()
-                        if (!change.pressed) break
-                        val dragChar = layout.getOffsetForPosition(change.position)
-                            .coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
-                        val (dragStart, dragEnd) = findWordBounds(block.text, dragChar)
-                        val selStart = minOf(anchorStart, dragStart)
-                        val selEnd = maxOf(anchorEnd, dragEnd)
-                        val updatedBounds = computeSelectionBoundsInRoot(layout, coords, selStart, selEnd)
-                        latestOnSelectionChanged(item, selStart, selEnd, updatedBounds, selectAllAction)
+                    val initialSel = buildReflowSelection(
+                        flattenedBlocks = latestFlattenedBlocks,
+                        aItem = item,
+                        aBlockIndex = bIdx,
+                        aChar = anchorStart,
+                        bItem = item,
+                        bBlockIndex = bIdx,
+                        bChar = anchorEnd,
+                        registry = latestRegistry
+                    )
+                    latestOnSelectionStateChanged(initialSel, selectAllAction)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            change.consume()
+                            if (!change.pressed) break
+                            val rootPos = if (coords.isAttached) coords.localToRoot(change.position) else change.position
+                            val hit = hitTestBlockAtRoot(rootPos, latestRegistry)
+                            if (hit != null) {
+                                val (targetEntry, dragChar) = hit
+                                val (dragStart, dragEnd) = findWordBounds(targetEntry.item.block.text, dragChar)
+                                val movingForward = targetEntry.blockIndex > bIdx ||
+                                    (targetEntry.blockIndex == bIdx && dragEnd >= anchorEnd)
+                                val sel = if (movingForward) {
+                                    buildReflowSelection(
+                                        flattenedBlocks = latestFlattenedBlocks,
+                                        aItem = item,
+                                        aBlockIndex = bIdx,
+                                        aChar = anchorStart,
+                                        bItem = targetEntry.item,
+                                        bBlockIndex = targetEntry.blockIndex,
+                                        bChar = dragEnd,
+                                        registry = latestRegistry
+                                    )
+                                } else {
+                                    buildReflowSelection(
+                                        flattenedBlocks = latestFlattenedBlocks,
+                                        aItem = targetEntry.item,
+                                        aBlockIndex = targetEntry.blockIndex,
+                                        aChar = dragStart,
+                                        bItem = item,
+                                        bBlockIndex = bIdx,
+                                        bChar = anchorEnd,
+                                        registry = latestRegistry
+                                    )
+                                }
+                                latestOnSelectionStateChanged(sel, selectAllAction)
+                                latestOnDragLoupeChanged(
+                                    true,
+                                    buildLoupeState(targetEntry.item.block.text, dragChar, rootPos)
+                                )
+                            }
+                        }
+                    } finally {
+                        latestOnDragLoupeChanged(false, null)
                     }
                 }
             }
@@ -2850,136 +3044,6 @@ private fun ReaderBlockView(
     val wrapWithSelectionHandles: @Composable (Modifier, @Composable () -> Unit) -> Unit = { boxMod, content ->
         Box(modifier = boxMod) {
             content()
-            val sel = activeSelection
-            val layout = textLayoutResult
-            val coords = textCoordinates
-            if (isThisBlockSelected && sel != null && layout != null && coords != null && coords.isAttached && block.text.isNotEmpty()) {
-                val safeStart = sel.startCharIndex.coerceIn(0, block.text.length)
-                val safeEnd = sel.endCharIndex.coerceIn(safeStart, block.text.length)
-                val startBox = layout.getBoundingBox(safeStart.coerceIn(0, (block.text.length - 1).coerceAtLeast(0)))
-                val endBox = layout.getBoundingBox((safeEnd - 1).coerceIn(0, (block.text.length - 1).coerceAtLeast(0)))
-                val densityLocal = LocalDensity.current
-                val handleTouchPx = with(densityLocal) { 44.dp.toPx() }
-                val handleVisualPx = with(densityLocal) { 18.dp.toPx() }
-                val handleVisualOffsetPx = with(densityLocal) { 2.dp.toPx() }
-                val minStartHandleBoxX = -(handleTouchPx - handleVisualPx)
-                var startHandleCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
-                var endHandleCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
-
-                // Start teardrop handle (anchored at bottom-left of first selected char)
-                Box(
-                    contentAlignment = Alignment.TopEnd,
-                    modifier = Modifier
-                        .absoluteOffset {
-                            IntOffset(
-                                x = (startBox.left - handleTouchPx + handleVisualOffsetPx)
-                                    .coerceAtLeast(minStartHandleBoxX)
-                                    .roundToInt(),
-                                y = (startBox.bottom - handleVisualOffsetPx).roundToInt()
-                            )
-                        }
-                        .size(44.dp)
-                        .onGloballyPositioned { startHandleCoords = it }
-                        .pointerInput(item.id, block.text, sel.endCharIndex) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = true)
-                                down.consume()
-                                val fixedEnd = sel.endCharIndex.coerceIn(1, block.text.length)
-                                val downRoot = startHandleCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
-                                    ?: down.position
-                                val anchorTextX = startBox.left
-                                val anchorTextY = startBox.top + startBox.height * 0.5f
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    change.consume()
-                                    if (!change.pressed) break
-                                    val curRoot = startHandleCoords?.takeIf { it.isAttached }?.localToRoot(change.position)
-                                        ?: change.position
-                                    val textPoint = Offset(
-                                        x = (anchorTextX + (curRoot.x - downRoot.x)).coerceIn(0f, layout.size.width.toFloat()),
-                                        y = (anchorTextY + (curRoot.y - downRoot.y)).coerceIn(0f, layout.size.height.toFloat())
-                                    )
-                                    val rawIdx = layout.getOffsetForPosition(textPoint).coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
-                                    val (wordStart, _) = findWordBounds(block.text, rawIdx)
-                                    val newStart = wordStart.coerceIn(0, (fixedEnd - 1).coerceAtLeast(0))
-                                    if (newStart < fixedEnd) {
-                                        val updatedBounds = computeSelectionBoundsInRoot(layout, coords, newStart, fixedEnd)
-                                        val selectAllAction: () -> Unit = {
-                                            val fullBounds = computeSelectionBoundsInRoot(layout, coords, 0, block.text.length)
-                                            latestOnSelectionChanged(item, 0, block.text.length, fullBounds) {}
-                                        }
-                                        latestOnSelectionChanged(item, newStart, fixedEnd, updatedBounds, selectAllAction)
-                                    }
-                                }
-                            }
-                        }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 2.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
-                            .background(accentColor)
-                            .border(1.5.dp, Color.White, RoundedCornerShape(topStart = 12.dp, topEnd = 2.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
-                    )
-                }
-
-                // End teardrop handle (anchored at bottom-right of last selected char)
-                Box(
-                    contentAlignment = Alignment.TopStart,
-                    modifier = Modifier
-                        .absoluteOffset {
-                            IntOffset(
-                                x = (endBox.right - handleVisualOffsetPx).roundToInt(),
-                                y = (endBox.bottom - handleVisualOffsetPx).roundToInt()
-                            )
-                        }
-                        .size(44.dp)
-                        .onGloballyPositioned { endHandleCoords = it }
-                        .pointerInput(item.id, block.text, sel.startCharIndex) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = true)
-                                down.consume()
-                                val fixedStart = sel.startCharIndex.coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
-                                val downRoot = endHandleCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
-                                    ?: down.position
-                                val anchorTextX = endBox.right
-                                val anchorTextY = endBox.top + endBox.height * 0.5f
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    change.consume()
-                                    if (!change.pressed) break
-                                    val curRoot = endHandleCoords?.takeIf { it.isAttached }?.localToRoot(change.position)
-                                        ?: change.position
-                                    val textPoint = Offset(
-                                        x = (anchorTextX + (curRoot.x - downRoot.x)).coerceIn(0f, layout.size.width.toFloat()),
-                                        y = (anchorTextY + (curRoot.y - downRoot.y)).coerceIn(0f, layout.size.height.toFloat())
-                                    )
-                                    val rawIdx = layout.getOffsetForPosition(textPoint).coerceIn(0, (block.text.length - 1).coerceAtLeast(0))
-                                    val (_, wordEnd) = findWordBounds(block.text, rawIdx)
-                                    val newEnd = wordEnd.coerceIn((fixedStart + 1).coerceAtMost(block.text.length), block.text.length)
-                                    if (fixedStart < newEnd) {
-                                        val updatedBounds = computeSelectionBoundsInRoot(layout, coords, fixedStart, newEnd)
-                                        val selectAllAction: () -> Unit = {
-                                            val fullBounds = computeSelectionBoundsInRoot(layout, coords, 0, block.text.length)
-                                            latestOnSelectionChanged(item, 0, block.text.length, fullBounds) {}
-                                        }
-                                        latestOnSelectionChanged(item, fixedStart, newEnd, updatedBounds, selectAllAction)
-                                    }
-                                }
-                            }
-                        }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 12.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
-                            .background(accentColor)
-                            .border(1.5.dp, Color.White, RoundedCornerShape(topStart = 2.dp, topEnd = 12.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
-                    )
-                }
-            }
         }
     }
 
@@ -3303,7 +3367,7 @@ private fun HighlightAnnotationDialog(
     val glassColors = LocalGlassColors.current
     val context = LocalContext.current
     var selectedText by remember(blockText, initialText) {
-        mutableStateOf((initialText?.takeIf { it.isNotBlank() } ?: blockText).take(240))
+        mutableStateOf((initialText?.takeIf { it.isNotBlank() } ?: blockText).take(2000))
     }
     var noteText by remember(blockText, initialNote) { mutableStateOf(initialNote) }
     var selectedColor by remember(blockText, initialColor) { mutableStateOf(initialColor) }
@@ -3815,20 +3879,572 @@ private fun AnnotationsOverlay(
     }
 }
 
+private data class BlockLayoutEntry(
+    val item: ReaderBlockItem,
+    val blockIndex: Int,
+    val layout: TextLayoutResult,
+    val coords: LayoutCoordinates
+)
+
+private data class ReflowDragLoupeState(
+    val snippet: String,
+    val highlightStart: Int,
+    val highlightEnd: Int,
+    val anchorInRoot: Offset
+)
+
 private data class ActiveReflowSelection(
-    val blockItem: ReaderBlockItem,
+    val startBlockItem: ReaderBlockItem,
     val startCharIndex: Int,
+    val endBlockItem: ReaderBlockItem,
     val endCharIndex: Int,
+    val startBlockIndex: Int,
+    val endBlockIndex: Int,
     val selectionBoundsInRoot: Rect,
+    val selectedText: String,
     val existingAnnotation: Annotation? = null
 ) {
-    val selectedText: String
-        get() {
-            val text = blockItem.block.text
-            val s = startCharIndex.coerceIn(0, text.length)
-            val e = endCharIndex.coerceIn(s, text.length)
-            return text.substring(s, e).trim()
+    /** Compatibility alias for single-block note / existing highlight flows. */
+    val blockItem: ReaderBlockItem
+        get() = startBlockItem
+
+    val isMultiBlock: Boolean
+        get() = startBlockIndex != endBlockIndex
+}
+
+private fun buildReflowSelection(
+    flattenedBlocks: List<ReaderBlockItem>,
+    aItem: ReaderBlockItem,
+    aBlockIndex: Int,
+    aChar: Int,
+    bItem: ReaderBlockItem,
+    bBlockIndex: Int,
+    bChar: Int,
+    registry: Map<Int, BlockLayoutEntry>,
+    existingAnnotation: Annotation? = null
+): ActiveReflowSelection {
+    val swap = aBlockIndex > bBlockIndex || (aBlockIndex == bBlockIndex && aChar > bChar)
+    val sItem = if (swap) bItem else aItem
+    val sIdx = if (swap) bBlockIndex else aBlockIndex
+    val sCharRaw = if (swap) bChar else aChar
+    val eItem = if (swap) aItem else bItem
+    val eIdx = if (swap) aBlockIndex else bBlockIndex
+    val eCharRaw = if (swap) aChar else bChar
+
+    val sChar = sCharRaw.coerceIn(0, sItem.block.text.length)
+    val eChar = if (sIdx == eIdx) {
+        eCharRaw.coerceIn(sChar, eItem.block.text.length)
+    } else {
+        eCharRaw.coerceIn(0, eItem.block.text.length)
+    }
+
+    val textParts = mutableListOf<String>()
+    for (idx in sIdx..eIdx) {
+        val blkText = flattenedBlocks.getOrNull(idx)?.block?.text ?: continue
+        val part = when {
+            sIdx == eIdx -> blkText.substring(sChar, eChar)
+            idx == sIdx -> blkText.substring(sChar)
+            idx == eIdx -> blkText.substring(0, eChar)
+            else -> blkText
         }
+        val trimmed = part.trim()
+        if (trimmed.isNotEmpty()) textParts.add(trimmed)
+    }
+    val combinedText = textParts.joinToString("\n\n")
+
+    val startEntry = registry[sItem.id]?.takeIf { it.coords.isAttached }
+    val endEntry = registry[eItem.id]?.takeIf { it.coords.isAttached }
+    val bounds = when {
+        startEntry != null && endEntry != null && sIdx == eIdx ->
+            computeSelectionBoundsInRoot(startEntry.layout, startEntry.coords, sChar, eChar)
+        startEntry != null && endEntry != null -> {
+            val sb = computeSelectionBoundsInRoot(
+                startEntry.layout,
+                startEntry.coords,
+                sChar,
+                sItem.block.text.length
+            )
+            val eb = computeSelectionBoundsInRoot(
+                endEntry.layout,
+                endEntry.coords,
+                0,
+                eChar.coerceAtLeast(1)
+            )
+            Rect(
+                left = minOf(sb.left, eb.left),
+                top = minOf(sb.top, eb.top),
+                right = maxOf(sb.right, eb.right),
+                bottom = maxOf(sb.bottom, eb.bottom)
+            )
+        }
+        startEntry != null ->
+            computeSelectionBoundsInRoot(startEntry.layout, startEntry.coords, sChar, sItem.block.text.length)
+        endEntry != null ->
+            computeSelectionBoundsInRoot(endEntry.layout, endEntry.coords, 0, eChar.coerceAtLeast(1))
+        else -> Rect.Zero
+    }
+
+    return ActiveReflowSelection(
+        startBlockItem = sItem,
+        startCharIndex = sChar,
+        endBlockItem = eItem,
+        endCharIndex = eChar,
+        startBlockIndex = sIdx,
+        endBlockIndex = eIdx,
+        selectionBoundsInRoot = bounds,
+        selectedText = combinedText,
+        existingAnnotation = existingAnnotation
+    )
+}
+
+private fun hitTestBlockAtRoot(
+    rootPos: Offset,
+    registry: Map<Int, BlockLayoutEntry>
+): Pair<BlockLayoutEntry, Int>? {
+    val attached = registry.values
+        .filter { it.coords.isAttached && it.item.block.text.isNotEmpty() }
+    if (attached.isEmpty()) return null
+
+    val exactMatch = attached.firstOrNull { entry ->
+        val top = entry.coords.positionInRoot().y
+        val bottom = top + entry.coords.size.height
+        rootPos.y in top..bottom
+    }
+
+    val chosen = exactMatch ?: attached.minByOrNull { entry ->
+        val top = entry.coords.positionInRoot().y
+        val bottom = top + entry.coords.size.height
+        when {
+            rootPos.y < top -> top - rootPos.y
+            rootPos.y > bottom -> rootPos.y - bottom
+            else -> 0f
+        }
+    } ?: return null
+
+    val origin = chosen.coords.positionInRoot()
+    val localX = (rootPos.x - origin.x).coerceIn(0f, chosen.layout.size.width.toFloat())
+    val localY = (rootPos.y - origin.y).coerceIn(0f, chosen.layout.size.height.toFloat())
+    val maxIdx = (chosen.item.block.text.length - 1).coerceAtLeast(0)
+    val charIdx = chosen.layout.getOffsetForPosition(Offset(localX, localY)).coerceIn(0, maxIdx)
+    return chosen to charIdx
+}
+
+private fun buildLoupeState(
+    text: String,
+    charIndex: Int,
+    anchorInRoot: Offset
+): ReflowDragLoupeState {
+    if (text.isEmpty()) {
+        return ReflowDragLoupeState("", 0, 0, anchorInRoot)
+    }
+    val (wStart, wEnd) = findWordBounds(text, charIndex)
+    val contextRadius = 14
+    val winStart = (wStart - contextRadius).coerceAtLeast(0)
+    val winEnd = (wEnd + contextRadius).coerceAtMost(text.length)
+    val rawSlice = text.substring(winStart, winEnd).replace('\n', ' ')
+    val prefix = if (winStart > 0) "…" else ""
+    val suffix = if (winEnd < text.length) "…" else ""
+    val snippet = prefix + rawSlice + suffix
+    val hlStart = (prefix.length + (wStart - winStart)).coerceIn(0, snippet.length)
+    val hlEnd = (prefix.length + (wEnd - winStart)).coerceIn(hlStart, snippet.length)
+    return ReflowDragLoupeState(
+        snippet = snippet,
+        highlightStart = hlStart,
+        highlightEnd = hlEnd,
+        anchorInRoot = anchorInRoot
+    )
+}
+
+@Composable
+private fun ReflowDragLoupeBubble(
+    loupe: ReflowDragLoupeState,
+    reflowBoxOriginInRoot: Offset,
+    viewportWidthPx: Float,
+    surfaceColor: Color,
+    accentColor: Color,
+    textColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
+    val horizontalPadPx = with(density) { 12.dp.toPx() }
+    val aboveFingerPx = with(density) { 68.dp.toPx() }
+    val minTopPx = with(density) { 8.dp.toPx() }
+
+    val localX = loupe.anchorInRoot.x - reflowBoxOriginInRoot.x
+    val localY = loupe.anchorInRoot.y - reflowBoxOriginInRoot.y
+    val maxLeft = (viewportWidthPx - bubbleSize.width - horizontalPadPx).coerceAtLeast(horizontalPadPx)
+    val posX = (localX - bubbleSize.width / 2f).coerceIn(horizontalPadPx, maxLeft)
+    val posY = (localY - bubbleSize.height - aboveFingerPx).coerceAtLeast(minTopPx)
+
+    val loupeText = remember(loupe.snippet, loupe.highlightStart, loupe.highlightEnd, accentColor) {
+        buildAnnotatedString {
+            append(loupe.snippet)
+            if (loupe.highlightStart < loupe.highlightEnd) {
+                addStyle(
+                    SpanStyle(
+                        background = accentColor.copy(alpha = 0.28f),
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    loupe.highlightStart,
+                    loupe.highlightEnd
+                )
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
+            .onSizeChanged { bubbleSize = it }
+            .widthIn(max = 280.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = surfaceColor,
+        border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.55f)),
+        shadowElevation = 12.dp
+    ) {
+        Text(
+            text = loupeText,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 20.sp,
+                lineHeight = 26.sp
+            ),
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+    }
+}
+
+@Composable
+private fun ReflowTeardropHandleOverlay(
+    selection: ActiveReflowSelection,
+    visibleBlockRegistry: Map<Int, BlockLayoutEntry>,
+    flattenedBlocks: List<ReaderBlockItem>,
+    reflowBoxOriginInRoot: Offset,
+    viewportWidthPx: Float,
+    accentColor: Color,
+    onSelectionUpdated: (ActiveReflowSelection) -> Unit,
+    onSelectAllUpdated: ((() -> Unit)?) -> Unit,
+    onDragLoupeChanged: (Boolean, ReflowDragLoupeState?) -> Unit
+) {
+    val density = LocalDensity.current
+    val handleTouchPx = with(density) { 44.dp.toPx() }
+    val handleVisualPx = with(density) { 18.dp.toPx() }
+    val handleVisualOffsetPx = with(density) { 2.dp.toPx() }
+    val minStartHandleBoxX = -(handleTouchPx - handleVisualPx)
+    val maxEndHandleBoxX = (viewportWidthPx - handleVisualPx).coerceAtLeast(0f)
+
+    val latestSelection by rememberUpdatedState(selection)
+    val latestRegistry by rememberUpdatedState(visibleBlockRegistry)
+    val latestFlattened by rememberUpdatedState(flattenedBlocks)
+    val latestOnSelectionUpdated by rememberUpdatedState(onSelectionUpdated)
+    val latestOnSelectAllUpdated by rememberUpdatedState(onSelectAllUpdated)
+    val latestOnDragLoupeChanged by rememberUpdatedState(onDragLoupeChanged)
+
+    val startEntry = visibleBlockRegistry[selection.startBlockItem.id]?.takeIf { it.coords.isAttached }
+    val endEntry = visibleBlockRegistry[selection.endBlockItem.id]?.takeIf { it.coords.isAttached }
+
+    if (startEntry != null && startEntry.item.block.text.isNotEmpty()) {
+        val sText = startEntry.item.block.text
+        val safeStart = selection.startCharIndex.coerceIn(0, (sText.length - 1).coerceAtLeast(0))
+        val startBox = startEntry.layout.getBoundingBox(safeStart)
+        val startOrigin = startEntry.coords.positionInRoot()
+        val handleX = (startOrigin.x - reflowBoxOriginInRoot.x + startBox.left - handleTouchPx + handleVisualOffsetPx)
+            .coerceAtLeast(minStartHandleBoxX)
+        val handleY = startOrigin.y - reflowBoxOriginInRoot.y + startBox.bottom - handleVisualOffsetPx
+        var startHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+        Box(
+            contentAlignment = Alignment.TopEnd,
+            modifier = Modifier
+                .zIndex(5f)
+                .absoluteOffset { IntOffset(handleX.roundToInt(), handleY.roundToInt()) }
+                .size(44.dp)
+                .onGloballyPositioned { startHandleCoords = it }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        down.consume()
+                        val initialSel = latestSelection
+                        val fixedItem = initialSel.endBlockItem
+                        val fixedBlockIndex = initialSel.endBlockIndex
+                        val fixedChar = initialSel.endCharIndex
+                        val downRoot = startHandleCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
+                            ?: down.position
+                        val anchorEntry = latestRegistry[initialSel.startBlockItem.id]?.takeIf { it.coords.isAttached }
+                        val anchorStartBox = anchorEntry?.let {
+                            val idx = initialSel.startCharIndex.coerceIn(0, (it.item.block.text.length - 1).coerceAtLeast(0))
+                            it.layout.getBoundingBox(idx)
+                        }
+                        val anchorOrigin = anchorEntry?.coords?.positionInRoot() ?: Offset.Zero
+                        val anchorRootX = if (anchorEntry != null && anchorStartBox != null) {
+                            anchorOrigin.x + anchorStartBox.left
+                        } else {
+                            downRoot.x
+                        }
+                        val anchorRootY = if (anchorEntry != null && anchorStartBox != null) {
+                            anchorOrigin.y + anchorStartBox.top + anchorStartBox.height * 0.5f
+                        } else {
+                            downRoot.y
+                        }
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                change.consume()
+                                if (!change.pressed) break
+                                val curRoot = startHandleCoords?.takeIf { it.isAttached }?.localToRoot(change.position)
+                                    ?: change.position
+                                val targetRoot = Offset(
+                                    x = anchorRootX + (curRoot.x - downRoot.x),
+                                    y = anchorRootY + (curRoot.y - downRoot.y)
+                                )
+                                val hit = hitTestBlockAtRoot(targetRoot, latestRegistry) ?: continue
+                                val (entry, rawIdx) = hit
+                                val (wordStart, wordEnd) = findWordBounds(entry.item.block.text, rawIdx)
+                                val movingAfterFixed = entry.blockIndex > fixedBlockIndex ||
+                                    (entry.blockIndex == fixedBlockIndex && wordStart >= fixedChar)
+                                val newSel = if (movingAfterFixed) {
+                                    buildReflowSelection(
+                                        flattenedBlocks = latestFlattened,
+                                        aItem = fixedItem,
+                                        aBlockIndex = fixedBlockIndex,
+                                        aChar = fixedChar,
+                                        bItem = entry.item,
+                                        bBlockIndex = entry.blockIndex,
+                                        bChar = wordEnd,
+                                        registry = latestRegistry
+                                    )
+                                } else {
+                                    buildReflowSelection(
+                                        flattenedBlocks = latestFlattened,
+                                        aItem = entry.item,
+                                        aBlockIndex = entry.blockIndex,
+                                        aChar = wordStart,
+                                        bItem = fixedItem,
+                                        bBlockIndex = fixedBlockIndex,
+                                        bChar = fixedChar,
+                                        registry = latestRegistry
+                                    )
+                                }
+                                latestOnSelectionUpdated(newSel)
+                                val selectAllAction: () -> Unit = {
+                                    val fullSel = buildReflowSelection(
+                                        flattenedBlocks = latestFlattened,
+                                        aItem = entry.item,
+                                        aBlockIndex = entry.blockIndex,
+                                        aChar = 0,
+                                        bItem = entry.item,
+                                        bBlockIndex = entry.blockIndex,
+                                        bChar = entry.item.block.text.length,
+                                        registry = latestRegistry
+                                    )
+                                    latestOnSelectionUpdated(fullSel)
+                                }
+                                latestOnSelectAllUpdated(selectAllAction)
+                                latestOnDragLoupeChanged(
+                                    true,
+                                    buildLoupeState(entry.item.block.text, rawIdx, curRoot)
+                                )
+                            }
+                        } finally {
+                            latestOnDragLoupeChanged(false, null)
+                        }
+                    }
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 2.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
+                    .background(accentColor)
+                    .border(1.5.dp, Color.White, RoundedCornerShape(topStart = 12.dp, topEnd = 2.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
+            )
+        }
+    }
+
+    if (endEntry != null && endEntry.item.block.text.isNotEmpty()) {
+        val eText = endEntry.item.block.text
+        val safeEnd = (selection.endCharIndex - 1).coerceIn(0, (eText.length - 1).coerceAtLeast(0))
+        val endBox = endEntry.layout.getBoundingBox(safeEnd)
+        val endOrigin = endEntry.coords.positionInRoot()
+        val handleX = (endOrigin.x - reflowBoxOriginInRoot.x + endBox.right - handleVisualOffsetPx)
+            .coerceIn(0f, maxEndHandleBoxX)
+        val handleY = endOrigin.y - reflowBoxOriginInRoot.y + endBox.bottom - handleVisualOffsetPx
+        var endHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+        Box(
+            contentAlignment = Alignment.TopStart,
+            modifier = Modifier
+                .zIndex(5f)
+                .absoluteOffset { IntOffset(handleX.roundToInt(), handleY.roundToInt()) }
+                .size(44.dp)
+                .onGloballyPositioned { endHandleCoords = it }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        down.consume()
+                        val initialSel = latestSelection
+                        val fixedItem = initialSel.startBlockItem
+                        val fixedBlockIndex = initialSel.startBlockIndex
+                        val fixedChar = initialSel.startCharIndex
+                        val downRoot = endHandleCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
+                            ?: down.position
+                        val anchorEntry = latestRegistry[initialSel.endBlockItem.id]?.takeIf { it.coords.isAttached }
+                        val anchorEndBox = anchorEntry?.let {
+                            val idx = (initialSel.endCharIndex - 1).coerceIn(0, (it.item.block.text.length - 1).coerceAtLeast(0))
+                            it.layout.getBoundingBox(idx)
+                        }
+                        val anchorOrigin = anchorEntry?.coords?.positionInRoot() ?: Offset.Zero
+                        val anchorRootX = if (anchorEntry != null && anchorEndBox != null) {
+                            anchorOrigin.x + anchorEndBox.right
+                        } else {
+                            downRoot.x
+                        }
+                        val anchorRootY = if (anchorEntry != null && anchorEndBox != null) {
+                            anchorOrigin.y + anchorEndBox.top + anchorEndBox.height * 0.5f
+                        } else {
+                            downRoot.y
+                        }
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                change.consume()
+                                if (!change.pressed) break
+                                val curRoot = endHandleCoords?.takeIf { it.isAttached }?.localToRoot(change.position)
+                                    ?: change.position
+                                val targetRoot = Offset(
+                                    x = anchorRootX + (curRoot.x - downRoot.x),
+                                    y = anchorRootY + (curRoot.y - downRoot.y)
+                                )
+                                val hit = hitTestBlockAtRoot(targetRoot, latestRegistry) ?: continue
+                                val (entry, rawIdx) = hit
+                                val (wordStart, wordEnd) = findWordBounds(entry.item.block.text, rawIdx)
+                                val movingBeforeFixed = entry.blockIndex < fixedBlockIndex ||
+                                    (entry.blockIndex == fixedBlockIndex && wordEnd <= fixedChar)
+                                val newSel = if (movingBeforeFixed) {
+                                    buildReflowSelection(
+                                        flattenedBlocks = latestFlattened,
+                                        aItem = entry.item,
+                                        aBlockIndex = entry.blockIndex,
+                                        aChar = wordStart,
+                                        bItem = fixedItem,
+                                        bBlockIndex = fixedBlockIndex,
+                                        bChar = fixedChar,
+                                        registry = latestRegistry
+                                    )
+                                } else {
+                                    buildReflowSelection(
+                                        flattenedBlocks = latestFlattened,
+                                        aItem = fixedItem,
+                                        aBlockIndex = fixedBlockIndex,
+                                        aChar = fixedChar,
+                                        bItem = entry.item,
+                                        bBlockIndex = entry.blockIndex,
+                                        bChar = wordEnd,
+                                        registry = latestRegistry
+                                    )
+                                }
+                                latestOnSelectionUpdated(newSel)
+                                val selectAllAction: () -> Unit = {
+                                    val fullSel = buildReflowSelection(
+                                        flattenedBlocks = latestFlattened,
+                                        aItem = entry.item,
+                                        aBlockIndex = entry.blockIndex,
+                                        aChar = 0,
+                                        bItem = entry.item,
+                                        bBlockIndex = entry.blockIndex,
+                                        bChar = entry.item.block.text.length,
+                                        registry = latestRegistry
+                                    )
+                                    latestOnSelectionUpdated(fullSel)
+                                }
+                                latestOnSelectAllUpdated(selectAllAction)
+                                latestOnDragLoupeChanged(
+                                    true,
+                                    buildLoupeState(entry.item.block.text, rawIdx, curRoot)
+                                )
+                            }
+                        } finally {
+                            latestOnDragLoupeChanged(false, null)
+                        }
+                    }
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 12.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
+                    .background(accentColor)
+                    .border(1.5.dp, Color.White, RoundedCornerShape(topStart = 2.dp, topEnd = 12.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
+            )
+        }
+    }
+}
+
+private data class ProcessTextAppEntry(
+    val label: String,
+    val packageName: String,
+    val activityName: String
+)
+
+private fun queryProcessTextAppsLocal(context: Context): List<ProcessTextAppEntry> {
+    val pm = context.packageManager
+    val intent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+    }
+    val resolveInfos = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, 0)
+        }
+    }.getOrDefault(emptyList())
+
+    val selfPackage = context.packageName
+    return resolveInfos
+        .filter { it.activityInfo != null && it.activityInfo.packageName != selfPackage }
+        .map { info ->
+            val label = runCatching { info.loadLabel(pm).toString() }
+                .getOrDefault(info.activityInfo.packageName)
+            ProcessTextAppEntry(
+                label = label,
+                packageName = info.activityInfo.packageName,
+                activityName = info.activityInfo.name
+            )
+        }
+        .distinctBy { "${it.packageName}/${it.activityName}" }
+        .sortedBy { it.label.lowercase() }
+}
+
+private fun launchProcessTextAppLocal(
+    context: Context,
+    app: ProcessTextAppEntry,
+    text: String
+) {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return
+    val intent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_PROCESS_TEXT, trimmed)
+        putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+        setClassName(app.packageName, app.activityName)
+        if (context !is Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+    runCatching {
+        context.startActivity(intent)
+    }.onFailure {
+        Toast.makeText(context, "Unable to open ${app.label}", Toast.LENGTH_SHORT).show()
+    }
 }
 
 private data class BlockHighlightRange(
@@ -3948,9 +4564,14 @@ private fun ReflowSelectionFloatingBar(
     onAllHighlights: () -> Unit,
     onWebSearch: () -> Unit,
     onShare: () -> Unit,
+    onProcessTextApp: ((ProcessTextAppEntry) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var moreExpanded by remember { mutableStateOf(false) }
+    val processTextApps = remember(moreExpanded) {
+        if (moreExpanded && onProcessTextApp != null) queryProcessTextAppsLocal(context) else emptyList()
+    }
     val errorColor = MaterialTheme.colorScheme.error
 
     Surface(
@@ -4116,6 +4737,32 @@ private fun ReflowSelectionFloatingBar(
                                 onShare()
                             }
                         )
+                        if (processTextApps.isNotEmpty() && onProcessTextApp != null) {
+                            HorizontalDivider(color = borderColor)
+                            processTextApps.forEach { app ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = app.label,
+                                            color = contentColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            tint = contentColor
+                                        )
+                                    },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onProcessTextApp(app)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
