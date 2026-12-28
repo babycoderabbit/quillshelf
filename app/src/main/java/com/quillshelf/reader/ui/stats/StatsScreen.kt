@@ -424,7 +424,7 @@ fun StatsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
@@ -440,7 +440,9 @@ fun StatsScreen(
                                     text = "${item.progressPercent}%",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent
+                                    color = if (item.progressPercent >= 100) glassColors.secondaryTint else glassColors.primaryAccent,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                             LinearProgressIndicator(
