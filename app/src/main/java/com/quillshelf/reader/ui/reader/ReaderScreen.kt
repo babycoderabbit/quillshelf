@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.provider.Settings
@@ -1220,7 +1219,7 @@ fun ReaderScreen(
                                                     val text = selectedDocx
                                                     clearDocxSelection()
                                                     viewModel.suppressNextLeaveHint()
-                                                    launchProcessTextAppLocal(context, app, text)
+                                                    ExternalLookupHelper.launchProcessTextApp(context, app, text)
                                                 },
                                                 modifier = Modifier
                                                     .align(Alignment.TopCenter)
@@ -1610,7 +1609,7 @@ fun ReaderScreen(
                                                     clearActiveSelection()
                                                     if (text.isNotEmpty()) {
                                                         viewModel.suppressNextLeaveHint()
-                                                        launchProcessTextAppLocal(context, app, text)
+                                                        ExternalLookupHelper.launchProcessTextApp(context, app, text)
                                                     }
                                                 },
                                                 modifier = Modifier
@@ -4387,66 +4386,6 @@ private fun ReflowTeardropHandleOverlay(
     }
 }
 
-private data class ProcessTextAppEntry(
-    val label: String,
-    val packageName: String,
-    val activityName: String
-)
-
-private fun queryProcessTextAppsLocal(context: Context): List<ProcessTextAppEntry> {
-    val pm = context.packageManager
-    val intent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-    }
-    val resolveInfos = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(intent, 0)
-        }
-    }.getOrDefault(emptyList())
-
-    val selfPackage = context.packageName
-    return resolveInfos
-        .filter { it.activityInfo != null && it.activityInfo.packageName != selfPackage }
-        .map { info ->
-            val label = runCatching { info.loadLabel(pm).toString() }
-                .getOrDefault(info.activityInfo.packageName)
-            ProcessTextAppEntry(
-                label = label,
-                packageName = info.activityInfo.packageName,
-                activityName = info.activityInfo.name
-            )
-        }
-        .distinctBy { "${it.packageName}/${it.activityName}" }
-        .sortedBy { it.label.lowercase() }
-}
-
-private fun launchProcessTextAppLocal(
-    context: Context,
-    app: ProcessTextAppEntry,
-    text: String
-) {
-    val trimmed = text.trim()
-    if (trimmed.isEmpty()) return
-    val intent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_PROCESS_TEXT, trimmed)
-        putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-        setClassName(app.packageName, app.activityName)
-        if (context !is Activity) {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-    }
-    runCatching {
-        context.startActivity(intent)
-    }.onFailure {
-        Toast.makeText(context, "Unable to open ${app.label}", Toast.LENGTH_SHORT).show()
-    }
-}
-
 private data class BlockHighlightRange(
     val annotation: Annotation,
     val localStart: Int,
@@ -4564,13 +4503,13 @@ private fun ReflowSelectionFloatingBar(
     onAllHighlights: () -> Unit,
     onWebSearch: () -> Unit,
     onShare: () -> Unit,
-    onProcessTextApp: ((ProcessTextAppEntry) -> Unit)? = null,
+    onProcessTextApp: ((ExternalLookupHelper.ProcessTextApp) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var moreExpanded by remember { mutableStateOf(false) }
     val processTextApps = remember(moreExpanded) {
-        if (moreExpanded && onProcessTextApp != null) queryProcessTextAppsLocal(context) else emptyList()
+        if (moreExpanded && onProcessTextApp != null) ExternalLookupHelper.queryProcessTextApps(context) else emptyList()
     }
     val errorColor = MaterialTheme.colorScheme.error
 
