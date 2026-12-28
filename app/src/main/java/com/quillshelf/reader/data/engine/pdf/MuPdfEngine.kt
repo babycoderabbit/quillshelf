@@ -101,6 +101,9 @@ private val LETTER_SPACED_SEGMENT_REGEX = Regex(
 
 private val TABLE_DELIMITER_ROW_REGEX = Regex("""^[\s|:\-]+$""")
 private val MULTI_SPACE_SPLIT_REGEX = Regex("""\s{2,}""")
+private val WHITESPACE_RUN_REGEX = Regex("""\s+""")
+private val SPACE_BEFORE_PUNCT_REGEX = Regex("""\s+([:;,.!?])""")
+private val DIGITS_REGEX = Regex("""\d+""")
 
 private val CALLOUT_PREFIX_REGEX = Regex(
     """^\s*(?:[ℹ⚠💡📌▸★]\s*)?(Note|Tip|Warning|Caution|Important|Key Takeaway|Hint|Reminder|Did You Know\?|Checkpoint)\s*:\s*""",
@@ -137,18 +140,18 @@ internal fun joinLetterSpacedHeadings(text: String): String {
         if (spacedSegments >= 1 && (spacedSegments + singleLetterSegments) >= segments.size / 2) {
             return segments.joinToString(" ") { seg ->
                 if (LETTER_SPACED_SEGMENT_REGEX.matches(seg)) {
-                    seg.replace(Regex("""\s+"""), "")
+                    seg.replace(WHITESPACE_RUN_REGEX, "")
                 } else {
                     seg
                 }
-            }.replace(Regex("""\s+([:;,.!?])"""), "$1").trim()
+            }.replace(SPACE_BEFORE_PUNCT_REGEX, "$1").trim()
         }
     }
 
     // General path: collapse contiguous runs of >= 4 single uppercase letters separated by single spaces.
     return LETTER_SPACED_SINGLE_WORD_REGEX.replace(trimmed) { match ->
-        match.value.replace(Regex("""\s+"""), "")
-    }.replace(Regex("""\s+([:;,.!?])"""), "$1")
+        match.value.replace(WHITESPACE_RUN_REGEX, "")
+    }.replace(SPACE_BEFORE_PUNCT_REGEX, "$1")
 }
 
 internal fun isLetterSpacedHeadingCandidate(rawText: String, joinedText: String): Boolean {
@@ -188,7 +191,7 @@ internal fun cleanTocDotLeaders(text: String): List<String> {
     cleaned = TOC_DOT_LEADER_REGEX.replace(cleaned, " ")
 
     return cleaned.split('\n')
-        .map { line -> line.replace(Regex("""\s+"""), " ").trim().trim('-', '–', '—', '.') }
+        .map { line -> line.replace(WHITESPACE_RUN_REGEX, " ").trim().trim('-', '–', '—', '.') }
         .filter { line -> line.isNotEmpty() && line.any { it.isLetterOrDigit() } }
 }
 
@@ -250,7 +253,7 @@ internal fun detectSpatialTables(pages: List<ExtractedPdfPage>): List<ExtractedP
 
     fun blockText(block: ExtractedPdfBlock): String {
         return block.runs.joinToString("") { if (it.isParagraphBreak) " " else it.text }
-            .replace(Regex("""\s+"""), " ")
+            .replace(WHITESPACE_RUN_REGEX, " ")
             .trim()
     }
 
@@ -495,8 +498,8 @@ internal fun filterPageNumbersAndRunningHeaders(
     }
 
     fun normalizeMarginText(text: String): String {
-        return text.replace(Regex("""\d+"""), "#")
-            .replace(Regex("""\s+"""), " ")
+        return text.replace(DIGITS_REGEX, "#")
+            .replace(WHITESPACE_RUN_REGEX, " ")
             .trim()
             .lowercase()
     }
@@ -605,27 +608,30 @@ class MuPdfEngine @Inject constructor(
             val resolvedAuthor = metaAuthor ?: book.author
 
             val pageCount = pdfDoc.countPages()
-            val extractedPages = mutableListOf<ExtractedPdfPage>()
+            val extractedPages = ArrayList<ExtractedPdfPage>(pageCount)
 
             for (pageIndex in 0 until pageCount) {
                 if (pageIndex % 25 == 0) {
                     currentCoroutineContext().ensureActive()
                 }
                 val page = pdfDoc.loadPage(pageIndex)
-                val pageBounds = page.bounds
-                val stext = page.toStructuredText()
                 try {
-                    val pageBlocks = extractBlocksFromStructuredText(stext, pageIndex, pageBounds)
-                    extractedPages.add(
-                        ExtractedPdfPage(
-                            pageIndex = pageIndex,
-                            pageY0 = pageBounds.y0,
-                            pageHeight = (pageBounds.y1 - pageBounds.y0).coerceAtLeast(1f),
-                            blocks = pageBlocks
+                    val pageBounds = page.bounds
+                    val stext = page.toStructuredText()
+                    try {
+                        val pageBlocks = extractBlocksFromStructuredText(stext, pageIndex, pageBounds)
+                        extractedPages.add(
+                            ExtractedPdfPage(
+                                pageIndex = pageIndex,
+                                pageY0 = pageBounds.y0,
+                                pageHeight = (pageBounds.y1 - pageBounds.y0).coerceAtLeast(1f),
+                                blocks = pageBlocks
+                            )
                         )
-                    )
+                    } finally {
+                        stext.destroy()
+                    }
                 } finally {
-                    stext.destroy()
                     page.destroy()
                 }
             }

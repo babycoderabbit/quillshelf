@@ -9,48 +9,13 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
-import javax.xml.parsers.DocumentBuilderFactory
 
 object DocxHtmlRenderer {
 
-    private const val WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-    private const val REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     private const val MAX_CACHED_DOCS = 8
     internal const val MAX_ZIP_ENTRY_BYTES = 10L * 1024L * 1024L // 10 MB per ZIP entry
     internal const val MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L // 50 MB cumulative per DOCX
     private val cacheLock = Any()
-
-    private val HEX_COLOR_REGEX = Regex("^[0-9A-Fa-f]{6}$")
-    private val HEX_COLOR_3_REGEX = Regex("^[0-9A-Fa-f]{3}$")
-
-    private val WORD_HIGHLIGHT_COLORS: Map<String, String> = mapOf(
-        "yellow" to "#FFFF00",
-        "green" to "#00FF00",
-        "cyan" to "#00FFFF",
-        "magenta" to "#FF00FF",
-        "blue" to "#0000FF",
-        "red" to "#FF0000",
-        "darkblue" to "#000080",
-        "darkcyan" to "#008080",
-        "darkgreen" to "#008000",
-        "darkmagenta" to "#800080",
-        "darkred" to "#800000",
-        "darkyellow" to "#808000",
-        "darkgray" to "#808080",
-        "lightgray" to "#C0C0C0",
-        "black" to "#000000",
-        "white" to "#FFFFFF"
-    )
-
-    private data class BorderDef(
-        val style: String = "solid",
-        val widthPt: Float = 0.75f,
-        val colorHex: String = "#999999",
-        val cssWidth: String? = null
-    ) {
-        val isNone: Boolean get() = style == "none"
-        fun toCss(): String = if (isNone) "none" else "${cssWidth ?: formatPt(widthPt)} $style $colorHex"
-    }
 
     private data class RunProps(
         val colorHex: String? = null,
@@ -143,24 +108,6 @@ object DocxHtmlRenderer {
         val target: String,
         val isExternal: Boolean
     )
-
-    private data class TableBorders(
-        val top: BorderDef? = null,
-        val bottom: BorderDef? = null,
-        val left: BorderDef? = null,
-        val right: BorderDef? = null,
-        val insideH: BorderDef? = null,
-        val insideV: BorderDef? = null
-    ) {
-        fun mergeOver(base: TableBorders): TableBorders = TableBorders(
-            top = top ?: base.top,
-            bottom = bottom ?: base.bottom,
-            left = left ?: base.left,
-            right = right ?: base.right,
-            insideH = insideH ?: base.insideH,
-            insideV = insideV ?: base.insideV
-        )
-    }
 
     private data class ResolvedTableStyle(
         val borders: TableBorders = TableBorders(),
@@ -279,6 +226,11 @@ object DocxHtmlRenderer {
             var entry = zip.nextEntry
             while (entry != null) {
                 val rawName = entry.name.replace('\\', '/')
+                if (rawName.split('/').any { it == ".." }) {
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                    continue
+                }
                 if (!entry.isDirectory) {
                     val remaining = (MAX_ZIP_TOTAL_BYTES - totalExtractedBytes).coerceAtLeast(0L)
                     when {
@@ -1097,34 +1049,6 @@ object DocxHtmlRenderer {
         )
     }
 
-    private fun parseTableBorders(bordersEl: Element): TableBorders = TableBorders(
-        top = bordersEl.firstChildElement("top")?.let { parseBorder(it) },
-        bottom = bordersEl.firstChildElement("bottom")?.let { parseBorder(it) },
-        left = bordersEl.firstChildElement("left")?.let { parseBorder(it) }
-            ?: bordersEl.firstChildElement("start")?.let { parseBorder(it) },
-        right = bordersEl.firstChildElement("right")?.let { parseBorder(it) }
-            ?: bordersEl.firstChildElement("end")?.let { parseBorder(it) },
-        insideH = bordersEl.firstChildElement("insideH")?.let { parseBorder(it) },
-        insideV = bordersEl.firstChildElement("insideV")?.let { parseBorder(it) }
-    )
-
-    private fun parseBorder(el: Element): BorderDef? {
-        val rawVal = el.getWordAttr("val")?.lowercase() ?: return null
-        if (rawVal == "none" || rawVal == "nil") {
-            return BorderDef(style = "none", widthPt = 0f, colorHex = "#000000")
-        }
-        val cssStyle = when {
-            rawVal.contains("dashed") || rawVal.contains("dash") -> "dashed"
-            rawVal.contains("dotted") || rawVal.contains("dot") -> "dotted"
-            rawVal == "double" -> "double"
-            else -> "solid"
-        }
-        val szEighths = el.getWordAttr("sz")?.toFloatOrNull() ?: 6f
-        val widthPt = (szEighths / 8f).coerceIn(0.5f, 6f)
-        val colorHex = normalizeHexColor(el.getWordAttr("color")) ?: "#666666"
-        return BorderDef(style = cssStyle, widthPt = widthPt, colorHex = colorHex)
-    }
-
     private fun resolveSafeHref(
         relId: String?,
         anchor: String?,
@@ -1139,41 +1063,6 @@ object DocxHtmlRenderer {
         } else {
             null
         }
-    }
-
-    private fun normalizeHexColor(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
-        val cleaned = raw.trim().removePrefix("#")
-        if (cleaned.equals("auto", ignoreCase = true) || cleaned.equals("none", ignoreCase = true)) {
-            return null
-        }
-        return when {
-            HEX_COLOR_REGEX.matches(cleaned) -> "#${cleaned.uppercase()}"
-            HEX_COLOR_3_REGEX.matches(cleaned) -> {
-                val r = cleaned[0]
-                val g = cleaned[1]
-                val b = cleaned[2]
-                "#${r}${r}${g}${g}${b}${b}".uppercase()
-            }
-            else -> null
-        }
-    }
-
-    private fun sanitizeMediaFileName(rawName: String): String? {
-        val base = rawName.trim()
-        if (base.isEmpty() || base.contains("..")) return null
-        val sanitized = base.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        if (sanitized.isEmpty() || sanitized == "." || sanitized == "..") return null
-        return "media_$sanitized"
-    }
-
-    private fun twipsToPt(raw: String?): Float? {
-        val valNum = raw?.toFloatOrNull() ?: return null
-        return valNum / 20f
-    }
-
-    private fun formatPt(value: Float): String {
-        return "%.1fpt".format(java.util.Locale.US, value)
     }
 
     private fun formatListNumber(n: Int, fmt: String): String = when (fmt) {
@@ -1416,75 +1305,4 @@ $bodyHtml
 </script>
 </body>
 </html>"""
-
-    private fun isToggleEnabled(el: Element): Boolean {
-        val value = el.getWordAttr("val") ?: return true
-        return value != "0" && !value.equals("false", ignoreCase = true)
-    }
-
-    private fun Element.firstChildElement(localName: String): Element? {
-        val children = childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i)
-            if (child.nodeType == Node.ELEMENT_NODE) {
-                val el = child as Element
-                if (el.localNameOrTag() == localName) return el
-            }
-        }
-        return null
-    }
-
-    private fun Element.lastChildElement(localName: String): Element? {
-        val children = childNodes
-        for (i in children.length - 1 downTo 0) {
-            val child = children.item(i)
-            if (child.nodeType == Node.ELEMENT_NODE) {
-                val el = child as Element
-                if (el.localNameOrTag() == localName) return el
-            }
-        }
-        return null
-    }
-
-    private fun Element.getWordAttr(name: String): String? {
-        val nsAttr = getAttributeNS(WORD_NS, name)
-        if (nsAttr.isNotEmpty()) return nsAttr
-        val prefixed = getAttribute("w:$name")
-        if (prefixed.isNotEmpty()) return prefixed
-        val plain = getAttribute(name)
-        return plain.ifEmpty { null }
-    }
-
-    private fun Element.getRelAttr(name: String): String? {
-        val nsAttr = getAttributeNS(REL_NS, name)
-        if (nsAttr.isNotEmpty()) return nsAttr
-        val prefixed = getAttribute("r:$name")
-        if (prefixed.isNotEmpty()) return prefixed
-        val plain = getAttribute(name)
-        return plain.ifEmpty { null }
-    }
-
-    private fun Element.localNameOrTag(): String = localName ?: tagName.substringAfter(':')
-
-    private fun escapeHtml(text: String): String {
-        val sb = StringBuilder(text.length)
-        for (ch in text) {
-            when (ch) {
-                '&' -> sb.append("&amp;")
-                '<' -> sb.append("&lt;")
-                '>' -> sb.append("&gt;")
-                '"' -> sb.append("&quot;")
-                '\'' -> sb.append("&#39;")
-                else -> if (ch == '\n' || ch == '\t' || !ch.isISOControl()) sb.append(ch)
-            }
-        }
-        return sb.toString()
-    }
-
-    private fun escapeAttr(text: String): String = escapeHtml(text)
-
-    private fun newXmlBuilder() = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = true
-        runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-    }.newDocumentBuilder()
 }
