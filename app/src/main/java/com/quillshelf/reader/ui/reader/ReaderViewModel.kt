@@ -167,8 +167,9 @@ class ReaderViewModel @Inject constructor(
                     flattened.indexOfLast { it.block.startOffset <= savedOffset }.coerceAtLeast(0)
                 }
                 val savedFraction = when {
+                    doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF && doc.pdfPageCount > 0 ->
+                        ChapterProgressHelper.computePageProgressFraction(initialPdfPage, doc.pdfPageCount)
                     savedPct > 0f -> savedPct.coerceIn(0f, 1f)
-                    isScannedPdf -> ChapterProgressHelper.computePageProgressFraction(initialPdfPage, doc.pdfPageCount)
                     else -> doc.offsetToPercentage(savedOffset).coerceIn(0f, 1f)
                 }
                 val pct = (savedFraction * 100f).roundToInt().coerceIn(0, 100)
@@ -328,6 +329,11 @@ class ReaderViewModel @Inject constructor(
         val effectivePageIndex = (pageIndex ?: firstVisibleIndex).coerceIn(0, effectiveTotalPages - 1)
         val exactFraction = if (isAtBottom) {
             1f
+        } else if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF && doc.pdfPageCount > 0) {
+            ChapterProgressHelper.computePageProgressFraction(
+                (matchedPdfPage ?: state.currentPdfPageIndex).coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0)),
+                doc.pdfPageCount
+            )
         } else {
             ChapterProgressHelper.computePageProgressFraction(effectivePageIndex, effectiveTotalPages)
         }
@@ -412,7 +418,7 @@ class ReaderViewModel @Inject constructor(
                     isTocVisible = false
                 )
             }
-            updateOffsetState(doc, chapter.startOffset)
+            updateOffsetState(doc, chapter.startOffset, pdfPageIndex = targetPdfPage)
             applicationScope.launch {
                 documentRepository.updateReadingPosition(
                     bookId = bookId,
@@ -422,20 +428,24 @@ class ReaderViewModel @Inject constructor(
                 )
             }
         } else {
+            val targetPdfPage = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF) {
+                chapter.blocks.firstNotNullOfOrNull { it.pdfPageIndex }
+            } else {
+                null
+            }
             currentVisibleStartOffset = chapter.startOffset
             currentVisibleEndOffset = chapter.startOffset
-            updateOffsetState(doc, chapter.startOffset)
+            if (targetPdfPage != null) {
+                _uiState.update { it.copy(currentPdfPageIndex = targetPdfPage) }
+            }
+            updateOffsetState(doc, chapter.startOffset, pdfPageIndex = targetPdfPage)
             _uiState.update { it.copy(isTocVisible = false) }
             applicationScope.launch {
                 documentRepository.updateReadingPosition(
                     bookId = bookId,
                     characterOffset = chapter.startOffset,
                     totalCharacterCount = doc.totalCharacterCount,
-                    pdfPageIndex = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF) {
-                        chapter.blocks.firstNotNullOfOrNull { it.pdfPageIndex }
-                    } else {
-                        null
-                    }
+                    pdfPageIndex = targetPdfPage
                 )
             }
         }
@@ -470,8 +480,14 @@ class ReaderViewModel @Inject constructor(
         return result
     }
 
-    private fun updateOffsetState(doc: Document, offset: Long) {
-        val fraction = doc.offsetToPercentage(offset).coerceIn(0f, 1f)
+    private fun updateOffsetState(doc: Document, offset: Long, pdfPageIndex: Int? = null) {
+        val fraction = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF && doc.pdfPageCount > 0) {
+            val safePage = (pdfPageIndex ?: _uiState.value.currentPdfPageIndex)
+                .coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+            ChapterProgressHelper.computePageProgressFraction(safePage, doc.pdfPageCount)
+        } else {
+            doc.offsetToPercentage(offset).coerceIn(0f, 1f)
+        }
         val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
         val chapterTitle = doc.chapterAtOffset(offset)?.title ?: doc.title
         _uiState.update { state ->
@@ -571,13 +587,6 @@ class ReaderViewModel @Inject constructor(
                 )
             }
         }
-        val exactFraction = if (isLastPage) {
-            1f
-        } else {
-            ChapterProgressHelper.computePageProgressFraction(clampedPage, safeTotal)
-        }
-        val pct = (exactFraction * 100f).roundToInt().coerceIn(0, 100)
-        val chapterTitle = doc.chapterAtOffset(effectiveOffset)?.title ?: doc.title
         val matchedPdfPage = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF && doc.pdfPageCount > 0) {
             state.flattenedBlocks
                 .lastOrNull { it.block.startOffset <= effectiveOffset && it.block.pdfPageIndex != null }
@@ -586,6 +595,18 @@ class ReaderViewModel @Inject constructor(
         } else {
             null
         }
+        val exactFraction = if (isLastPage) {
+            1f
+        } else if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF && doc.pdfPageCount > 0) {
+            ChapterProgressHelper.computePageProgressFraction(
+                (matchedPdfPage ?: state.currentPdfPageIndex).coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0)),
+                doc.pdfPageCount
+            )
+        } else {
+            ChapterProgressHelper.computePageProgressFraction(clampedPage, safeTotal)
+        }
+        val pct = (exactFraction * 100f).roundToInt().coerceIn(0, 100)
+        val chapterTitle = doc.chapterAtOffset(effectiveOffset)?.title ?: doc.title
         _uiState.update {
             it.copy(
                 currentOffset = effectiveOffset,
@@ -740,7 +761,7 @@ class ReaderViewModel @Inject constructor(
                     .firstOrNull { (it.block.pdfPageIndex ?: -1) >= safePdfPage }
                     ?.block?.startOffset
                 val targetOffset = exactBlockOffset ?: state.currentOffset
-                val targetFraction = doc.offsetToPercentage(targetOffset).coerceIn(0f, 1f)
+                val targetFraction = ChapterProgressHelper.computePageProgressFraction(safePdfPage, doc.pdfPageCount)
                 _uiState.update {
                     it.copy(
                         currentPdfPageIndex = safePdfPage,
@@ -932,11 +953,16 @@ class ReaderViewModel @Inject constructor(
 
     fun setFontFamily(family: ReaderFontFamily) = setBookFontFamily(family)
 
-    fun onRequestHighlight(item: ReaderBlockItem, initialText: String? = null) {
+    fun onRequestHighlight(
+        item: ReaderBlockItem,
+        initialText: String? = null,
+        explicitPosition: String? = null
+    ) {
         _uiState.update {
             it.copy(
                 selectedBlockForHighlight = item,
-                highlightInitialText = initialText?.trim()?.ifEmpty { null }
+                highlightInitialText = initialText?.trim()?.ifEmpty { null },
+                highlightExplicitPosition = explicitPosition
             )
         }
     }
@@ -945,7 +971,8 @@ class ReaderViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 selectedBlockForHighlight = null,
-                highlightInitialText = null
+                highlightInitialText = null,
+                highlightExplicitPosition = null
             )
         }
     }
@@ -956,7 +983,8 @@ class ReaderViewModel @Inject constructor(
         note: String?,
         color: AnnotationColor,
         isOriginalPdf: Boolean = false,
-        pdfPageIndex: Int? = null
+        pdfPageIndex: Int? = null,
+        explicitPosition: String? = null
     ) {
         val trimmedText = highlightedText.trim()
         if (trimmedText.isEmpty()) {
@@ -967,21 +995,26 @@ class ReaderViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 selectedBlockForHighlight = null,
-                highlightInitialText = null
+                highlightInitialText = null,
+                highlightExplicitPosition = null
             )
         }
 
         viewModelScope.launch {
             val chapter = chapterRepository.getChapterByBookAndOrder(bookId, item.chapterIndex)
-            val resolvedPosition = if (isOriginalPdf) {
-                val targetPage = pdfPageIndex ?: item.block.pdfPageIndex ?: _uiState.value.currentPdfPageIndex
-                "pdf_page:$targetPage"
-            } else {
-                val blockStart = item.block.startOffset
-                val idxInBlock = item.block.text.indexOf(trimmedText).coerceAtLeast(0)
-                val startPos = blockStart + idxInBlock
-                val endPos = startPos + trimmedText.length
-                "$startPos:$endPos"
+            val resolvedPosition = when {
+                !explicitPosition.isNullOrBlank() -> explicitPosition
+                isOriginalPdf -> {
+                    val targetPage = pdfPageIndex ?: item.block.pdfPageIndex ?: _uiState.value.currentPdfPageIndex
+                    "pdf_page:$targetPage"
+                }
+                else -> {
+                    val blockStart = item.block.startOffset
+                    val idxInBlock = item.block.text.indexOf(trimmedText).coerceAtLeast(0)
+                    val startPos = blockStart + idxInBlock
+                    val endPos = startPos + trimmedText.length
+                    "$startPos:$endPos"
+                }
             }
 
             annotationRepository.saveAnnotation(
@@ -1126,6 +1159,68 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun saveMultiBlockHighlight(
+        startItem: ReaderBlockItem,
+        startCharIndex: Int,
+        endItem: ReaderBlockItem,
+        endCharIndex: Int,
+        combinedText: String,
+        color: AnnotationColor = AnnotationColor.YELLOW,
+        note: String? = null
+    ) {
+        if (startItem.id == endItem.id) {
+            saveExactHighlight(
+                item = startItem,
+                startCharIndex = startCharIndex,
+                endCharIndex = endCharIndex,
+                color = color,
+                note = note
+            )
+            return
+        }
+        val trimmedText = combinedText.trim()
+        if (trimmedText.isEmpty()) return
+
+        val sText = startItem.block.text
+        val eText = endItem.block.text
+        val safeStart = startCharIndex.coerceIn(0, sText.length)
+        val safeEnd = endCharIndex.coerceIn(0, eText.length)
+        val startPos = startItem.block.startOffset + safeStart
+        val endPos = endItem.block.startOffset + safeEnd
+        if (endPos <= startPos) return
+
+        val exactPos = "$startPos:$endPos"
+        val trimmedNote = note?.trim()?.ifEmpty { null }
+
+        val existing = bookAnnotations.firstOrNull {
+            !it.position.startsWith("bookmark:") && it.position == exactPos
+        }
+        if (existing != null) {
+            updateAnnotation(
+                annotation = existing,
+                highlightedText = trimmedText,
+                note = trimmedNote ?: existing.note,
+                color = color
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            val chapter = chapterRepository.getChapterByBookAndOrder(bookId, startItem.chapterIndex)
+            annotationRepository.saveAnnotation(
+                Annotation(
+                    bookId = bookId,
+                    chapterId = chapter?.id,
+                    highlightedText = trimmedText,
+                    note = trimmedNote,
+                    position = exactPos,
+                    color = color,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
     fun updateAnnotation(
         annotation: Annotation,
         highlightedText: String,
@@ -1231,7 +1326,14 @@ class ReaderViewModel @Inject constructor(
                 } else {
                     doc.totalCharacterCount
                 }
-                val persistFraction = state.progressFraction.coerceIn(0f, 1f)
+                val persistFraction = if (isPdf && doc.pdfPageCount > 0) {
+                    ChapterProgressHelper.computePageProgressFraction(
+                        state.currentPdfPageIndex.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0)),
+                        doc.pdfPageCount
+                    )
+                } else {
+                    state.progressFraction.coerceIn(0f, 1f)
+                }
                 val effectiveTotalPages = if (isPdf) doc.pdfPageCount else state.totalPages
                 persistReadingProgress(
                     characterOffset = persistOffset,
@@ -1271,7 +1373,14 @@ class ReaderViewModel @Inject constructor(
         } else {
             doc.totalCharacterCount
         }
-        val persistFraction = state.progressFraction.coerceIn(0f, 1f)
+        val persistFraction = if (isPdf && doc.pdfPageCount > 0) {
+            ChapterProgressHelper.computePageProgressFraction(
+                state.currentPdfPageIndex.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0)),
+                doc.pdfPageCount
+            )
+        } else {
+            state.progressFraction.coerceIn(0f, 1f)
+        }
         val effectiveTotalPages = if (isPdf) doc.pdfPageCount else state.totalPages
         applicationScope.launch {
             persistReadingProgress(

@@ -46,6 +46,7 @@ data class ReaderUiState(
     val annotations: List<Annotation> = emptyList(),
     val selectedBlockForHighlight: ReaderBlockItem? = null,
     val highlightInitialText: String? = null,
+    val highlightExplicitPosition: String? = null,
     val jumpReturnPage: Int? = null,
     val jumpReturnOffset: Long? = null,
     val jumpReturnIsPdf: Boolean = false
