@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -36,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,15 +64,22 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.quillshelf.reader.data.engine.pdf.PdfBitmapRenderer
 import com.quillshelf.reader.data.engine.pdf.PdfPageLink
@@ -133,7 +143,10 @@ fun PdfPageViewer(
     var isDraggingHandle by remember { mutableStateOf(false) }
     var selectionTopInRoot by remember { mutableStateOf<Float?>(null) }
     var selectionBottomInRoot by remember { mutableStateOf<Float?>(null) }
-    var rootTopInRoot by remember { mutableFloatStateOf(0f) }
+    var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var selectionBarHeightPx by remember { mutableIntStateOf(0) }
+    var loupePreview by remember { mutableStateOf<PdfLoupePreview?>(null) }
+    var loupeBubbleSize by remember { mutableStateOf(IntSize.Zero) }
     var lastLongPressMs by remember { mutableLongStateOf(0L) }
 
     val clearSelection: () -> Unit = {
@@ -143,6 +156,7 @@ fun PdfPageViewer(
         selectionTopInRoot = null
         selectionBottomInRoot = null
         isDraggingHandle = false
+        loupePreview = null
     }
 
     val clampPan: (Offset, Float) -> Offset = { offset, scale ->
@@ -162,7 +176,7 @@ fun PdfPageViewer(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
-                rootTopInRoot = coords.positionInRoot().y
+                rootOriginInRoot = coords.positionInRoot()
             }
     ) {
     when (pageFlipStyle) {
@@ -315,7 +329,11 @@ fun PdfPageViewer(
                                 selectedWordRange = range
                                 selectedWordsText = text
                             },
-                            onDraggingHandleChanged = { isDraggingHandle = it },
+                            onDraggingHandleChanged = { dragging ->
+                                isDraggingHandle = dragging
+                                if (!dragging) loupePreview = null
+                            },
+                            onLoupePreviewChanged = { loupePreview = it },
                             onSelectionTopInRoot = { topY -> selectionTopInRoot = topY },
                             onSelectionBottomInRoot = { bottomY -> selectionBottomInRoot = bottomY },
                             onLinkClick = { link ->
@@ -566,7 +584,11 @@ fun PdfPageViewer(
                                     selectedWordRange = range
                                     selectedWordsText = text
                                 },
-                                onDraggingHandleChanged = { isDraggingHandle = it },
+                                onDraggingHandleChanged = { dragging ->
+                                    isDraggingHandle = dragging
+                                    if (!dragging) loupePreview = null
+                                },
+                                onLoupePreviewChanged = { loupePreview = it },
                                 onSelectionTopInRoot = { topY -> selectionTopInRoot = topY },
                                 onSelectionBottomInRoot = { bottomY -> selectionBottomInRoot = bottomY },
                                 onLinkClick = { link ->
@@ -606,19 +628,83 @@ fun PdfPageViewer(
         }
     }
 
-    if (selectedWordsText.isNotBlank()) {
-        val barHeightPx = with(density) { 58.dp.toPx() }
-        val gapPx = with(density) { 14.dp.toPx() }
+    val activeLoupe = loupePreview
+    if (isDraggingHandle && activeLoupe != null && activeLoupe.targetWord.isNotBlank()) {
+        val bubbleW = if (loupeBubbleSize.width > 0) loupeBubbleSize.width.toFloat() else with(density) { 180.dp.toPx() }
+        val bubbleH = if (loupeBubbleSize.height > 0) loupeBubbleSize.height.toFloat() else with(density) { 46.dp.toPx() }
+        val sideMarginPx = with(density) { 12.dp.toPx() }
+        val loupeLiftPx = with(density) { 58.dp.toPx() }
+        val minLoupeTopPx = with(density) { 16.dp.toPx() }
+        val localAnchorX = activeLoupe.anchorInRoot.x - rootOriginInRoot.x
+        val localAnchorY = activeLoupe.anchorInRoot.y - rootOriginInRoot.y
+        val maxX = (viewportSize.width.toFloat() - bubbleW - sideMarginPx).coerceAtLeast(sideMarginPx)
+        val loupeX = (localAnchorX - bubbleW * 0.5f).coerceIn(sideMarginPx, maxX)
+        val loupeY = (localAnchorY - bubbleH - loupeLiftPx).coerceAtLeast(minLoupeTopPx)
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset { IntOffset(loupeX.roundToInt(), loupeY.roundToInt()) }
+                .widthIn(max = 280.dp)
+                .onSizeChanged { loupeBubbleSize = it }
+                .zIndex(5f),
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFFFFFFF),
+            border = BorderStroke(1.dp, Color(0x26000000)),
+            shadowElevation = 10.dp
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    if (activeLoupe.beforeContext.isNotEmpty()) {
+                        withStyle(SpanStyle(color = Color(0xFF4B5563))) {
+                            append(activeLoupe.beforeContext)
+                            append(" ")
+                        }
+                    }
+                    withStyle(
+                        SpanStyle(
+                            color = Color(0xFF1D4ED8),
+                            fontWeight = FontWeight.Bold,
+                            background = Color(0x263B82F6)
+                        )
+                    ) {
+                        append(activeLoupe.targetWord)
+                    }
+                    if (activeLoupe.afterContext.isNotEmpty()) {
+                        withStyle(SpanStyle(color = Color(0xFF4B5563))) {
+                            append(" ")
+                            append(activeLoupe.afterContext)
+                        }
+                    }
+                },
+                fontSize = 18.sp,
+                lineHeight = 22.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+            )
+        }
+    }
+
+    if (!isDraggingHandle && selectedWordsText.isNotBlank()) {
+        val barHeightPx = if (selectionBarHeightPx > 0) {
+            selectionBarHeightPx.toFloat()
+        } else {
+            with(density) { 104.dp.toPx() }
+        }
+        val aboveGapPx = with(density) { 24.dp.toPx() }
+        val belowGapPx = with(density) { 34.dp.toPx() }
         val minTopPx = with(density) { 56.dp.toPx() }
+        val rootTopInRoot = rootOriginInRoot.y
         val localTop = (selectionTopInRoot ?: (rootTopInRoot + 180f)) - rootTopInRoot
         val localBottom = (selectionBottomInRoot ?: (localTop + 30f)) - rootTopInRoot
-        val maxBottom = (viewportSize.height.toFloat() - barHeightPx - gapPx).coerceAtLeast(minTopPx)
-        val anchorY = if (localTop - barHeightPx - gapPx >= minTopPx) {
-            localTop - barHeightPx - gapPx
+        val maxBottom = (viewportSize.height.toFloat() - barHeightPx - aboveGapPx).coerceAtLeast(minTopPx)
+        val anchorY = if (localTop - barHeightPx - aboveGapPx >= minTopPx) {
+            localTop - barHeightPx - aboveGapPx
         } else {
-            (localBottom + gapPx).coerceIn(minTopPx, maxBottom)
+            (localBottom + belowGapPx).coerceIn(minTopPx, maxBottom)
         }
         TextSelectionActionBar(
+            selectedText = selectedWordsText,
             onHighlight = {
                 val text = selectedWordsText
                 clearSelection()
@@ -666,11 +752,49 @@ fun PdfPageViewer(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset { IntOffset(0, anchorY.roundToInt()) }
+                .onSizeChanged { size ->
+                    if (size.height > 0 && size.height != selectionBarHeightPx) {
+                        selectionBarHeightPx = size.height
+                    }
+                }
                 .padding(horizontal = 12.dp)
                 .zIndex(4f)
         )
     }
     }
+}
+
+private data class PdfLoupePreview(
+    val beforeContext: String,
+    val targetWord: String,
+    val afterContext: String,
+    val anchorInRoot: Offset
+)
+
+private fun buildPdfLoupePreview(
+    words: List<PdfPageWord>,
+    wordIndex: Int,
+    anchorInRoot: Offset
+): PdfLoupePreview {
+    val safeIdx = wordIndex.coerceIn(0, words.lastIndex)
+    val beforeStart = (safeIdx - 2).coerceAtLeast(0)
+    val afterEnd = (safeIdx + 2).coerceAtMost(words.lastIndex)
+    val before = if (beforeStart < safeIdx) {
+        words.subList(beforeStart, safeIdx).joinToString(" ") { it.text }
+    } else {
+        ""
+    }
+    val after = if (safeIdx < afterEnd) {
+        words.subList(safeIdx + 1, afterEnd + 1).joinToString(" ") { it.text }
+    } else {
+        ""
+    }
+    return PdfLoupePreview(
+        beforeContext = before,
+        targetWord = words[safeIdx].text,
+        afterContext = after,
+        anchorInRoot = anchorInRoot
+    )
 }
 
 private val NON_ALNUM_REGEX = Regex("[^a-z0-9]")
@@ -719,6 +843,7 @@ private fun PdfRenderedPageItem(
     selectedWordRange: IntRange?,
     onSelectWords: (IntRange, String) -> Unit,
     onDraggingHandleChanged: (Boolean) -> Unit,
+    onLoupePreviewChanged: (PdfLoupePreview?) -> Unit,
     onSelectionTopInRoot: (Float) -> Unit,
     onSelectionBottomInRoot: (Float) -> Unit,
     onLinkClick: (PdfPageLink) -> Unit,
@@ -796,9 +921,11 @@ private fun PdfRenderedPageItem(
             val aspect = currentBitmap.height.toFloat() / currentBitmap.width.coerceAtLeast(1).toFloat()
             val pageWidthPx = with(density) { maxWidth.toPx() }
             val pageHeightPx = pageWidthPx * aspect
+            var pageLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { pageLayoutCoords = it }
                     .pointerInput(pageIndex, pageWords, pageWidthPx, pageHeightPx) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -902,6 +1029,7 @@ private fun PdfRenderedPageItem(
                     val currentRangeState by rememberUpdatedState(selectedWordRange)
                     val currentOnSelectWords by rememberUpdatedState(onSelectWords)
                     val currentOnDraggingChanged by rememberUpdatedState(onDraggingHandleChanged)
+                    val currentOnLoupeChanged by rememberUpdatedState(onLoupePreviewChanged)
 
                     for (idx in safeStart..safeEnd) {
                         val w = pageWords[idx]
@@ -949,14 +1077,25 @@ private fun PdfRenderedPageItem(
                                     onDragStart = {
                                         currentOnDraggingChanged(true)
                                         val r = currentRangeState
-                                        val sw = pageWords[r.first.coerceIn(0, pageWords.lastIndex)]
+                                        val startIdx = r.first.coerceIn(0, pageWords.lastIndex)
+                                        val sw = pageWords[startIdx]
                                         dragPos = Offset(
                                             sw.leftFrac * pageWidthPx,
                                             (sw.topFrac + sw.bottomFrac) * 0.5f * pageHeightPx
                                         )
+                                        val anchor = pageLayoutCoords?.takeIf { it.isAttached }?.localToRoot(dragPos)
+                                        if (anchor != null) {
+                                            currentOnLoupeChanged(buildPdfLoupePreview(pageWords, startIdx, anchor))
+                                        }
                                     },
-                                    onDragEnd = { currentOnDraggingChanged(false) },
-                                    onDragCancel = { currentOnDraggingChanged(false) },
+                                    onDragEnd = {
+                                        currentOnLoupeChanged(null)
+                                        currentOnDraggingChanged(false)
+                                    },
+                                    onDragCancel = {
+                                        currentOnLoupeChanged(null)
+                                        currentOnDraggingChanged(false)
+                                    },
                                     onDrag = { change, dragAmount ->
                                         change.consume()
                                         dragPos += dragAmount
@@ -970,6 +1109,10 @@ private fun PdfRenderedPageItem(
                                         val newRange = newStart..curEnd
                                         val text = pageWords.subList(newRange.first, newRange.last + 1).joinToString(" ") { it.text }
                                         currentOnSelectWords(newRange, text)
+                                        val anchor = pageLayoutCoords?.takeIf { it.isAttached }?.localToRoot(dragPos)
+                                        if (anchor != null) {
+                                            currentOnLoupeChanged(buildPdfLoupePreview(pageWords, newStart, anchor))
+                                        }
                                     }
                                 )
                             },
@@ -996,14 +1139,25 @@ private fun PdfRenderedPageItem(
                                     onDragStart = {
                                         currentOnDraggingChanged(true)
                                         val r = currentRangeState
-                                        val ew = pageWords[r.last.coerceIn(0, pageWords.lastIndex)]
+                                        val endIdx = r.last.coerceIn(0, pageWords.lastIndex)
+                                        val ew = pageWords[endIdx]
                                         dragPos = Offset(
                                             ew.rightFrac * pageWidthPx,
                                             (ew.topFrac + ew.bottomFrac) * 0.5f * pageHeightPx
                                         )
+                                        val anchor = pageLayoutCoords?.takeIf { it.isAttached }?.localToRoot(dragPos)
+                                        if (anchor != null) {
+                                            currentOnLoupeChanged(buildPdfLoupePreview(pageWords, endIdx, anchor))
+                                        }
                                     },
-                                    onDragEnd = { currentOnDraggingChanged(false) },
-                                    onDragCancel = { currentOnDraggingChanged(false) },
+                                    onDragEnd = {
+                                        currentOnLoupeChanged(null)
+                                        currentOnDraggingChanged(false)
+                                    },
+                                    onDragCancel = {
+                                        currentOnLoupeChanged(null)
+                                        currentOnDraggingChanged(false)
+                                    },
                                     onDrag = { change, dragAmount ->
                                         change.consume()
                                         dragPos += dragAmount
@@ -1017,6 +1171,10 @@ private fun PdfRenderedPageItem(
                                         val newRange = curStart..newEnd
                                         val text = pageWords.subList(newRange.first, newRange.last + 1).joinToString(" ") { it.text }
                                         currentOnSelectWords(newRange, text)
+                                        val anchor = pageLayoutCoords?.takeIf { it.isAttached }?.localToRoot(dragPos)
+                                        if (anchor != null) {
+                                            currentOnLoupeChanged(buildPdfLoupePreview(pageWords, newEnd, anchor))
+                                        }
                                     }
                                 )
                             },

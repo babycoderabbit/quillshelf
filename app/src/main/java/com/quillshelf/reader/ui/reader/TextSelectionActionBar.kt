@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -77,11 +79,13 @@ fun TextSelectionActionBar(
     onSelectAll: (() -> Unit)? = null,
     onAllHighlights: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
+    selectedText: String = "",
     surfaceColor: Color? = null,
     borderColor: Color? = null,
     contentColor: Color? = null,
     secondaryContentColor: Color? = null
 ) {
+    val context = LocalContext.current
     val glassColors = LocalGlassColors.current
     val resolvedSurface = surfaceColor ?: if (glassColors.isDark) Color(0xFF1A1C20) else Color(0xFFF3F4F8)
     val isDarkSurface = resolvedSurface.luminance() < 0.5f
@@ -89,6 +93,9 @@ fun TextSelectionActionBar(
     val resolvedSecondary = secondaryContentColor ?: resolvedText.copy(alpha = 0.78f)
     val resolvedBorder = borderColor ?: resolvedText.copy(alpha = 0.16f)
     var moreExpanded by remember { mutableStateOf(false) }
+    val processTextApps = remember(context, moreExpanded) {
+        if (moreExpanded) ExternalLookupHelper.queryProcessTextApps(context) else emptyList()
+    }
 
     Surface(
         modifier = modifier.widthIn(max = 380.dp),
@@ -241,6 +248,23 @@ fun TextSelectionActionBar(
                                     onShare()
                                 }
                             )
+                        }
+                        if (processTextApps.isNotEmpty() && selectedText.isNotBlank()) {
+                            HorizontalDivider(color = resolvedBorder)
+                            processTextApps.forEach { app ->
+                                DropdownMenuItem(
+                                    text = { Text(app.label, color = resolvedText) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.OpenInNew, null, tint = resolvedText)
+                                    },
+                                    onClick = {
+                                        val textToSend = selectedText
+                                        moreExpanded = false
+                                        onDismiss()
+                                        ExternalLookupHelper.launchProcessTextApp(context, app, textToSend)
+                                    }
+                                )
+                            }
                         }
                         DropdownMenuItem(
                             text = { Text("Done", color = resolvedText) },
