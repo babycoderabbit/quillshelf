@@ -313,77 +313,80 @@ object PdfBitmapRenderer {
                 val pdfDoc = getOrOpenFitzDocLocked(context, filePath) ?: return@runCatching emptyList()
                 if (pageIndex >= pdfDoc.countPages()) return@runCatching emptyList()
                 val page = pdfDoc.loadPage(pageIndex)
-                val stext = page.toStructuredText()
                 try {
-                    val pageBounds = page.bounds
-                    val pageWidth = (pageBounds.x1 - pageBounds.x0).coerceAtLeast(1f)
-                    val pageHeight = (pageBounds.y1 - pageBounds.y0).coerceAtLeast(1f)
-                    val words = mutableListOf<PdfPageWord>()
-                    stext.walk(object : StructuredTextWalker {
-                        private val wordBuilder = StringBuilder()
-                        private var minX = Float.MAX_VALUE
-                        private var minY = Float.MAX_VALUE
-                        private var maxX = -Float.MAX_VALUE
-                        private var maxY = -Float.MAX_VALUE
+                    val stext = page.toStructuredText()
+                    try {
+                        val pageBounds = page.bounds
+                        val pageWidth = (pageBounds.x1 - pageBounds.x0).coerceAtLeast(1f)
+                        val pageHeight = (pageBounds.y1 - pageBounds.y0).coerceAtLeast(1f)
+                        val words = mutableListOf<PdfPageWord>()
+                        stext.walk(object : StructuredTextWalker {
+                            private val wordBuilder = StringBuilder()
+                            private var minX = Float.MAX_VALUE
+                            private var minY = Float.MAX_VALUE
+                            private var maxX = -Float.MAX_VALUE
+                            private var maxY = -Float.MAX_VALUE
 
-                        private fun flushWord() {
-                            if (wordBuilder.isNotEmpty() && minX < maxX && minY < maxY) {
-                                words.add(
-                                    PdfPageWord(
-                                        text = wordBuilder.toString(),
-                                        leftFrac = ((minX - pageBounds.x0) / pageWidth).coerceIn(0f, 1f),
-                                        topFrac = ((minY - pageBounds.y0) / pageHeight).coerceIn(0f, 1f),
-                                        rightFrac = ((maxX - pageBounds.x0) / pageWidth).coerceIn(0f, 1f),
-                                        bottomFrac = ((maxY - pageBounds.y0) / pageHeight).coerceIn(0f, 1f)
+                            private fun flushWord() {
+                                if (wordBuilder.isNotEmpty() && minX < maxX && minY < maxY) {
+                                    words.add(
+                                        PdfPageWord(
+                                            text = wordBuilder.toString(),
+                                            leftFrac = ((minX - pageBounds.x0) / pageWidth).coerceIn(0f, 1f),
+                                            topFrac = ((minY - pageBounds.y0) / pageHeight).coerceIn(0f, 1f),
+                                            rightFrac = ((maxX - pageBounds.x0) / pageWidth).coerceIn(0f, 1f),
+                                            bottomFrac = ((maxY - pageBounds.y0) / pageHeight).coerceIn(0f, 1f)
+                                        )
                                     )
-                                )
+                                }
+                                wordBuilder.clear()
+                                minX = Float.MAX_VALUE
+                                minY = Float.MAX_VALUE
+                                maxX = -Float.MAX_VALUE
+                                maxY = -Float.MAX_VALUE
                             }
-                            wordBuilder.clear()
-                            minX = Float.MAX_VALUE
-                            minY = Float.MAX_VALUE
-                            maxX = -Float.MAX_VALUE
-                            maxY = -Float.MAX_VALUE
-                        }
 
-                        override fun onImageBlock(bbox: Rect?, transform: Matrix?, image: FitzImage?) = Unit
-                        override fun beginTextBlock(bbox: Rect?, flags: Int) = Unit
-                        override fun endTextBlock() = flushWord()
-                        override fun beginLine(bbox: Rect?, wmode: Int, dir: Point?) = Unit
-                        override fun endLine() = flushWord()
-                        override fun beginStruct(standard: String?, raw: String?, index: Int) = Unit
-                        override fun endStruct() = Unit
-                        override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) = Unit
+                            override fun onImageBlock(bbox: Rect?, transform: Matrix?, image: FitzImage?) = Unit
+                            override fun beginTextBlock(bbox: Rect?, flags: Int) = Unit
+                            override fun endTextBlock() = flushWord()
+                            override fun beginLine(bbox: Rect?, wmode: Int, dir: Point?) = Unit
+                            override fun endLine() = flushWord()
+                            override fun beginStruct(standard: String?, raw: String?, index: Int) = Unit
+                            override fun endStruct() = Unit
+                            override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) = Unit
 
-                        override fun onChar(
-                            c: Int,
-                            origin: Point?,
-                            font: com.artifex.mupdf.fitz.Font?,
-                            size: Float,
-                            quad: Quad?,
-                            argb: Int,
-                            flags: Int,
-                            bidi: Int
-                        ) {
-                            if (Character.isWhitespace(c)) {
-                                flushWord()
-                                return
+                            override fun onChar(
+                                c: Int,
+                                origin: Point?,
+                                font: com.artifex.mupdf.fitz.Font?,
+                                size: Float,
+                                quad: Quad?,
+                                argb: Int,
+                                flags: Int,
+                                bidi: Int
+                            ) {
+                                if (Character.isWhitespace(c)) {
+                                    flushWord()
+                                    return
+                                }
+                                if (quad != null) {
+                                    val qMinX = minOf(quad.ul_x, quad.ur_x, quad.ll_x, quad.lr_x)
+                                    val qMaxX = maxOf(quad.ul_x, quad.ur_x, quad.ll_x, quad.lr_x)
+                                    val qMinY = minOf(quad.ul_y, quad.ur_y, quad.ll_y, quad.lr_y)
+                                    val qMaxY = maxOf(quad.ul_y, quad.ur_y, quad.ll_y, quad.lr_y)
+                                    if (qMinX < minX) minX = qMinX
+                                    if (qMinY < minY) minY = qMinY
+                                    if (qMaxX > maxX) maxX = qMaxX
+                                    if (qMaxY > maxY) maxY = qMaxY
+                                }
+                                wordBuilder.appendCodePoint(c)
                             }
-                            if (quad != null) {
-                                val qMinX = minOf(quad.ul_x, quad.ur_x, quad.ll_x, quad.lr_x)
-                                val qMaxX = maxOf(quad.ul_x, quad.ur_x, quad.ll_x, quad.lr_x)
-                                val qMinY = minOf(quad.ul_y, quad.ur_y, quad.ll_y, quad.lr_y)
-                                val qMaxY = maxOf(quad.ul_y, quad.ur_y, quad.ll_y, quad.lr_y)
-                                if (qMinX < minX) minX = qMinX
-                                if (qMinY < minY) minY = qMinY
-                                if (qMaxX > maxX) maxX = qMaxX
-                                if (qMaxY > maxY) maxY = qMaxY
-                            }
-                            wordBuilder.appendCodePoint(c)
-                        }
-                    })
-                    words
+                        })
+                        words
+                    } finally {
+                        stext.destroy()
+                    }
                 } finally {
-                    stext.destroy()
                     page.destroy()
                 }
             }.getOrDefault(emptyList())

@@ -23,9 +23,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -259,10 +262,24 @@ class QuillshelfBackupManager @Inject constructor(
         file
     }
 
+    private fun readBoundedUtf8(stream: InputStream): String? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0L
+        while (true) {
+            val read = stream.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > MAX_BACKUP_JSON_BYTES) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     private suspend fun readAvailableAutoBackupJson(): String? {
         val file = autoBackupFile()
-        if (file.exists() && file.length() > 0L) {
-            runCatching { file.readText(Charsets.UTF_8) }
+        if (file.exists() && file.length() in 1L..MAX_BACKUP_JSON_BYTES) {
+            runCatching { file.inputStream().use { readBoundedUtf8(it) } }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?.let { return it }
@@ -279,8 +296,9 @@ class QuillshelfBackupManager @Inject constructor(
     private fun readBackupFromFolderUri(treeUri: Uri): String? = runCatching {
         val treeDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@runCatching null
         val backupDoc = treeDoc.findFile(AUTO_BACKUP_FILE_NAME) ?: return@runCatching null
+        if (backupDoc.length() > MAX_BACKUP_JSON_BYTES) return@runCatching null
         context.contentResolver.openInputStream(backupDoc.uri)?.use { stream ->
-            stream.bufferedReader(Charsets.UTF_8).readText()
+            readBoundedUtf8(stream)
         }?.takeIf { it.isNotBlank() }
     }.getOrNull()
 
@@ -317,7 +335,17 @@ class QuillshelfBackupManager @Inject constructor(
     }
 
     suspend fun importBackupFromJson(json: String): Int {
-        val root = runCatching { JSONObject(json) }.getOrNull() ?: return -1
+        if (json.isBlank() || json.length.toLong() > MAX_BACKUP_JSON_BYTES) return -1
+        if (json.length.toLong() > MAX_BACKUP_JSON_BYTES / 3L &&
+            json.toByteArray(Charsets.UTF_8).size.toLong() > MAX_BACKUP_JSON_BYTES
+        ) {
+            return -1
+        }
+        val root = try {
+            JSONObject(json)
+        } catch (_: JSONException) {
+            return -1
+        }
         val orderedBooks = bookDao.getAllBooksOnce().sortedBy { it.id }
         val booksByPath = orderedBooks.associateBy { it.filePath }
         val booksByHash = orderedBooks
@@ -612,7 +640,7 @@ class QuillshelfBackupManager @Inject constructor(
     suspend fun importBackupFromUri(uri: Uri): Int = withContext(Dispatchers.IO) {
         val json = runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.bufferedReader(Charsets.UTF_8).readText()
+                readBoundedUtf8(stream)
             }
         }.getOrNull() ?: return@withContext -1
         importBackupFromJson(json)
@@ -625,6 +653,7 @@ class QuillshelfBackupManager @Inject constructor(
 
     companion object {
         const val BACKUP_SCHEMA_VERSION = 3
+        const val MAX_BACKUP_JSON_BYTES = 25L * 1024L * 1024L // 25 MB
         const val AUTO_BACKUP_FILE_NAME = "quillshelf_auto_backup.json"
         const val AUTO_BACKUP_RELATIVE_PATH = "backups/quillshelf_auto_backup.json"
     }

@@ -49,7 +49,12 @@ class ApkUpdateDownloader @Inject constructor(
         apkUrl: String,
         onProgress: (Float) -> Unit
     ) {
-        if (!apkUrl.startsWith("https://", ignoreCase = true)) {
+        val trimmedUrl = apkUrl.trim()
+        val parsedUrl = runCatching { URL(trimmedUrl) }.getOrNull()
+        if (parsedUrl == null ||
+            !parsedUrl.protocol.equals("https", ignoreCase = true) ||
+            parsedUrl.host.isNullOrBlank()
+        ) {
             throw IllegalArgumentException("Update URL must use HTTPS.")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -77,9 +82,13 @@ class ApkUpdateDownloader @Inject constructor(
                         existing.delete()
                     }
                 }
-                val targetFile = File(updatesDir, "Quillshelf-update.apk")
+                val targetFile = File(updatesDir, SAFE_UPDATE_APK_NAME)
+                val canonicalDir = updatesDir.canonicalPath + File.separator
+                require(targetFile.canonicalPath.startsWith(canonicalDir)) {
+                    "Invalid update APK cache path."
+                }
 
-                val connection = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                val connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 15_000
                     readTimeout = 30_000
@@ -89,6 +98,9 @@ class ApkUpdateDownloader @Inject constructor(
                 try {
                     if (connection.responseCode !in 200..299) {
                         error("Download failed with HTTP ${connection.responseCode}")
+                    }
+                    if (!connection.url.protocol.equals("https", ignoreCase = true)) {
+                        error("Update download redirected to a non-HTTPS URL.")
                     }
                     val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
                     var downloaded = 0L
@@ -128,5 +140,9 @@ class ApkUpdateDownloader @Inject constructor(
         } finally {
             isDownloading.set(false)
         }
+    }
+
+    companion object {
+        private const val SAFE_UPDATE_APK_NAME = "Quillshelf-update.apk"
     }
 }
