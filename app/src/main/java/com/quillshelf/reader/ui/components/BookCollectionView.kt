@@ -251,44 +251,6 @@ fun BookCoverCard(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val statusText = when {
-                book.lastError != null -> "• ERROR"
-                book.haveRead || item.progressPercent >= 100 -> "• READ"
-                item.progressPercent > 0 -> "• ${item.progressPercent}%"
-                else -> "• NEW"
-            }
-            val statusColor = when {
-                book.lastError != null -> MaterialTheme.colorScheme.error
-                book.haveRead || item.progressPercent >= 100 -> glassColors.primaryAccent
-                item.progressPercent > 0 -> glassColors.secondaryTint
-                else -> glassColors.textSecondary
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = statusColor,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = onLongPress,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Book actions for ${book.displayTitle}",
-                        tint = glassColors.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
             val coverBitmap = rememberBookCoverBitmap(book)
             Box(
                 modifier = Modifier
@@ -311,6 +273,32 @@ fun BookCoverCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
+                }
+                val topLeftPill = when {
+                    book.lastError != null -> null
+                    book.haveRead || item.progressPercent >= 100 -> "READ" to glassColors.primaryAccent.copy(alpha = 0.92f)
+                    item.progressPercent <= 0 -> "NEW" to Color.Black.copy(alpha = 0.72f)
+                    else -> null
+                }
+                if (topLeftPill != null) {
+                    val (pillText, pillBackground) = topLeftPill
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(pillBackground)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = pillText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -401,45 +389,79 @@ fun BookCoverCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = book.displayTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = glassColors.textPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = book.displayTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = glassColors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
 
-                if (book.lastError != null) {
-                    Text(
-                        text = book.lastError,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Text(
-                        text = book.author?.takeIf { it.isNotBlank() } ?: formattedSize,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = glassColors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (item.progressPercent in 1..99 && !book.haveRead) {
-                        LinearProgressIndicator(
-                            progress = { item.progressFraction },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(999.dp)),
-                            color = glassColors.secondaryTint,
-                            trackColor = glassColors.textSecondary.copy(alpha = 0.16f),
-                            strokeCap = StrokeCap.Round
+                    if (book.lastError != null) {
+                        Text(
+                            text = book.lastError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Text(
+                            text = book.author?.takeIf { it.isNotBlank() } ?: formattedSize,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glassColors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+
+                IconButton(
+                    onClick = onLongPress,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Book actions for ${book.displayTitle}",
+                        tint = glassColors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (book.lastError == null && item.progressPercent in 1..99 && !book.haveRead) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LinearProgressIndicator(
+                        progress = { item.progressFraction },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = glassColors.secondaryTint,
+                        trackColor = glassColors.textSecondary.copy(alpha = 0.16f),
+                        strokeCap = StrokeCap.Round
+                    )
+                    Text(
+                        text = "${item.progressPercent}%",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = glassColors.secondaryTint,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
