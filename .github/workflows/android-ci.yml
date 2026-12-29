@@ -33,6 +33,20 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Cache Sherpa-ONNX AAR
+        uses: actions/cache@v4
+        with:
+          path: app/libs/sherpa-onnx-2.0.4.aar
+          key: sherpa-onnx-static-2.0.4
+
+      - name: Download Sherpa-ONNX AAR if missing
+        run: |
+          mkdir -p app/libs
+          if [ ! -f app/libs/sherpa-onnx-2.0.4.aar ]; then
+            curl -fsSL -o app/libs/sherpa-onnx-2.0.4.aar \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"
+          fi
+
       - name: Run unit tests and build debug APK
         if: "!startsWith(github.ref, 'refs/tags/v')"
         run: gradle testDebugUnitTest assembleDebug --stacktrace

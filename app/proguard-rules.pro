@@ -9,6 +9,9 @@
 -keep class org.readium.** { *; }
 -dontwarn org.readium.**
 
+# Sherpa-ONNX offline TTS JNI bindings
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+
 # Room entities, DAOs, and domain models
 -keep class com.quillshelf.reader.data.local.database.** { *; }
 -keep class com.quillshelf.reader.domain.model.** { *; }
