@@ -1894,7 +1894,7 @@ fun ReaderScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (uiState.activePopover == ReaderPopover.BRIGHTNESS) {
                     Surface(
@@ -2076,7 +2076,7 @@ fun ReaderScreen(
                         modifier = Modifier
                             .widthIn(max = if (isTablet) 520.dp else 400.dp)
                             .fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = opaqueChromeBg,
                         border = BorderStroke(1.dp, opaqueChromeBorder),
                         shadowElevation = 2.dp
@@ -2084,13 +2084,13 @@ fun ReaderScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                                .padding(horizontal = 14.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = displayCurrentLabel,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = pageColors.text
                             )
@@ -2127,11 +2127,13 @@ fun ReaderScreen(
                                     thumbColor = pageColors.accent,
                                     activeTrackColor = pageColors.accent
                                 ),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(30.dp)
                             )
                             Text(
                                 text = displayPercentLabel,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = pageColors.accent
                             )
