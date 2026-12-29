@@ -69,8 +69,10 @@ class MainViewModel @Inject constructor(
                 updateDownloader.downloadAndInstall(update.apkDownloadUrl) { progress ->
                     _updateState.update { it.copy(downloadProgress = progress) }
                 }
-            }.onSuccess {
-                _updateState.update { it.copy(isDownloading = false, availableUpdate = null) }
+            }.onSuccess { started ->
+                if (started) {
+                    _updateState.update { it.copy(isDownloading = false, availableUpdate = null) }
+                }
             }.onFailure { throwable ->
                 _updateState.update {
                     it.copy(

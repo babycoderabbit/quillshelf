@@ -74,6 +74,7 @@ object HtmlToBlocksConverter {
 
             if (tag != null) {
                 val isClosing = tag.startsWith("</")
+                val isSelfClosing = !isClosing && tag.dropLast(1).trimEnd().endsWith("/")
                 val tagName = tag
                     .removePrefix("</")
                     .removePrefix("<")
@@ -85,58 +86,83 @@ object HtmlToBlocksConverter {
                 when (tagName) {
                     "p", "div", "section", "article" -> {
                         flushBlock()
-                        if (!isClosing && blockTypeStack.isEmpty()) {
+                        if (!isClosing && !isSelfClosing && blockTypeStack.isEmpty()) {
                             currentBlockType = BlockType.PARAGRAPH
-                        } else if (!isClosing) {
+                        } else if (!isClosing && !isSelfClosing) {
                             currentBlockType = blockTypeStack.last()
                         }
                     }
                     "h1" -> {
                         flushBlock()
-                        currentBlockType = if (isClosing) (blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH) else BlockType.HEADING_1
+                        if (!isSelfClosing) {
+                            currentBlockType = if (isClosing) (blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH) else BlockType.HEADING_1
+                        }
                     }
                     "h2" -> {
                         flushBlock()
-                        currentBlockType = if (isClosing) (blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH) else BlockType.HEADING_2
+                        if (!isSelfClosing) {
+                            currentBlockType = if (isClosing) (blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH) else BlockType.HEADING_2
+                        }
                     }
                     "h3", "h4", "h5", "h6" -> {
                         flushBlock()
-                        currentBlockType = if (isClosing) (blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH) else BlockType.HEADING_3
+                        if (!isSelfClosing) {
+                            currentBlockType = if (isClosing) (blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH) else BlockType.HEADING_3
+                        }
                     }
                     "li" -> {
                         flushBlock()
-                        if (isClosing) {
-                            if (blockTypeStack.lastOrNull() == BlockType.LIST_ITEM) {
-                                blockTypeStack.removeLast()
+                        if (!isSelfClosing) {
+                            if (isClosing) {
+                                if (blockTypeStack.lastOrNull() == BlockType.LIST_ITEM) {
+                                    blockTypeStack.removeLast()
+                                }
+                                currentBlockType = blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH
+                            } else {
+                                blockTypeStack.addLast(BlockType.LIST_ITEM)
+                                currentBlockType = BlockType.LIST_ITEM
                             }
-                            currentBlockType = blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH
-                        } else {
-                            blockTypeStack.addLast(BlockType.LIST_ITEM)
-                            currentBlockType = BlockType.LIST_ITEM
                         }
                     }
                     "blockquote" -> {
                         flushBlock()
-                        if (isClosing) {
-                            if (blockTypeStack.lastOrNull() == BlockType.BLOCKQUOTE) {
-                                blockTypeStack.removeLast()
+                        if (!isSelfClosing) {
+                            if (isClosing) {
+                                if (blockTypeStack.lastOrNull() == BlockType.BLOCKQUOTE) {
+                                    blockTypeStack.removeLast()
+                                }
+                                currentBlockType = blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH
+                            } else {
+                                blockTypeStack.addLast(BlockType.BLOCKQUOTE)
+                                currentBlockType = BlockType.BLOCKQUOTE
                             }
-                            currentBlockType = blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH
-                        } else {
-                            blockTypeStack.addLast(BlockType.BLOCKQUOTE)
-                            currentBlockType = BlockType.BLOCKQUOTE
                         }
                     }
                     "pre" -> {
                         flushBlock()
-                        if (isClosing) {
-                            if (blockTypeStack.lastOrNull() == BlockType.CODE_BLOCK) {
-                                blockTypeStack.removeLast()
+                        if (!isSelfClosing) {
+                            if (isClosing) {
+                                if (blockTypeStack.lastOrNull() == BlockType.CODE_BLOCK) {
+                                    blockTypeStack.removeLast()
+                                }
+                                currentBlockType = blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH
+                            } else {
+                                blockTypeStack.addLast(BlockType.CODE_BLOCK)
+                                currentBlockType = BlockType.CODE_BLOCK
                             }
-                            currentBlockType = blockTypeStack.lastOrNull() ?: BlockType.PARAGRAPH
-                        } else {
-                            blockTypeStack.addLast(BlockType.CODE_BLOCK)
-                            currentBlockType = BlockType.CODE_BLOCK
+                        }
+                    }
+                    "tr" -> {
+                        if (isClosing) {
+                            if (buffer.endsWith(" | ")) {
+                                buffer.delete(buffer.length - 3, buffer.length)
+                            }
+                            flushBlock()
+                        }
+                    }
+                    "td", "th" -> {
+                        if (isClosing && buffer.isNotEmpty() && !buffer.endsWith(" | ") && !buffer.endsWith("\n")) {
+                            buffer.append(" | ")
                         }
                     }
                     "br", "hr" -> {
@@ -145,13 +171,19 @@ object HtmlToBlocksConverter {
                         }
                     }
                     "b", "strong" -> {
-                        if (isClosing) boldDepth = (boldDepth - 1).coerceAtLeast(0) else boldDepth++
+                        if (!isSelfClosing) {
+                            if (isClosing) boldDepth = (boldDepth - 1).coerceAtLeast(0) else boldDepth++
+                        }
                     }
                     "i", "em", "cite" -> {
-                        if (isClosing) italicDepth = (italicDepth - 1).coerceAtLeast(0) else italicDepth++
+                        if (!isSelfClosing) {
+                            if (isClosing) italicDepth = (italicDepth - 1).coerceAtLeast(0) else italicDepth++
+                        }
                     }
                     "code", "tt" -> {
-                        if (isClosing) codeDepth = (codeDepth - 1).coerceAtLeast(0) else codeDepth++
+                        if (!isSelfClosing) {
+                            if (isClosing) codeDepth = (codeDepth - 1).coerceAtLeast(0) else codeDepth++
+                        }
                     }
                 }
             } else if (text != null) {
@@ -195,7 +227,6 @@ object HtmlToBlocksConverter {
     private fun decodeEntities(input: String): String {
         val namedDecoded = input
             .replace("&nbsp;", " ")
-            .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
@@ -216,21 +247,25 @@ object HtmlToBlocksConverter {
             .replace("&frac12;", "½")
             .replace("&frac14;", "¼")
             .replace("&frac34;", "¾")
-        if (!namedDecoded.contains("&#")) return namedDecoded
-        return NUMERIC_ENTITY_REGEX.replace(namedDecoded) { match ->
-            val hex = match.groups[1]?.value
-            val dec = match.groups[2]?.value
-            val codePoint = when {
-                hex != null -> hex.toIntOrNull(16)
-                dec != null -> dec.toIntOrNull(10)
-                else -> null
+        val numericDecoded = if (namedDecoded.contains("&#")) {
+            NUMERIC_ENTITY_REGEX.replace(namedDecoded) { match ->
+                val hex = match.groups[1]?.value
+                val dec = match.groups[2]?.value
+                val codePoint = when {
+                    hex != null -> hex.toIntOrNull(16)
+                    dec != null -> dec.toIntOrNull(10)
+                    else -> null
+                }
+                when {
+                    codePoint == null -> match.value
+                    codePoint == 0x00A0 -> " "
+                    Character.isValidCodePoint(codePoint) -> String(Character.toChars(codePoint))
+                    else -> match.value
+                }
             }
-            when {
-                codePoint == null -> match.value
-                codePoint == 0x00A0 -> " "
-                Character.isValidCodePoint(codePoint) -> String(Character.toChars(codePoint))
-                else -> match.value
-            }
+        } else {
+            namedDecoded
         }
+        return numericDecoded.replace("&amp;", "&")
     }
 }

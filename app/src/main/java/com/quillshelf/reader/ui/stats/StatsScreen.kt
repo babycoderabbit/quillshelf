@@ -36,7 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -47,10 +51,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.theme.LocalAppStrings
+import com.quillshelf.reader.ui.theme.LocalExtraBottomBarPadding
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Locale
 
 @Composable
@@ -79,7 +85,7 @@ fun StatsScreen(
                 start = if (isTablet) 28.dp else 16.dp,
                 end = if (isTablet) 28.dp else 16.dp,
                 top = 16.dp + statusBarTop,
-                bottom = 112.dp + navBarBottom
+                bottom = 112.dp + navBarBottom + LocalExtraBottomBarPadding.current
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -300,11 +306,36 @@ fun StatsScreen(
                             dayLabels.forEachIndexed { idx, label ->
                                 val isSelected = idx == safeSelectedIndex
                                 val isToday = idx == dayLabels.lastIndex
+                                val minutes = dayMinutes.getOrElse(idx) { 0 }
+                                val fullDayName = if (history.size == 7) {
+                                    val point = history[idx]
+                                    if (point.isToday) {
+                                        "Today"
+                                    } else {
+                                        LocalDate.ofEpochDay(point.epochDay)
+                                            .dayOfWeek
+                                            .getDisplayName(TextStyle.FULL, locale)
+                                    }
+                                } else {
+                                    if (isToday) {
+                                        "Today"
+                                    } else {
+                                        LocalDate.now()
+                                            .minusDays((6 - idx).toLong())
+                                            .dayOfWeek
+                                            .getDisplayName(TextStyle.FULL, locale)
+                                    }
+                                }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable { selectedDayIndex = idx }
+                                        .semantics {
+                                            role = Role.Tab
+                                            selected = isSelected
+                                            contentDescription = "$fullDayName: $minutes minutes read"
+                                        }
                                         .padding(vertical = 2.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp)

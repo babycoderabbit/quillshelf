@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -108,6 +109,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassSearchBar
 import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.theme.LocalAppStrings
+import com.quillshelf.reader.ui.theme.LocalExtraBottomBarPadding
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 import kotlinx.coroutines.launch
@@ -127,6 +129,7 @@ fun LibraryScreen(
     onOpenStats: () -> Unit = {},
     onOpenCollections: () -> Unit = {},
     searchTriggerCount: Int = 0,
+    onSearchTriggerConsumed: () -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -166,6 +169,7 @@ fun LibraryScreen(
     LaunchedEffect(searchTriggerCount) {
         if (searchTriggerCount > 0) {
             viewModel.openSearch()
+            onSearchTriggerConsumed()
         }
     }
 
@@ -370,7 +374,7 @@ fun LibraryScreen(
                     actionRowContent = { item ->
                         actionsController.ActionRow(item)
                     },
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 112.dp + navBarBottom),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 112.dp + navBarBottom + LocalExtraBottomBarPadding.current),
                     headerContent = {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (tab == LibrarySubTab.ALL && readingNowBooks.isNotEmpty()) {
@@ -638,7 +642,11 @@ private fun DailyGoalRingButton(
         modifier = Modifier
             .size(44.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "Daily reading goal: $dailyMinutes of 30 minutes"
+            },
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(40.dp)) {

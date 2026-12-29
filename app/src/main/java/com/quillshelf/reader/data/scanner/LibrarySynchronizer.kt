@@ -8,6 +8,8 @@ import com.quillshelf.reader.data.saf.SafDocumentScanner
 import com.quillshelf.reader.domain.model.BookFormat
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class SyncResult(
     val addedCount: Int,
@@ -23,12 +25,13 @@ class LibrarySynchronizer @Inject constructor(
     private val safDocumentScanner: SafDocumentScanner
 ) {
 
+    private val syncMutex = Mutex()
+
     suspend fun sync(
         treeUriString: String,
         nowMillis: Long = System.currentTimeMillis()
-    ): SyncResult {
+    ): SyncResult = syncMutex.withLock {
         val existingBooks = bookDao.getAllBooksOnce()
-        val trashedIds = trashDao.getTrashedBookIds().toSet()
 
         val existingByPath = existingBooks.associateBy { it.filePath }.toMutableMap()
         val existingByHash = existingBooks
@@ -107,16 +110,26 @@ class LibrarySynchronizer @Inject constructor(
 
             if (batchToInsert.isNotEmpty()) {
                 val insertedIds = bookDao.insertBooks(batchToInsert)
-                addedCount += batchToInsert.size
                 batchToInsert.forEachIndexed { index, entity ->
                     val id = insertedIds.getOrNull(index) ?: -1L
-                    val persisted = if (id > 0L) entity.copy(id = id) else entity
-                    existingByPath[persisted.filePath] = persisted
-                    if (!persisted.contentHash.isNullOrBlank()) {
-                        existingByHash[persisted.contentHash] = persisted
-                    }
                     if (id > 0L) {
+                        addedCount++
+                        val persisted = entity.copy(id = id)
+                        existingByPath[persisted.filePath] = persisted
+                        if (!persisted.contentHash.isNullOrBlank()) {
+                            existingByHash[persisted.contentHash] = persisted
+                        }
                         matchedExistingIds.add(id)
+                    } else {
+                        val existing = existingByPath[entity.filePath]
+                            ?: bookDao.getBookByFilePath(entity.filePath)
+                        if (existing != null && existing.id > 0L) {
+                            existingByPath[existing.filePath] = existing
+                            if (!existing.contentHash.isNullOrBlank()) {
+                                existingByHash[existing.contentHash] = existing
+                            }
+                            matchedExistingIds.add(existing.id)
+                        }
                     }
                 }
             }
@@ -144,8 +157,9 @@ class LibrarySynchronizer @Inject constructor(
         val toDeletePaths = if (shouldSkipDeletions) {
             emptyList()
         } else {
+            val latestTrashedIds = trashDao.getTrashedBookIds().toSet()
             existingBooks
-                .filter { it.id !in matchedExistingIds && it.id !in trashedIds }
+                .filter { it.id !in matchedExistingIds && it.id !in latestTrashedIds }
                 .map { it.filePath }
         }
 
@@ -155,7 +169,7 @@ class LibrarySynchronizer @Inject constructor(
             }
         }
 
-        return SyncResult(
+        return@withLock SyncResult(
             addedCount = addedCount,
             updatedCount = updatedCount,
             removedCount = toDeletePaths.size,

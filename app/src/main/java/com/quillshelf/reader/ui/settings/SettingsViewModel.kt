@@ -647,9 +647,11 @@ class SettingsViewModel @Inject constructor(
                 updateDownloader.downloadAndInstall(update.apkDownloadUrl) { progress ->
                     updateDownloadProgress.value = progress
                 }
-            }.onSuccess {
-                isDownloadingUpdate.value = false
-                availableUpdate.value = null
+            }.onSuccess { started ->
+                if (started) {
+                    isDownloadingUpdate.value = false
+                    availableUpdate.value = null
+                }
             }.onFailure { throwable ->
                 isDownloadingUpdate.value = false
                 updateError.value = throwable.message ?: "Download failed"

@@ -6,9 +6,11 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.quillshelf.reader.data.preferences.LibraryPreferencesDataStore
+import com.quillshelf.reader.data.preferences.ReaderPreferencesDataStore
 import com.quillshelf.reader.data.saf.SafLibraryManager
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 
 @HiltWorker
@@ -16,6 +18,7 @@ class LibraryScanWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val preferencesDataStore: LibraryPreferencesDataStore,
+    private val readerPreferencesDataStore: ReaderPreferencesDataStore,
     private val safLibraryManager: SafLibraryManager,
     private val librarySynchronizer: LibrarySynchronizer,
     private val scanScheduler: LibraryScanScheduler
@@ -40,7 +43,9 @@ class LibraryScanWorker @AssistedInject constructor(
                 nowMillis = timestamp
             )
             preferencesDataStore.recordScanCompleted(timestamp)
-            scanScheduler.scheduleContentObserverScan(rootUri)
+            if (readerPreferencesDataStore.settings.first().autoStartScan) {
+                scanScheduler.scheduleContentObserverScan(rootUri)
+            }
 
             Result.success(
                 workDataOf(

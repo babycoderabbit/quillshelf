@@ -7,6 +7,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,8 +78,10 @@ internal fun formatTtsSpeedLabel(speed: Float): String {
         abs(speed - 1.5f) < 0.01f -> "1.5x"
         abs(speed - 1.75f) < 0.01f -> "1.75x"
         abs(speed - 2.0f) < 0.01f -> "2.0x"
-        else -> String.format("%.2fx", speed).trimEnd('0').trimEnd('.') +
-            if (String.format("%.2f", speed).endsWith(".00")) "x" else ""
+        else -> {
+            val formatted = String.format(java.util.Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
+            "${formatted}x"
+        }
     }
     return rounded
 }
@@ -144,7 +148,7 @@ fun ReaderTtsMiniPlayer(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .background(playCircleBg)
                             .clickable(onClick = onTogglePlayPause),
@@ -167,7 +171,7 @@ fun ReaderTtsMiniPlayer(
                     }
                     IconButton(
                         onClick = onToggleCollapse,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowUp,
@@ -188,13 +192,14 @@ fun ReaderTtsMiniPlayer(
             ) {
                 Row(
                     modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(
                         onClick = onToggleCollapse,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -206,7 +211,7 @@ fun ReaderTtsMiniPlayer(
 
                     IconButton(
                         onClick = onPrevious,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
@@ -242,7 +247,7 @@ fun ReaderTtsMiniPlayer(
 
                     IconButton(
                         onClick = onNext,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
@@ -258,7 +263,7 @@ fun ReaderTtsMiniPlayer(
                             shape = CircleShape,
                             color = speedChipBg,
                             border = BorderStroke(1.dp, speedChipBorder),
-                            modifier = Modifier.heightIn(min = 34.dp)
+                            modifier = Modifier.heightIn(min = 40.dp)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -322,7 +327,7 @@ fun ReaderTtsMiniPlayer(
                                     settingsMenuExpanded = true
                                 }
                             },
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -435,7 +440,7 @@ fun ReaderTtsMiniPlayer(
 
                     IconButton(
                         onClick = onClose,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,

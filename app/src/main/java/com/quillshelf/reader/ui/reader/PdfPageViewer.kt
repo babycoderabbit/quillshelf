@@ -77,6 +77,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -124,6 +125,7 @@ fun PdfPageViewer(
     activeTtsSpokenText: String? = null,
     activeTtsPageIndex: Int? = null,
     onReadFromHere: ((String, Int) -> Unit)? = null,
+    bottomClearanceDp: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val safePageCount = pageCount.coerceAtLeast(1)
@@ -716,7 +718,8 @@ fun PdfPageViewer(
         val rootTopInRoot = rootOriginInRoot.y
         val localTop = (selectionTopInRoot ?: (rootTopInRoot + 180f)) - rootTopInRoot
         val localBottom = (selectionBottomInRoot ?: (localTop + 30f)) - rootTopInRoot
-        val maxBottom = (viewportSize.height.toFloat() - barHeightPx - aboveGapPx).coerceAtLeast(minTopPx)
+        val bottomClearancePx = with(density) { bottomClearanceDp.toPx() }
+        val maxBottom = (viewportSize.height.toFloat() - barHeightPx - bottomClearancePx).coerceAtLeast(minTopPx)
         val anchorY = if (localTop - barHeightPx - aboveGapPx >= minTopPx) {
             localTop - barHeightPx - aboveGapPx
         } else {

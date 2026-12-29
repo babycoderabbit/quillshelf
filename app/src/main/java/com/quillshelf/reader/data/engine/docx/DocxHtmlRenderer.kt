@@ -8,6 +8,8 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.zip.ZipInputStream
 
 object DocxHtmlRenderer {
@@ -255,7 +257,8 @@ object DocxHtmlRenderer {
                             relsXmlBytes = bytes
                         }
                         rawName.startsWith("word/media/", ignoreCase = true) -> {
-                            val safeName = sanitizeMediaFileName(rawName.substringAfterLast('/'))
+                            val relMediaPath = rawName.substring("word/media/".length)
+                            val safeName = sanitizeMediaFileName(relMediaPath.replace('/', '_'))
                             if (safeName != null) {
                                 val outFile = File(mediaOutputDir, safeName)
                                 val canonicalOut = outFile.canonicalPath
@@ -265,8 +268,9 @@ object DocxHtmlRenderer {
                                         copyBounded(zip, out, rawName, remaining)
                                     }
                                     totalExtractedBytes += written
-                                    extractedMedia[rawName.lowercase()] = outFile
-                                    val relPath = rawName.removePrefix("word/").lowercase()
+                                    val lowerName = rawName.lowercase()
+                                    extractedMedia[lowerName] = outFile
+                                    val relPath = lowerName.removePrefix("word/")
                                     extractedMedia[relPath] = outFile
                                 }
                             }
@@ -406,8 +410,10 @@ object DocxHtmlRenderer {
             val def = styles.styles[id]
             val candidate = "${id} ${def?.name.orEmpty()}".lowercase()
             return when {
-                candidate.contains("heading 1") || candidate.contains("heading1") || candidate == "title" -> "h1"
-                candidate.contains("heading 2") || candidate.contains("heading2") || candidate == "subtitle" -> "h2"
+                candidate.contains("heading 1") || candidate.contains("heading1") ||
+                    id.equals("title", true) || def?.name.equals("title", true) -> "h1"
+                candidate.contains("heading 2") || candidate.contains("heading2") ||
+                    id.equals("subtitle", true) || def?.name.equals("subtitle", true) -> "h2"
                 candidate.contains("heading 3") || candidate.contains("heading3") -> "h3"
                 candidate.contains("heading 4") || candidate.contains("heading4") -> "h4"
                 else -> null
@@ -417,7 +423,16 @@ object DocxHtmlRenderer {
         fun resolveMediaFileUrl(relId: String): String? {
             val rel = rels[relId] ?: return null
             if (rel.isExternal) return null
-            val normalized = rel.target.replace('\\', '/').trimStart('/').removePrefix("word/").lowercase()
+            val rawTarget = rel.target.replace('\\', '/').trimStart('/')
+            val segments = ArrayDeque<String>()
+            for (part in rawTarget.split('/')) {
+                when (part) {
+                    "", "." -> continue
+                    ".." -> if (segments.isNotEmpty()) segments.removeLast()
+                    else -> segments.addLast(part)
+                }
+            }
+            val normalized = segments.joinToString("/").lowercase().removePrefix("word/")
             val file = media[normalized] ?: media["word/$normalized"] ?: return null
             return file.toURI().toString()
         }
@@ -635,7 +650,7 @@ object DocxHtmlRenderer {
         val bgHex = effective.highlightHex ?: effective.shadingHex
         bgHex?.let { css.add("background-color:$it") }
         effective.fontFamily?.let { fam ->
-            css.add("font-family:'${fam.replace("'", "")}',sans-serif")
+            css.add("font-family:'${fam.replace("\\", "").replace("'", "")}',sans-serif")
         }
         effective.fontSizePt?.let { css.add("font-size:${formatPt(it)}") }
 
@@ -754,6 +769,8 @@ object DocxHtmlRenderer {
         // Resolve vertical merges (rowSpan) across full gridSpan column-slot ranges
         val activeVMerge = mutableMapOf<Int, ParsedCell>()
         for (row in rawRows) {
+            val incrementedAnchorsThisRow =
+                Collections.newSetFromMap(IdentityHashMap<ParsedCell, Boolean>())
             var colSlot = 0
             for (cell in row) {
                 val slotRange = colSlot until (colSlot + cell.gridSpan)
@@ -766,7 +783,9 @@ object DocxHtmlRenderer {
                     "continue" -> {
                         val anchor = activeVMerge[colSlot]
                         if (anchor != null) {
-                            anchor.rowSpan += 1
+                            if (incrementedAnchorsThisRow.add(anchor)) {
+                                anchor.rowSpan += 1
+                            }
                             cell.skipped = true
                         }
                     }

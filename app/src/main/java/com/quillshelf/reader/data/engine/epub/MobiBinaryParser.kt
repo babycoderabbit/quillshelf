@@ -17,6 +17,8 @@ import java.nio.charset.Charset
  */
 object MobiBinaryParser {
 
+    private const val MAX_MOBI_OUTPUT_BYTES = 32 * 1024 * 1024
+
     fun parse(
         bookId: Long,
         fallbackTitle: String,
@@ -27,22 +29,25 @@ object MobiBinaryParser {
 
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
         val recordCount = buffer.getShort(76).toInt() and 0xFFFF
-        require(recordCount >= 2 && bytes.size >= 78 + recordCount * 8) {
+        require(recordCount >= 2 && bytes.size.toLong() >= 78L + recordCount.toLong() * 8L) {
             "Invalid MOBI PalmDB record table"
         }
 
-        val recordOffsets = IntArray(recordCount) { idx ->
-            buffer.getInt(78 + idx * 8)
+        val recordOffsets = LongArray(recordCount) { idx ->
+            val offset = buffer.getInt(78 + idx * 8).toLong()
+            require(offset in 0L..bytes.size.toLong()) { "Invalid MOBI record offset" }
+            offset
         }
 
         fun recordSlice(index: Int): ByteArray {
-            val start = recordOffsets[index].coerceIn(0, bytes.size)
+            val start = recordOffsets[index]
             val end = if (index + 1 < recordCount) {
-                recordOffsets[index + 1].coerceIn(start, bytes.size)
+                recordOffsets[index + 1]
             } else {
-                bytes.size
+                bytes.size.toLong()
             }
-            return bytes.copyOfRange(start, end)
+            require(end >= start && end <= bytes.size.toLong()) { "Invalid MOBI record range" }
+            return bytes.copyOfRange(start.toInt(), end.toInt())
         }
 
         val headerRecord = recordSlice(0)
@@ -72,21 +77,22 @@ object MobiBinaryParser {
             headerRecord[18] == 'B'.code.toByte() &&
             headerRecord[19] == 'I'.code.toByte()
         ) {
+            val headerLenLong = headerRecord.size.toLong()
             val textEncodingCode = hdrBuf.getInt(28)
             encoding = if (textEncodingCode == 1252) Charset.forName("windows-1252") else Charsets.UTF_8
-            val mobiHeaderLen = hdrBuf.getInt(20)
-            if (mobiHeaderLen >= 228 && headerRecord.size >= 244) {
+            val mobiHeaderLen = hdrBuf.getInt(20).toLong()
+            if (mobiHeaderLen >= 228L && headerRecord.size >= 244) {
                 extraDataFlags = hdrBuf.getShort(242).toInt() and 0xFFFF
             }
-            val fullNameOffset = hdrBuf.getInt(84)
-            val fullNameLen = hdrBuf.getInt(88)
-            if (fullNameOffset > 0 && fullNameLen > 0 &&
-                fullNameOffset + fullNameLen <= headerRecord.size
+            val fullNameOffset = hdrBuf.getInt(84).toLong()
+            val fullNameLen = hdrBuf.getInt(88).toLong()
+            if (fullNameOffset >= 0L && fullNameLen > 0L &&
+                fullNameOffset + fullNameLen <= headerLenLong
             ) {
                 val parsedTitle = String(
                     headerRecord,
-                    fullNameOffset,
-                    fullNameLen,
+                    fullNameOffset.toInt(),
+                    fullNameLen.toInt(),
                     encoding
                 ).trim()
                 if (parsedTitle.isNotEmpty()) title = parsedTitle
@@ -94,26 +100,29 @@ object MobiBinaryParser {
 
             // EXTH header for author (record type 100)
             val exthFlags = hdrBuf.getInt(128)
-            val exthStart = 16 + mobiHeaderLen
+            val exthStart = 16L + mobiHeaderLen
             if ((exthFlags and 0x40) != 0 &&
-                exthStart + 12 <= headerRecord.size &&
-                headerRecord[exthStart] == 'E'.code.toByte() &&
-                headerRecord[exthStart + 1] == 'X'.code.toByte() &&
-                headerRecord[exthStart + 2] == 'T'.code.toByte() &&
-                headerRecord[exthStart + 3] == 'H'.code.toByte()
+                mobiHeaderLen >= 0L &&
+                exthStart >= 0L &&
+                exthStart + 12L <= headerLenLong &&
+                headerRecord[exthStart.toInt()] == 'E'.code.toByte() &&
+                headerRecord[exthStart.toInt() + 1] == 'X'.code.toByte() &&
+                headerRecord[exthStart.toInt() + 2] == 'T'.code.toByte() &&
+                headerRecord[exthStart.toInt() + 3] == 'H'.code.toByte()
             ) {
-                val exthCount = hdrBuf.getInt(exthStart + 8)
-                var pos = exthStart + 12
+                val exthCount = hdrBuf.getInt(exthStart.toInt() + 8)
+                var pos = exthStart + 12L
                 for (i in 0 until exthCount) {
-                    if (pos + 8 > headerRecord.size) break
-                    val recType = hdrBuf.getInt(pos)
-                    val recLen = hdrBuf.getInt(pos + 4)
-                    if (recLen < 8 || pos + recLen > headerRecord.size) break
+                    if (pos < 0L || pos + 8L > headerLenLong) break
+                    val posInt = pos.toInt()
+                    val recType = hdrBuf.getInt(posInt)
+                    val recLen = hdrBuf.getInt(posInt + 4).toLong()
+                    if (recLen < 8L || pos + recLen > headerLenLong) break
                     if (recType == 100) {
                         val parsedAuthor = String(
                             headerRecord,
-                            pos + 8,
-                            recLen - 8,
+                            posInt + 8,
+                            (recLen - 8L).toInt(),
                             encoding
                         ).trim()
                         if (parsedAuthor.isNotEmpty()) author = parsedAuthor
@@ -123,16 +132,28 @@ object MobiBinaryParser {
             }
         }
 
-        val textOut = ByteArrayOutputStream(textRecordCount * 4096)
+        val textOut = ByteArrayOutputStream(64 * 1024)
+        var totalOutputBytes = 0
         for (i in 1..textRecordCount) {
             val rawRec = recordSlice(i)
             val rec = stripExtraData(rawRec, extraDataFlags)
             if (rec.isEmpty()) continue
-            when (compression) {
-                1 -> textOut.write(rec)
-                2 -> textOut.write(decompressPalmDoc(rec))
+            val remaining = MAX_MOBI_OUTPUT_BYTES - totalOutputBytes
+            if (remaining <= 0) {
+                error("MOBI decompressed content exceeds maximum allowed size ($MAX_MOBI_OUTPUT_BYTES bytes)")
+            }
+            val chunk = when (compression) {
+                1 -> {
+                    if (rec.size > remaining) {
+                        error("MOBI content exceeds maximum allowed size ($MAX_MOBI_OUTPUT_BYTES bytes)")
+                    }
+                    rec
+                }
+                2 -> decompressPalmDoc(rec, remaining)
                 else -> error("Unsupported MOBI compression code ($compression).")
             }
+            totalOutputBytes += chunk.size
+            textOut.write(chunk)
         }
 
         val rawContent = textOut.toByteArray().toString(encoding)
@@ -215,14 +236,20 @@ object MobiBinaryParser {
         return if (end == record.size) record else record.copyOfRange(0, end)
     }
 
-    private fun decompressPalmDoc(data: ByteArray): ByteArray {
-        var out = ByteArray((data.size * 2).coerceAtLeast(64))
+    private fun decompressPalmDoc(data: ByteArray, maxOutputBytes: Int): ByteArray {
+        val initialCap = (data.size.toLong() * 2L).coerceIn(64L, maxOutputBytes.toLong()).toInt()
+        var out = ByteArray(initialCap)
         var outSize = 0
 
         fun ensureCapacity(additional: Int) {
-            val needed = outSize + additional
-            if (needed > out.size) {
-                out = out.copyOf(maxOf(out.size * 2, needed))
+            val needed = outSize.toLong() + additional.toLong()
+            if (needed > maxOutputBytes.toLong()) {
+                error("MOBI decompressed content exceeds maximum allowed size ($MAX_MOBI_OUTPUT_BYTES bytes)")
+            }
+            if (needed > out.size.toLong()) {
+                val doubled = out.size.toLong() * 2L
+                val newSize = maxOf(doubled, needed).coerceAtMost(maxOutputBytes.toLong()).toInt()
+                out = out.copyOf(newSize)
             }
         }
 

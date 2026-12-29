@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,6 +106,7 @@ import com.quillshelf.reader.ui.settings.VoiceDownloadState
 import com.quillshelf.reader.ui.settings.defaultKokoroPack
 import com.quillshelf.reader.ui.settings.defaultPiperVoices
 import com.quillshelf.reader.ui.stats.StatsScreen
+import com.quillshelf.reader.ui.theme.LocalExtraBottomBarPadding
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.trash.TrashScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -331,7 +333,10 @@ class QuillshelfNavHostViewModel @Inject constructor(
 }
 
 @Composable
-fun QuillshelfNavHost() {
+fun QuillshelfNavHost(
+    notificationBookId: Long? = null,
+    onConsumeNotificationBookId: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -459,6 +464,12 @@ fun QuillshelfNavHost() {
         }
     }
 
+    LaunchedEffect(notificationBookId) {
+        val targetId = notificationBookId ?: return@LaunchedEffect
+        onConsumeNotificationBookId()
+        openReader(targetId)
+    }
+
     val activeRoute = liveRoute ?: currentRoute
     val currentReaderBookId = if (activeRoute?.startsWith("reader/") == true) {
         liveBookId ?: backStackEntry?.arguments?.getLong("bookId")
@@ -563,6 +574,12 @@ fun QuillshelfNavHost() {
                 }
             )
     ) {
+        val extraBottomBarPadding = if (showNowPlayingBar && ttsState.isVisible && ttsState.bookId != null) {
+            68.dp
+        } else {
+            0.dp
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -570,6 +587,7 @@ fun QuillshelfNavHost() {
                     enabled = isDrawerOpen || isFormatFilterOpen || isSwitcherVisible || showRestorePrompt
                 )
         ) {
+            CompositionLocalProvider(LocalExtraBottomBarPadding provides extraBottomBarPadding) {
             NavHost(
                 navController = navController,
                 startDestination = TopLevelTab.LIBRARY.route,
@@ -598,7 +616,8 @@ fun QuillshelfNavHost() {
                             selectedDrawerDestination = LibraryDrawerDestination.COLLECTIONS
                             navigateTopLevelOrDrawer(LibraryDrawerDestination.COLLECTIONS.route)
                         },
-                        searchTriggerCount = searchTriggerCount
+                        searchTriggerCount = searchTriggerCount,
+                        onSearchTriggerConsumed = { searchTriggerCount = 0 }
                     )
                 }
 
@@ -774,6 +793,7 @@ fun QuillshelfNavHost() {
                         }
                     )
                 }
+            }
             }
 
             if (showBottomTabBar && !MultiSelectDockState.isActive) {

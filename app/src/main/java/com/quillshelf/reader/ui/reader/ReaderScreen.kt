@@ -324,6 +324,11 @@ fun ReaderScreen(
     val isTtsActiveForThisBook = activeBookIdStr != null &&
         ttsState.isVisible &&
         ttsState.bookId == activeBookIdStr
+    val ttsBottomClearanceDp = when {
+        isTtsActiveForThisBook && !isTtsPlayerCollapsed -> 74.dp
+        isTtsActiveForThisBook -> 64.dp
+        else -> 0.dp
+    }
     val kokoroDownloadState = ttsDownloads[TtsVoiceCatalog.KOKORO_PACK_ID]
 
     LaunchedEffect(kokoroDownloadState, showKokoroDownloadPrompt) {
@@ -1192,7 +1197,7 @@ fun ReaderScreen(
                                             val gapPx = with(density) { 26.dp.toPx() }
                                             val belowGapPx = with(density) { 34.dp.toPx() }
                                             val minTopPx = with(density) { (if (uiState.isChromeVisible) 76.dp else 12.dp).toPx() }
-                                            val bottomMarginPx = with(density) { (if (uiState.isChromeVisible) 168.dp else 14.dp).toPx() }
+                                            val bottomMarginPx = with(density) { ((if (uiState.isChromeVisible) 168.dp else 14.dp) + ttsBottomClearanceDp).toPx() }
                                             val viewH = viewportHeightPx.floatValue.coerceAtLeast(1f)
                                             val localTop = boundsDocx.top.coerceIn(0f, viewH)
                                             val localBottom = boundsDocx.bottom.coerceIn(localTop, viewH)
@@ -1410,6 +1415,7 @@ fun ReaderScreen(
                                                 )
                                             }
                                         },
+                                        bottomClearanceDp = (if (uiState.isChromeVisible) 168.dp else 24.dp) + ttsBottomClearanceDp,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
@@ -1575,7 +1581,7 @@ fun ReaderScreen(
                                             val gapPx = with(density) { 26.dp.toPx() }
                                             val belowGapPx = with(density) { 34.dp.toPx() }
                                             val minTopPx = with(density) { (if (uiState.isChromeVisible) 76.dp else 12.dp).toPx() }
-                                            val bottomMarginPx = with(density) { (if (uiState.isChromeVisible) 168.dp else 14.dp).toPx() }
+                                            val bottomMarginPx = with(density) { ((if (uiState.isChromeVisible) 168.dp else 14.dp) + ttsBottomClearanceDp).toPx() }
                                             val viewH = viewportHeightPx.floatValue.coerceAtLeast(1f)
                                             val localTop = (selection.selectionBoundsInRoot.top - reflowBoxOriginInRoot.y)
                                                 .coerceIn(0f, viewH)
@@ -2558,7 +2564,7 @@ fun ReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (uiState.isChromeVisible) 136.dp else 44.dp)
+                .padding(bottom = (if (uiState.isChromeVisible) 136.dp else 44.dp) + ttsBottomClearanceDp)
         ) {
             if (returnPage != null) {
                 Surface(
@@ -2716,7 +2722,7 @@ fun ReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (uiState.isChromeVisible) 140.dp else 48.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = (if (uiState.isChromeVisible) 140.dp else 48.dp) + ttsBottomClearanceDp, start = 16.dp, end = 16.dp)
                 .zIndex(5f)
         )
 

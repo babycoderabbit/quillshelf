@@ -9,7 +9,9 @@ import androidx.core.content.FileProvider
 import com.quillshelf.reader.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -48,7 +50,7 @@ class ApkUpdateDownloader @Inject constructor(
     suspend fun downloadAndInstall(
         apkUrl: String,
         onProgress: (Float) -> Unit
-    ) {
+    ): Boolean {
         val trimmedUrl = apkUrl.trim()
         val parsedUrl = runCatching { URL(trimmedUrl) }.getOrNull()
         if (parsedUrl == null ||
@@ -72,7 +74,7 @@ class ApkUpdateDownloader @Inject constructor(
             )
         }
         if (!isDownloading.compareAndSet(false, true)) {
-            return
+            return false
         }
         try {
             val apkFile = withContext(ioDispatcher) {
@@ -112,6 +114,7 @@ class ApkUpdateDownloader @Inject constructor(
                     connection.inputStream.use { input ->
                         FileOutputStream(targetFile).use { output ->
                             while (true) {
+                                coroutineContext.ensureActive()
                                 val read = input.read(buffer)
                                 if (read <= 0) break
                                 downloaded += read
@@ -127,6 +130,9 @@ class ApkUpdateDownloader @Inject constructor(
                             }
                         }
                     }
+                } catch (t: Throwable) {
+                    targetFile.delete()
+                    throw t
                 } finally {
                     connection.disconnect()
                 }
@@ -149,6 +155,7 @@ class ApkUpdateDownloader @Inject constructor(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(installIntent)
+            return true
         } finally {
             isDownloading.set(false)
         }

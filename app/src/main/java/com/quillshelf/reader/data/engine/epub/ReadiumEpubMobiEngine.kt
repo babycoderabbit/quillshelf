@@ -11,6 +11,7 @@ import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.document.Document
 import com.quillshelf.reader.domain.model.document.DocumentChapter
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import org.readium.r2.shared.publication.Link
@@ -50,11 +51,6 @@ class ReadiumEpubMobiEngine @Inject constructor(
     }
 
     override suspend fun parse(book: Book): Document = withContext(ioDispatcher) {
-        val readiumDoc = runCatching { tryParseWithReadium(book) }.getOrNull()
-        if (readiumDoc != null) {
-            return@withContext readiumDoc
-        }
-
         if (book.format == BookFormat.MOBI) {
             val bytes = inputSource.readBytes(book.filePath)
             return@withContext MobiBinaryParser.parse(
@@ -63,6 +59,13 @@ class ReadiumEpubMobiEngine @Inject constructor(
                 fallbackAuthor = book.author,
                 bytes = bytes
             )
+        }
+
+        val readiumDoc = runCatching { tryParseWithReadium(book) }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrNull()
+        if (readiumDoc != null) {
+            return@withContext readiumDoc
         }
 
         error("Failed to open ${book.format.name} document with Readium: ${book.filePath}")
@@ -82,10 +85,21 @@ class ReadiumEpubMobiEngine @Inject constructor(
                 assetRetriever.retrieve(absoluteUrl).getOrElse { return null }
             }
         }
-        val publication = publicationOpener.open(
-            asset = asset,
-            allowUserInteraction = false
-        ).getOrElse { return null }
+        val publication = try {
+            publicationOpener.open(
+                asset = asset,
+                allowUserInteraction = false
+            ).getOrElse {
+                runCatching { asset.close() }
+                return null
+            }
+        } catch (e: CancellationException) {
+            runCatching { asset.close() }
+            throw e
+        } catch (_: Throwable) {
+            runCatching { asset.close() }
+            return null
+        }
 
         return try {
             extractDocumentFromPublication(publication, book)

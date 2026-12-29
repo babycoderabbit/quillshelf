@@ -74,6 +74,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.theme.LocalAppStrings
+import com.quillshelf.reader.ui.theme.LocalExtraBottomBarPadding
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -105,10 +106,12 @@ fun CollectionsScreen(
         viewModel.clearSelectedCollection()
     }
 
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val extraBottomPadding = LocalExtraBottomBarPadding.current
+
     LiquidGlassBackdrop {
         if (selectedCollection == null) {
-            val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
@@ -118,7 +121,7 @@ fun CollectionsScreen(
                         start = horizontalPadding,
                         end = horizontalPadding,
                         top = statusBarTop + 16.dp,
-                        bottom = 112.dp + navBarBottom
+                        bottom = 112.dp + navBarBottom + extraBottomPadding
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
@@ -325,6 +328,12 @@ fun CollectionsScreen(
                 actionRowContent = { item ->
                     actionsController.ActionRow(item)
                 },
+                contentPadding = PaddingValues(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = statusBarTop + 16.dp,
+                    bottom = 112.dp + navBarBottom + extraBottomPadding
+                ),
                 headerContent = {
                     if (actionsController.isMultiSelectMode) {
                         actionsController.SelectionTopBar()

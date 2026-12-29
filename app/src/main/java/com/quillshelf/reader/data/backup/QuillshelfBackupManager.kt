@@ -3,6 +3,8 @@ package com.quillshelf.reader.data.backup
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import androidx.room.withTransaction
+import com.quillshelf.reader.data.local.database.QuillshelfDatabase
 import com.quillshelf.reader.data.local.database.dao.AnnotationDao
 import com.quillshelf.reader.data.local.database.dao.BookDao
 import com.quillshelf.reader.data.local.database.dao.BookReaderSettingsDao
@@ -29,20 +31,80 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.URLDecoder
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class QuillshelfBackupManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+class QuillshelfBackupManager private constructor(
+    private val context: Context,
     private val bookDao: BookDao,
     private val readingProgressDao: ReadingProgressDao,
     private val annotationDao: AnnotationDao,
     private val collectionDao: CollectionDao,
     private val dictionaryDao: DictionaryDao,
     private val readerPreferencesDataStore: ReaderPreferencesDataStore,
-    private val bookReaderSettingsDao: BookReaderSettingsDao
+    private val bookReaderSettingsDao: BookReaderSettingsDao,
+    private val database: QuillshelfDatabase?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit
 ) {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        bookDao: BookDao,
+        readingProgressDao: ReadingProgressDao,
+        annotationDao: AnnotationDao,
+        collectionDao: CollectionDao,
+        dictionaryDao: DictionaryDao,
+        readerPreferencesDataStore: ReaderPreferencesDataStore,
+        bookReaderSettingsDao: BookReaderSettingsDao,
+        database: QuillshelfDatabase
+    ) : this(
+        context = context,
+        bookDao = bookDao,
+        readingProgressDao = readingProgressDao,
+        annotationDao = annotationDao,
+        collectionDao = collectionDao,
+        dictionaryDao = dictionaryDao,
+        readerPreferencesDataStore = readerPreferencesDataStore,
+        bookReaderSettingsDao = bookReaderSettingsDao,
+        database = database,
+        marker = Unit
+    )
+
+    constructor(
+        context: Context,
+        bookDao: BookDao,
+        readingProgressDao: ReadingProgressDao,
+        annotationDao: AnnotationDao,
+        collectionDao: CollectionDao,
+        dictionaryDao: DictionaryDao,
+        readerPreferencesDataStore: ReaderPreferencesDataStore,
+        bookReaderSettingsDao: BookReaderSettingsDao
+    ) : this(
+        context = context,
+        bookDao = bookDao,
+        readingProgressDao = readingProgressDao,
+        annotationDao = annotationDao,
+        collectionDao = collectionDao,
+        dictionaryDao = dictionaryDao,
+        readerPreferencesDataStore = readerPreferencesDataStore,
+        bookReaderSettingsDao = bookReaderSettingsDao,
+        database = null,
+        marker = Unit
+    )
+
+    private fun extractDisplayFileName(filePath: String): String {
+        if (filePath.startsWith("content://", ignoreCase = true)) {
+            val withoutQuery = filePath.substringBefore('?').substringBefore('#')
+            val decoded = runCatching {
+                URLDecoder.decode(withoutQuery, Charsets.UTF_8.name())
+            }.getOrDefault(withoutQuery)
+            return decoded.substringAfterLast('/').substringAfterLast(':')
+        }
+        return File(filePath).name
+    }
 
     fun autoBackupFile(): File = File(context.filesDir, AUTO_BACKUP_RELATIVE_PATH)
 
@@ -89,7 +151,7 @@ class QuillshelfBackupManager @Inject constructor(
         val progressArray = JSONArray()
         val annotationsArray = JSONArray()
         for (book in books) {
-            val fileName = File(book.filePath).name
+            val fileName = extractDisplayFileName(book.filePath)
             val progress = readingProgressDao.observeProgress(book.id).first()
             if (progress != null) {
                 progressArray.put(
@@ -145,7 +207,7 @@ class QuillshelfBackupManager @Inject constructor(
                             if (!member.contentHash.isNullOrBlank()) {
                                 put("contentHash", member.contentHash)
                             }
-                            put("fileName", File(member.filePath).name)
+                            put("fileName", extractDisplayFileName(member.filePath))
                             put("fileSizeBytes", member.fileSizeBytes)
                         }
                     )
@@ -178,7 +240,7 @@ class QuillshelfBackupManager @Inject constructor(
         val bookFlagsArray = JSONArray()
         val bookSettingsArray = JSONArray()
         for (book in books) {
-            val fileName = File(book.filePath).name
+            val fileName = extractDisplayFileName(book.filePath)
             if (
                 book.isFavorite ||
                 book.toRead ||
@@ -245,8 +307,22 @@ class QuillshelfBackupManager @Inject constructor(
             return@withContext file
         }
         val json = buildBackupJson()
-        file.parentFile?.mkdirs()
-        file.writeText(json, Charsets.UTF_8)
+        val parentDir = file.parentFile?.apply { mkdirs() }
+        val tempFile = File(parentDir, "${file.name}.tmp")
+        try {
+            tempFile.outputStream().use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            if (!tempFile.renameTo(file)) {
+                tempFile.copyTo(file, overwrite = true)
+                tempFile.delete()
+            }
+        } catch (t: Throwable) {
+            tempFile.delete()
+            throw t
+        }
 
         val folderUriRaw = runCatching {
             readerPreferencesDataStore.settings.first().backupFolderUri
@@ -328,7 +404,11 @@ class QuillshelfBackupManager @Inject constructor(
     suspend fun exportBackupToUri(uri: Uri): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val json = buildBackupJson()
-            val stream = context.contentResolver.openOutputStream(uri) ?: return@withContext false
+            val stream = try {
+                context.contentResolver.openOutputStream(uri, "wt")
+            } catch (_: IllegalArgumentException) {
+                context.contentResolver.openOutputStream(uri, "w")
+            } ?: return@withContext false
             stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
             true
         }.getOrDefault(false)
@@ -354,7 +434,7 @@ class QuillshelfBackupManager @Inject constructor(
             .mapValues { it.value.first() }
         val booksByNameAndSize = orderedBooks
             .filter { it.fileSizeBytes > 0L }
-            .groupBy { File(it.filePath).name.lowercase() to it.fileSizeBytes }
+            .groupBy { extractDisplayFileName(it.filePath).lowercase() to it.fileSizeBytes }
             .mapValues { it.value.first() }
 
         fun resolveBook(
@@ -370,14 +450,15 @@ class QuillshelfBackupManager @Inject constructor(
                 booksByHash[contentHash.lowercase()]?.let { return it }
             }
             val effectiveName = fileName?.takeIf { it.isNotBlank() }
-                ?: filePath.takeIf { it.isNotBlank() }?.let { File(it).name }
+                ?: filePath.takeIf { it.isNotBlank() }?.let { extractDisplayFileName(it) }
             if (!effectiveName.isNullOrBlank() && fileSizeBytes > 0L) {
                 booksByNameAndSize[effectiveName.lowercase() to fileSizeBytes]?.let { return it }
             }
             return null
         }
 
-        var restoredCount = 0
+        suspend fun runImport(): Int {
+            var restoredCount = 0
 
         val progressArray = root.optJSONArray("readingProgress")
         if (progressArray != null) {
@@ -634,7 +715,14 @@ class QuillshelfBackupManager @Inject constructor(
             }
         }
 
-        return restoredCount
+            return restoredCount
+        }
+
+        return if (database != null) {
+            database.withTransaction { runImport() }
+        } else {
+            runImport()
+        }
     }
 
     suspend fun importBackupFromUri(uri: Uri): Int = withContext(Dispatchers.IO) {

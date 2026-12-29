@@ -71,8 +71,15 @@ class TrashFileManager(
                     input.copyTo(output)
                 }
             }
-            source.delete()
-            true
-        }.getOrDefault(false)
+            if (!source.delete()) {
+                runCatching { destination.delete() }
+                false
+            } else {
+                true
+            }
+        }.getOrElse {
+            runCatching { destination.delete() }
+            false
+        }
     }
 }

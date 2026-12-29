@@ -8,13 +8,16 @@ import com.quillshelf.reader.domain.model.document.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.util.Locale
 import java.util.zip.ZipInputStream
-import javax.xml.parsers.DocumentBuilderFactory
 
 object DocxXmlParser {
 
     private const val WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    private const val MAX_ENTRY_BYTES = 10L * 1024L * 1024L
+    private const val MAX_TOTAL_BYTES = 50L * 1024L * 1024L
 
     private data class StyleInfo(
         val headingLevel: Int? = null,
@@ -32,13 +35,27 @@ object DocxXmlParser {
         var stylesXmlBytes: ByteArray? = null
         var numberingXmlBytes: ByteArray? = null
 
+        var totalBytesRead = 0L
         ZipInputStream(inputStream).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
-                when (entry.name) {
-                    "word/document.xml" -> documentXmlBytes = zip.readBytes()
-                    "word/styles.xml" -> stylesXmlBytes = zip.readBytes()
-                    "word/numbering.xml" -> numberingXmlBytes = zip.readBytes()
+                val normalizedName = entry.name.replace('\\', '/').lowercase(Locale.ROOT)
+                when (normalizedName) {
+                    "word/document.xml" -> {
+                        val bytes = readZipEntryBounded(zip, totalBytesRead)
+                        totalBytesRead += bytes.size
+                        documentXmlBytes = bytes
+                    }
+                    "word/styles.xml" -> {
+                        val bytes = readZipEntryBounded(zip, totalBytesRead)
+                        totalBytesRead += bytes.size
+                        stylesXmlBytes = bytes
+                    }
+                    "word/numbering.xml" -> {
+                        val bytes = readZipEntryBounded(zip, totalBytesRead)
+                        totalBytesRead += bytes.size
+                        numberingXmlBytes = bytes
+                    }
                 }
                 zip.closeEntry()
                 entry = zip.nextEntry
@@ -238,18 +255,22 @@ object DocxXmlParser {
         val numPr = pPr?.firstChildElement("numPr")
         val listPrefix = if (numPr != null && !isHeading) {
             val numId = numPr.firstChildElement("numId")?.getWordAttr("val") ?: "0"
-            val ilvl = numPr.firstChildElement("ilvl")?.getWordAttr("val")?.toIntOrNull() ?: 0
-            val indent = "  ".repeat(ilvl.coerceIn(0, 4))
-            val isOrdered = numberingMap[numId]?.get(ilvl) == true
-            if (isOrdered) {
-                val counterKey = "$numId:$ilvl"
-                val nextNum = (listCounters[counterKey] ?: 0) + 1
-                listCounters[counterKey] = nextNum
-                listCounters.keys.filter { it.startsWith("$numId:") && (it.substringAfter(':').toIntOrNull() ?: 0) > ilvl }
-                    .forEach { listCounters.remove(it) }
-                "$indent$nextNum. "
+            if (numId == "0") {
+                null
             } else {
-                "$indent• "
+                val ilvl = numPr.firstChildElement("ilvl")?.getWordAttr("val")?.toIntOrNull() ?: 0
+                val indent = "  ".repeat(ilvl.coerceIn(0, 4))
+                val isOrdered = numberingMap[numId]?.get(ilvl) == true
+                if (isOrdered) {
+                    val counterKey = "$numId:$ilvl"
+                    val nextNum = (listCounters[counterKey] ?: 0) + 1
+                    listCounters[counterKey] = nextNum
+                    listCounters.keys.filter { it.startsWith("$numId:") && (it.substringAfter(':').toIntOrNull() ?: 0) > ilvl }
+                        .forEach { listCounters.remove(it) }
+                    "$indent$nextNum. "
+                } else {
+                    "$indent• "
+                }
             }
         } else {
             null
@@ -327,8 +348,9 @@ object DocxXmlParser {
     private fun resolveHeadingLevel(styleId: String, styleName: String): Int? {
         val candidate = "$styleId $styleName".lowercase()
         return when {
+            candidate.contains("subtitle") -> 2
             candidate.contains("heading 1") || candidate.contains("heading1") || candidate.contains("title") -> 1
-            candidate.contains("heading 2") || candidate.contains("heading2") || candidate.contains("subtitle") -> 2
+            candidate.contains("heading 2") || candidate.contains("heading2") -> 2
             candidate.contains("heading 3") || candidate.contains("heading3") -> 3
             else -> null
         }
@@ -364,8 +386,22 @@ object DocxXmlParser {
         return localName ?: tagName.substringAfter(':')
     }
 
-    private fun newXmlBuilder() = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = true
-        runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-    }.newDocumentBuilder()
+    private fun readZipEntryBounded(zip: ZipInputStream, currentTotalBytes: Long): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var entryBytes = 0L
+        while (true) {
+            val read = zip.read(buffer)
+            if (read == -1) break
+            entryBytes += read
+            if (entryBytes > MAX_ENTRY_BYTES) {
+                throw IllegalStateException("DOCX XML entry exceeds maximum allowed size ($MAX_ENTRY_BYTES bytes)")
+            }
+            if (currentTotalBytes + entryBytes > MAX_TOTAL_BYTES) {
+                throw IllegalStateException("DOCX extracted XML exceeds maximum allowed total size ($MAX_TOTAL_BYTES bytes)")
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
 }

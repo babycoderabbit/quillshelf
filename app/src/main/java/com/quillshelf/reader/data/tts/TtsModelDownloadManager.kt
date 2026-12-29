@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,8 +23,10 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,10 +43,23 @@ class TtsModelDownloadManager @Inject constructor(
         get() = File(context.filesDir, MODELS_DIR_NAME).apply { mkdirs() }
 
     private val _downloadStates = MutableStateFlow<Map<String, TtsModelDownloadState>>(
-        buildInitialStates()
+        TtsVoiceCatalog.downloadablePacks.associate { pack -> pack.id to TtsModelDownloadState.Idle }
     )
     val downloadStates: StateFlow<Map<String, TtsModelDownloadState>> = _downloadStates.asStateFlow()
 
+    init {
+        applicationScope.launch(ioDispatcher) {
+            val diskStates = buildInitialStates()
+            _downloadStates.update { current ->
+                diskStates.mapValues { (packId, diskState) ->
+                    val existing = current[packId]
+                    if (existing != null && existing != TtsModelDownloadState.Idle) existing else diskState
+                }
+            }
+        }
+    }
+
+    private val jobLock = Any()
     private val activeJobs = ConcurrentHashMap<String, Job>()
 
     private fun buildInitialStates(): Map<String, TtsModelDownloadState> =
@@ -84,72 +100,88 @@ class TtsModelDownloadManager @Inject constructor(
     fun downloadPack(packId: String) {
         val pack = TtsVoiceCatalog.findPack(packId) ?: return
         if (pack.engineType == TtsEngineType.SYSTEM) return
-        if (activeJobs[packId]?.isActive == true) return
-        if (isPackDownloaded(packId)) {
-            updateState(packId, TtsModelDownloadState.Downloaded)
-            return
-        }
 
-        val job = applicationScope.launch(ioDispatcher) {
-            val archiveFile = File(modelsRootDir, "${pack.id}.tar.bz2.part")
-            val extractTempDir = File(modelsRootDir, "${pack.id}.extracting")
-            val finalDir = packDirFor(pack.id)
-
-            try {
-                updateState(
-                    packId,
-                    TtsModelDownloadState.Downloading(
-                        progress = 0f,
-                        bytesDownloaded = 0L,
-                        totalBytes = pack.approxSizeBytes
-                    )
-                )
-
-                downloadArchive(pack, archiveFile)
-                coroutineContext.ensureActive()
-
-                updateState(packId, TtsModelDownloadState.Extracting)
-                extractTempDir.deleteRecursively()
-                extractTempDir.mkdirs()
-
-                extractTarBz2Safely(archiveFile, extractTempDir)
-                coroutineContext.ensureActive()
-
-                val sourceDir = unwrapSingleChildDir(extractTempDir)
-                if (!hasModelFiles(sourceDir)) {
-                    throw IllegalStateException("Downloaded voice pack is missing required model files.")
-                }
-
-                finalDir.deleteRecursively()
-                if (!sourceDir.renameTo(finalDir)) {
-                    sourceDir.copyRecursively(finalDir, overwrite = true)
-                }
-                File(finalDir, READY_MARKER_FILE).writeText("ok")
+        synchronized(jobLock) {
+            if (activeJobs[packId]?.isActive == true) return
+            if (isPackDownloaded(packId)) {
                 updateState(packId, TtsModelDownloadState.Downloaded)
-            } catch (ce: CancellationException) {
-                updateState(
-                    packId,
-                    if (isPackDownloaded(packId)) TtsModelDownloadState.Downloaded else TtsModelDownloadState.Idle
-                )
-                throw ce
-            } catch (e: Exception) {
-                updateState(
-                    packId,
-                    TtsModelDownloadState.Error(
-                        e.message?.takeIf { it.isNotBlank() } ?: "Failed to download voice pack."
-                    )
-                )
-            } finally {
-                archiveFile.delete()
-                extractTempDir.deleteRecursively()
-                activeJobs.remove(packId)
+                return
             }
+
+            val runId = UUID.randomUUID().toString()
+            val job = applicationScope.launch(ioDispatcher) {
+                val archiveFile = File(modelsRootDir, "${pack.id}.${runId}.tar.bz2.part")
+                val extractTempDir = File(modelsRootDir, "${pack.id}.${runId}.extracting")
+                val finalDir = packDirFor(pack.id)
+
+                try {
+                    updateState(
+                        packId,
+                        TtsModelDownloadState.Downloading(
+                            progress = 0f,
+                            bytesDownloaded = 0L,
+                            totalBytes = pack.approxSizeBytes
+                        )
+                    )
+
+                    downloadArchive(pack, archiveFile)
+                    coroutineContext.ensureActive()
+
+                    updateState(packId, TtsModelDownloadState.Extracting)
+                    extractTempDir.deleteRecursively()
+                    extractTempDir.mkdirs()
+
+                    extractTarBz2Safely(archiveFile, extractTempDir)
+                    coroutineContext.ensureActive()
+
+                    val sourceDir = unwrapSingleChildDir(extractTempDir)
+                    if (!hasModelFiles(sourceDir)) {
+                        throw IllegalStateException("Downloaded voice pack is missing required model files.")
+                    }
+
+                    coroutineContext.ensureActive()
+                    finalDir.deleteRecursively()
+                    if (!sourceDir.renameTo(finalDir)) {
+                        coroutineContext.ensureActive()
+                        val copied = sourceDir.copyRecursively(finalDir, overwrite = true)
+                        if (!copied || !hasModelFiles(finalDir)) {
+                            finalDir.deleteRecursively()
+                            throw IOException("Insufficient storage or failed to install voice pack.")
+                        }
+                    }
+                    coroutineContext.ensureActive()
+                    File(finalDir, READY_MARKER_FILE).writeText("ok")
+                    updateState(packId, TtsModelDownloadState.Downloaded)
+                } catch (ce: CancellationException) {
+                    updateState(
+                        packId,
+                        if (isPackDownloaded(packId)) TtsModelDownloadState.Downloaded else TtsModelDownloadState.Idle
+                    )
+                    throw ce
+                } catch (e: Exception) {
+                    updateState(
+                        packId,
+                        TtsModelDownloadState.Error(
+                            e.message?.takeIf { it.isNotBlank() } ?: "Failed to download voice pack."
+                        )
+                    )
+                } finally {
+                    archiveFile.delete()
+                    extractTempDir.deleteRecursively()
+                    coroutineContext[Job]?.let { currentJob ->
+                        synchronized(jobLock) {
+                            activeJobs.remove(packId, currentJob)
+                        }
+                    }
+                }
+            }
+            activeJobs[packId] = job
         }
-        activeJobs[packId] = job
     }
 
     fun cancelDownload(packId: String) {
-        activeJobs.remove(packId)?.cancel()
+        val job = synchronized(jobLock) { activeJobs.remove(packId) }
+        job?.cancel()
         val state = if (isPackDownloaded(packId)) {
             TtsModelDownloadState.Downloaded
         } else {
@@ -159,7 +191,8 @@ class TtsModelDownloadManager @Inject constructor(
     }
 
     suspend fun deletePack(packId: String): Boolean = withContext(ioDispatcher) {
-        activeJobs.remove(packId)?.cancel()
+        val job = synchronized(jobLock) { activeJobs.remove(packId) }
+        job?.cancelAndJoin()
         val dir = packDirFor(packId)
         val deleted = !dir.exists() || dir.deleteRecursively()
         updateState(packId, TtsModelDownloadState.Idle)

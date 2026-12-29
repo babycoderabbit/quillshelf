@@ -50,6 +50,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.UpdateAvailableDialog
 import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.theme.LocalAppStrings
+import com.quillshelf.reader.ui.theme.LocalExtraBottomBarPadding
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -157,7 +158,7 @@ fun SettingsScreen(
                     start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
                     end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
                     top = statusBarTop + 16.dp,
-                    bottom = navBarBottom + 112.dp
+                    bottom = navBarBottom + 112.dp + LocalExtraBottomBarPadding.current
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {

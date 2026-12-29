@@ -267,6 +267,7 @@ internal fun detectSpatialTables(pages: List<ExtractedPdfPage>): List<ExtractedP
         )
 
         val output = mutableListOf<ExtractedPdfBlock>()
+        var tableDetected = false
         var i = 0
         while (i < blocks.size) {
             if (blocks[i].isImageOrVector) {
@@ -338,6 +339,7 @@ internal fun detectSpatialTables(pages: List<ExtractedPdfPage>): List<ExtractedP
                             )
                         )
                     )
+                    tableDetected = true
                     i = cursor
                     continue
                 }
@@ -347,7 +349,7 @@ internal fun detectSpatialTables(pages: List<ExtractedPdfPage>): List<ExtractedP
             i++
         }
 
-        page.copy(blocks = output)
+        if (tableDetected) page.copy(blocks = output) else page
     }
 }
 
@@ -602,6 +604,9 @@ class MuPdfEngine @Inject constructor(
     override suspend fun parse(book: Book): Document = withContext(ioDispatcher) {
         val (pdfDoc, tempFile) = openFitzDocument(book.filePath)
         try {
+            if (pdfDoc.needsPassword()) {
+                throw IllegalStateException("This PDF is password-protected.")
+            }
             val metaTitle = pdfDoc.getMetaData(FitzDocument.META_INFO_TITLE)?.trim().orEmpty()
             val metaAuthor = pdfDoc.getMetaData(FitzDocument.META_INFO_AUTHOR)?.trim()?.ifEmpty { null }
             val resolvedTitle = metaTitle.ifEmpty { book.title }
@@ -990,7 +995,6 @@ class MuPdfEngine @Inject constructor(
                     )
                 )
             }
-            blocks.sortWith(compareBy<ExtractedPdfBlock>({ it.bbox.y0 }, { it.bbox.x0 }))
         }
         return blocks
     }

@@ -58,7 +58,16 @@ class DocumentRepositoryImpl @Inject constructor(
                     orderIndex = docChapter.orderIndex
                 )
             }
-            chapterRepository.replaceChaptersForBook(book.id, chapterEntities)
+            val existingChapters = chapterRepository.observeChaptersForBook(book.id).firstOrNull().orEmpty()
+            val chaptersUnchanged = existingChapters.size == chapterEntities.size &&
+                existingChapters.zip(chapterEntities).all { (existing, parsedChapter) ->
+                    existing.orderIndex == parsedChapter.orderIndex &&
+                        existing.chapterTitle == parsedChapter.chapterTitle &&
+                        existing.startPosition == parsedChapter.startPosition
+                }
+            if (!chaptersUnchanged) {
+                chapterRepository.replaceChaptersForBook(book.id, chapterEntities)
+            }
         } else {
             chapterRepository.replaceChaptersForBook(book.id, emptyList())
         }

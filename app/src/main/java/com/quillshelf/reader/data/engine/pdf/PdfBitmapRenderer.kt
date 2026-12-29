@@ -94,6 +94,11 @@ object PdfBitmapRenderer {
                 val cacheDir = File(context.cacheDir, "pdf_cache").apply { mkdirs() }
                 val safeName = "active_${filePath.hashCode().toUInt().toString(16)}.pdf"
                 val tempFile = File(cacheDir, safeName)
+                cacheDir.listFiles { file ->
+                    file.isFile && file.name.startsWith("active_") && file.name.endsWith(".pdf") && file.name != safeName
+                }?.forEach { stale ->
+                    runCatching { stale.delete() }
+                }
                 val copied = runCatching {
                     context.contentResolver.openInputStream(Uri.parse(filePath))?.use { input ->
                         tempFile.outputStream().use { output ->
@@ -137,7 +142,12 @@ object PdfBitmapRenderer {
         val localFile = getOrCacheLocalFile(context, filePath) ?: return null
         return runCatching {
             val pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
-            val renderer = PdfRenderer(pfd)
+            val renderer = try {
+                PdfRenderer(pfd)
+            } catch (t: Throwable) {
+                runCatching { pfd.close() }
+                throw t
+            }
             cachedPfd = pfd
             cachedRenderer = renderer
             renderer

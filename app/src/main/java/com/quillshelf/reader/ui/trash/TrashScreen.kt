@@ -50,6 +50,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassBackdrop
 import com.quillshelf.reader.ui.components.LiquidGlassCircleButton
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.theme.LocalAppStrings
+import com.quillshelf.reader.ui.theme.LocalExtraBottomBarPadding
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -78,7 +79,7 @@ fun TrashScreen(
                     start = horizontalPadding,
                     end = horizontalPadding,
                     top = statusBarTop + 16.dp,
-                    bottom = 112.dp + navBarBottom
+                    bottom = 112.dp + navBarBottom + LocalExtraBottomBarPadding.current
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier

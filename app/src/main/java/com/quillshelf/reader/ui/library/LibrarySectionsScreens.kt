@@ -70,6 +70,7 @@ import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.components.sortBooks
 import com.quillshelf.reader.ui.theme.LocalAppStrings
+import com.quillshelf.reader.ui.theme.LocalExtraBottomBarPadding
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
@@ -172,6 +173,7 @@ fun ReadingNowScreen(
             actionRowContent = { item ->
                 actionsController.ActionRow(item)
             },
+            contentPadding = defaultSectionContentPadding(),
             headerContent = {
                 if (actionsController.isMultiSelectMode) {
                     actionsController.SelectionTopBar()
@@ -322,6 +324,7 @@ fun BooksAndDocumentsScreen(
                 actionRowContent = { item ->
                     actionsController.ActionRow(item)
                 },
+                contentPadding = defaultSectionContentPadding(),
                 headerContent = headerBlock,
                 emptyContent = {
                     SectionEmptyGlassCard(
@@ -420,6 +423,7 @@ fun FavoritesScreen(
             actionRowContent = { item ->
                 actionsController.ActionRow(item)
             },
+            contentPadding = defaultSectionContentPadding(),
             headerContent = {
                 if (actionsController.isMultiSelectMode) {
                     actionsController.SelectionTopBar()
@@ -495,6 +499,7 @@ fun ToReadScreen(
             actionRowContent = { item ->
                 actionsController.ActionRow(item)
             },
+            contentPadding = defaultSectionContentPadding(),
             headerContent = {
                 if (actionsController.isMultiSelectMode) {
                     actionsController.SelectionTopBar()
@@ -570,6 +575,7 @@ fun HaveReadScreen(
             actionRowContent = { item ->
                 actionsController.ActionRow(item)
             },
+            contentPadding = defaultSectionContentPadding(),
             headerContent = {
                 if (actionsController.isMultiSelectMode) {
                     actionsController.SelectionTopBar()
@@ -654,6 +660,7 @@ fun DownloadsScreen(
             actionRowContent = { item ->
                 actionsController.ActionRow(item)
             },
+            contentPadding = defaultSectionContentPadding(),
             headerContent = {
                 if (actionsController.isMultiSelectMode) {
                     actionsController.SelectionTopBar()
@@ -719,6 +726,20 @@ private fun buildGroupedSections(books: List<BookWithProgress>): List<BookSectio
 }
 
 @Composable
+private fun defaultSectionContentPadding(): PaddingValues {
+    val widthSizeClass = LocalWindowWidthSizeClass.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val extraBottomPadding = LocalExtraBottomBarPadding.current
+    return PaddingValues(
+        start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
+        end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
+        top = statusBarTop + 16.dp,
+        bottom = 112.dp + navBarBottom + extraBottomPadding
+    )
+}
+
+@Composable
 private fun GroupedBookCollectionView(
     sections: List<BookSectionGroup>,
     layoutMode: LibraryLayoutMode,
@@ -730,14 +751,7 @@ private fun GroupedBookCollectionView(
     headerContent: @Composable () -> Unit
 ) {
     val widthSizeClass = LocalWindowWidthSizeClass.current
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val resolvedPadding = PaddingValues(
-        start = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
-        end = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp,
-        top = statusBarTop + 16.dp,
-        bottom = 112.dp + navBarBottom
-    )
+    val resolvedPadding = defaultSectionContentPadding()
 
     when (layoutMode) {
         LibraryLayoutMode.GRID -> {

@@ -34,6 +34,8 @@ class TtsPlaybackService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var mediaSession: MediaSessionCompat
     private lateinit var notificationManager: NotificationManager
+    private var isForegroundStarted = false
+    private var isDetached = false
 
     override fun onCreate() {
         super.onCreate()
@@ -68,30 +70,40 @@ class TtsPlaybackService : Service() {
         serviceScope.launch {
             controller.state.collectLatest { state ->
                 if (!state.isVisible) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    if (isForegroundStarted) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        isForegroundStarted = false
+                        isDetached = false
+                        stopSelf()
+                    }
                     return@collectLatest
                 }
                 updateMediaSession(state)
                 val notification = buildNotification(state)
-                notificationManager.notify(NOTIFICATION_ID, notification)
+                if (state.isPlaying && isDetached) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                    isForegroundStarted = true
+                    isDetached = false
+                } else if (!state.isPlaying && isForegroundStarted && !isDetached) {
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                    isDetached = true
+                    notificationManager.notify(NOTIFICATION_ID, notification)
+                } else {
+                    notificationManager.notify(NOTIFICATION_ID, notification)
+                }
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_PLAY_PAUSE -> controller.togglePlayPause()
-            ACTION_NEXT -> controller.next()
-            ACTION_PREV -> controller.previous()
-            ACTION_STOP -> {
-                controller.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return START_NOT_STICKY
-            }
-        }
-
         val notification = buildNotification(controller.state.value)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -101,6 +113,22 @@ class TtsPlaybackService : Service() {
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
+        }
+        isForegroundStarted = true
+        isDetached = false
+
+        when (intent?.action) {
+            ACTION_PLAY_PAUSE -> controller.togglePlayPause()
+            ACTION_NEXT -> controller.next()
+            ACTION_PREV -> controller.previous()
+            ACTION_STOP -> {
+                controller.stop()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                isForegroundStarted = false
+                isDetached = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
 
         return START_NOT_STICKY
@@ -150,6 +178,7 @@ class TtsPlaybackService : Service() {
             0,
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_TTS_BOOK_ID, state.bookId?.toLongOrNull() ?: -1L)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -182,6 +211,7 @@ class TtsPlaybackService : Service() {
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(openAppIntent)
+            .setDeleteIntent(stopIntent)
             .setOngoing(state.isPlaying)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -231,5 +261,6 @@ class TtsPlaybackService : Service() {
         const val ACTION_NEXT = "com.quillshelf.reader.tts.ACTION_NEXT"
         const val ACTION_PREV = "com.quillshelf.reader.tts.ACTION_PREV"
         const val ACTION_STOP = "com.quillshelf.reader.tts.ACTION_STOP"
+        const val EXTRA_TTS_BOOK_ID = "com.quillshelf.reader.tts.EXTRA_TTS_BOOK_ID"
     }
 }

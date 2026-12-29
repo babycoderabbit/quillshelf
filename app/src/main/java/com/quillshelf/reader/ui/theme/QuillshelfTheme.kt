@@ -13,10 +13,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowInsetsControllerCompat
 import com.quillshelf.reader.domain.model.AccentPreset
@@ -48,6 +50,8 @@ val LocalGlassColors = staticCompositionLocalOf {
 val LocalWindowWidthSizeClass = staticCompositionLocalOf {
     WindowWidthSizeClass.Compact
 }
+
+val LocalExtraBottomBarPadding = compositionLocalOf { 0.dp }
 
 private val QuillshelfTypography = Typography().let { base ->
     base.copy(
