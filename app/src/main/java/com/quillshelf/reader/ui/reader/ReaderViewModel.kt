@@ -13,6 +13,13 @@ import com.quillshelf.reader.data.repository.DocumentRepository
 import com.quillshelf.reader.data.repository.DocumentRepositoryImpl
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
 import com.quillshelf.reader.data.repository.TrashRepository
+import com.quillshelf.reader.data.tts.TtsModelDownloadManager
+import com.quillshelf.reader.data.tts.TtsModelDownloadState
+import com.quillshelf.reader.data.tts.TtsPlaybackController
+import com.quillshelf.reader.data.tts.TtsPlaybackState
+import com.quillshelf.reader.data.tts.TtsSentence
+import com.quillshelf.reader.data.tts.TtsSentenceTokenizer
+import com.quillshelf.reader.data.tts.TtsVoiceCatalog
 import com.quillshelf.reader.di.ApplicationScope
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.AnnotationColor
@@ -56,6 +63,8 @@ class ReaderViewModel @Inject constructor(
     private val dictionaryRepository: DictionaryRepository,
     private val openDocumentsManager: OpenDocumentsManager,
     private val readerPreferencesDataStore: ReaderPreferencesDataStore,
+    private val ttsPlaybackController: TtsPlaybackController,
+    private val ttsModelDownloadManager: TtsModelDownloadManager,
     @ApplicationScope private val applicationScope: CoroutineScope
 ) : ViewModel() {
 
@@ -63,6 +72,10 @@ class ReaderViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(ReaderUiState(bookSettings = BookReaderSettings(bookId = bookId)))
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
+
+    val ttsState: StateFlow<TtsPlaybackState> = ttsPlaybackController.state
+    val ttsCurrentSentence: StateFlow<TtsSentence?> = ttsPlaybackController.currentSentence
+    val ttsDownloads: StateFlow<Map<String, TtsModelDownloadState>> = ttsModelDownloadManager.downloadStates
 
     val dictionaryWords: StateFlow<List<DictionaryEntry>> = dictionaryRepository.observeAllWords()
         .stateIn(
@@ -1406,6 +1419,156 @@ class ReaderViewModel @Inject constructor(
                 allowAutoComplete = effectiveTotalPages > 1
             )
         }
+    }
+
+    fun isSelectedVoiceReady(): Boolean {
+        val voiceId = _uiState.value.settings.ttsVoiceId
+        if (voiceId == TtsVoiceCatalog.SYSTEM_DEFAULT_VOICE_ID) return true
+        return ttsModelDownloadManager.isVoiceAvailable(voiceId)
+    }
+
+    fun startTtsFromCurrentPosition(
+        startBlockIndex: Int = 0,
+        startCharOffset: Int = 0,
+        pdfPageIndex: Int? = null
+    ) {
+        val state = _uiState.value
+        val blocks = state.flattenedBlocks
+        if (blocks.isEmpty()) return
+
+        val sentences = mutableListOf<TtsSentence>()
+        var targetSentenceIdx = 0
+        var matchedTarget = false
+
+        val clampedStartBlock = if (pdfPageIndex != null) {
+            blocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= pdfPageIndex }
+                .takeIf { it >= 0 }
+                ?: startBlockIndex.coerceIn(0, blocks.lastIndex)
+        } else {
+            startBlockIndex.coerceIn(0, blocks.lastIndex)
+        }
+
+        for (bIdx in clampedStartBlock..blocks.lastIndex) {
+            val block = blocks[bIdx].block
+            val text = block.text
+            if (text.isBlank()) continue
+            val blockSentences = TtsSentenceTokenizer.tokenize(
+                text = text,
+                blockIndex = bIdx,
+                startSentenceIndex = sentences.size,
+                pdfPageIndex = block.pdfPageIndex
+            )
+            if (!matchedTarget && bIdx >= clampedStartBlock && blockSentences.isNotEmpty()) {
+                val offsetMatch = if (startCharOffset > 0 && bIdx == clampedStartBlock) {
+                    blockSentences.indexOfFirst { it.endCharInBlock > startCharOffset }.takeIf { it >= 0 } ?: 0
+                } else {
+                    0
+                }
+                targetSentenceIdx = sentences.size + offsetMatch
+                matchedTarget = true
+            }
+            sentences.addAll(blockSentences)
+        }
+
+        if (sentences.isEmpty()) return
+        val title = state.book?.displayTitle ?: state.document?.title.orEmpty()
+        ttsPlaybackController.startReading(
+            bookId = bookId.toString(),
+            bookTitle = title,
+            coverPath = state.book?.coverPath,
+            sentences = sentences,
+            startIndex = targetSentenceIdx.coerceIn(0, sentences.lastIndex),
+            voiceId = state.settings.ttsVoiceId,
+            speed = state.settings.ttsSpeed
+        )
+    }
+
+    fun startTtsFromText(
+        text: String,
+        blockIndex: Int = 0,
+        pdfPageIndex: Int? = null
+    ) {
+        val state = _uiState.value
+        val blocks = state.flattenedBlocks
+        val snippet = text.trim()
+        if (blocks.isNotEmpty() && snippet.isNotEmpty()) {
+            val matchedBlockIdx = if (pdfPageIndex != null) {
+                blocks.indexOfFirst {
+                    it.block.pdfPageIndex == pdfPageIndex &&
+                        it.block.text.contains(snippet, ignoreCase = true)
+                }.takeIf { it >= 0 }
+                    ?: blocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= pdfPageIndex }
+            } else {
+                blockIndex.takeIf { it in blocks.indices }
+                    ?: blocks.indexOfFirst { it.block.text.contains(snippet, ignoreCase = true) }
+            }
+            if (matchedBlockIdx != null && matchedBlockIdx in blocks.indices) {
+                val charOffset = blocks[matchedBlockIdx].block.text
+                    .indexOf(snippet, ignoreCase = true)
+                    .coerceAtLeast(0)
+                startTtsFromCurrentPosition(
+                    startBlockIndex = matchedBlockIdx,
+                    startCharOffset = charOffset,
+                    pdfPageIndex = pdfPageIndex
+                )
+                return
+            }
+        }
+        val fallbackSentences = TtsSentenceTokenizer.tokenize(
+            text = snippet,
+            blockIndex = blockIndex.coerceAtLeast(0),
+            startSentenceIndex = 0,
+            pdfPageIndex = pdfPageIndex
+        )
+        if (fallbackSentences.isEmpty()) return
+        val title = state.book?.displayTitle ?: state.document?.title.orEmpty()
+        ttsPlaybackController.startReading(
+            bookId = bookId.toString(),
+            bookTitle = title,
+            coverPath = state.book?.coverPath,
+            sentences = fallbackSentences,
+            startIndex = 0,
+            voiceId = state.settings.ttsVoiceId,
+            speed = state.settings.ttsSpeed
+        )
+    }
+
+    fun toggleTtsPlayPause() {
+        ttsPlaybackController.togglePlayPause()
+    }
+
+    fun ttsNext() {
+        ttsPlaybackController.next()
+    }
+
+    fun ttsPrevious() {
+        ttsPlaybackController.previous()
+    }
+
+    fun setTtsSpeed(speed: Float) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsSpeed(speed)
+        }
+        ttsPlaybackController.setSpeed(speed)
+    }
+
+    fun setTtsSleepTimer(minutes: Int) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsSleepTimerMinutes(minutes)
+        }
+        ttsPlaybackController.setSleepTimer(minutes)
+    }
+
+    fun stopTts() {
+        ttsPlaybackController.stop()
+    }
+
+    fun downloadKokoroPack() {
+        ttsModelDownloadManager.downloadPack(TtsVoiceCatalog.KOKORO_PACK_ID)
+    }
+
+    fun cancelKokoroDownload() {
+        ttsModelDownloadManager.cancelDownload(TtsVoiceCatalog.KOKORO_PACK_ID)
     }
 
     override fun onCleared() {

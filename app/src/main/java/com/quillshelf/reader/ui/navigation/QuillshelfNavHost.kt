@@ -63,12 +63,19 @@ import com.quillshelf.reader.data.repository.CollectionRepository
 import com.quillshelf.reader.data.repository.LibraryRootRepository
 import com.quillshelf.reader.data.repository.ReadingProgressRepository
 import com.quillshelf.reader.data.repository.TrashRepository
+import com.quillshelf.reader.data.tts.TtsModelDownloadManager
+import com.quillshelf.reader.data.tts.TtsModelDownloadState
+import com.quillshelf.reader.data.tts.TtsPlaybackController
+import com.quillshelf.reader.data.tts.TtsPlaybackState
+import com.quillshelf.reader.data.tts.TtsVoiceCatalog
 import com.quillshelf.reader.domain.model.BookFormat
+import com.quillshelf.reader.domain.model.ReaderSettings
 import com.quillshelf.reader.ui.collections.CollectionsScreen
 import com.quillshelf.reader.ui.components.FloatingGlassTabBar
 import com.quillshelf.reader.ui.components.FormatFilterSheet
 import com.quillshelf.reader.ui.components.LibraryDrawerDestination
 import com.quillshelf.reader.ui.components.LibraryNavigationDrawer
+import com.quillshelf.reader.ui.components.LibraryNowPlayingBar
 import com.quillshelf.reader.ui.components.LiquidGlassPanel
 import com.quillshelf.reader.ui.components.MultiSelectDockState
 import com.quillshelf.reader.ui.components.TopLevelTab
@@ -88,7 +95,15 @@ import com.quillshelf.reader.ui.reader.OpenDocumentEntry
 import com.quillshelf.reader.ui.reader.OpenDocumentsManager
 import com.quillshelf.reader.ui.reader.ReaderScreen
 import com.quillshelf.reader.ui.settings.DictionaryScreen
+import com.quillshelf.reader.ui.settings.KOKORO_PACK_ID
+import com.quillshelf.reader.ui.settings.PIPER_UK_ALBA_ID
+import com.quillshelf.reader.ui.settings.PIPER_US_LESSAC_ID
 import com.quillshelf.reader.ui.settings.SettingsScreen
+import com.quillshelf.reader.ui.settings.TtsVoiceManagerScreen
+import com.quillshelf.reader.ui.settings.TtsVoiceManagerUiState
+import com.quillshelf.reader.ui.settings.VoiceDownloadState
+import com.quillshelf.reader.ui.settings.defaultKokoroPack
+import com.quillshelf.reader.ui.settings.defaultPiperVoices
 import com.quillshelf.reader.ui.stats.StatsScreen
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import com.quillshelf.reader.ui.trash.TrashScreen
@@ -114,11 +129,22 @@ class QuillshelfNavHostViewModel @Inject constructor(
     private val backupManager: QuillshelfBackupManager,
     collectionRepository: CollectionRepository,
     trashRepository: TrashRepository,
-    private val libraryRootRepository: LibraryRootRepository
+    private val libraryRootRepository: LibraryRootRepository,
+    private val ttsPlaybackController: TtsPlaybackController,
+    private val ttsModelDownloadManager: TtsModelDownloadManager
 ) : ViewModel() {
 
     val openDocuments: StateFlow<List<OpenDocumentEntry>> = openDocumentsManager.openDocuments
     val isSwitcherVisible: StateFlow<Boolean> = openDocumentsManager.isSwitcherVisible
+
+    val ttsState: StateFlow<TtsPlaybackState> = ttsPlaybackController.state
+    val ttsDownloads: StateFlow<Map<String, TtsModelDownloadState>> = ttsModelDownloadManager.downloadStates
+    val readerSettings: StateFlow<ReaderSettings> = readerPreferencesDataStore.settings
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ReaderSettings()
+        )
 
     private val permissionRefreshTrigger = MutableStateFlow(0)
 
@@ -247,6 +273,54 @@ class QuillshelfNavHostViewModel @Inject constructor(
             }
         }
     }
+
+    fun toggleTtsPlayPause() {
+        ttsPlaybackController.togglePlayPause()
+    }
+
+    fun stopTts() {
+        ttsPlaybackController.stop()
+    }
+
+    fun downloadVoicePack(packId: String) {
+        ttsModelDownloadManager.downloadPack(mapUiPackIdToCatalog(packId))
+    }
+
+    fun cancelVoiceDownload(packId: String) {
+        ttsModelDownloadManager.cancelDownload(mapUiPackIdToCatalog(packId))
+    }
+
+    fun deleteVoicePack(packId: String) {
+        val catalogPackId = mapUiPackIdToCatalog(packId)
+        viewModelScope.launch {
+            ttsModelDownloadManager.deletePack(catalogPackId)
+        }
+    }
+
+    fun previewVoice(voiceId: String) {
+        ttsPlaybackController.previewVoice(voiceId = voiceId, speed = readerSettings.value.ttsSpeed)
+    }
+
+    fun setTtsVoice(voiceId: String) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsVoiceId(voiceId)
+        }
+        ttsPlaybackController.setVoice(voiceId)
+    }
+
+    fun setTtsSpeed(speed: Float) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsSpeed(speed)
+        }
+        ttsPlaybackController.setSpeed(speed)
+    }
+
+    private fun mapUiPackIdToCatalog(uiPackId: String): String = when (uiPackId) {
+        KOKORO_PACK_ID -> TtsVoiceCatalog.KOKORO_PACK_ID
+        PIPER_US_LESSAC_ID -> TtsVoiceCatalog.PIPER_US_LESSAC_PACK_ID
+        PIPER_UK_ALBA_ID -> TtsVoiceCatalog.PIPER_GB_ALBA_PACK_ID
+        else -> uiPackId
+    }
 }
 
 @Composable
@@ -310,6 +384,9 @@ fun QuillshelfNavHost() {
     val collectionsCount by navHostViewModel.collectionsCount.collectAsStateWithLifecycle()
     val trashCount by navHostViewModel.trashCount.collectAsStateWithLifecycle()
     val hasStoragePermission by navHostViewModel.hasStoragePermission.collectAsStateWithLifecycle()
+    val ttsState by navHostViewModel.ttsState.collectAsStateWithLifecycle()
+    val ttsDownloads by navHostViewModel.ttsDownloads.collectAsStateWithLifecycle()
+    val readerSettings by navHostViewModel.readerSettings.collectAsStateWithLifecycle()
     var hasHandledStartupBook by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(restoreSuccessMessage) {
@@ -608,6 +685,11 @@ fun QuillshelfNavHost() {
                             navController.navigate("dictionary") {
                                 launchSingleTop = true
                             }
+                        },
+                        onOpenTtsVoices = {
+                            navController.navigate("tts_voices") {
+                                launchSingleTop = true
+                            }
                         }
                     )
                 }
@@ -619,7 +701,35 @@ fun QuillshelfNavHost() {
                 }
 
                 composable("tts_voices") {
-                    // TODO(integrator-qa-v140): Wire TtsVoiceManagerScreen(onBack = { navController.popBackStack() })
+                    val kokoroDl = ttsDownloads[TtsVoiceCatalog.KOKORO_PACK_ID]
+                    val lessacDl = ttsDownloads[TtsVoiceCatalog.PIPER_US_LESSAC_PACK_ID]
+                    val albaDl = ttsDownloads[TtsVoiceCatalog.PIPER_GB_ALBA_PACK_ID]
+                    val kokoroItem = defaultKokoroPack().withDownloadState(kokoroDl)
+                    val piperItems = defaultPiperVoices().map { item ->
+                        val dl = when (item.id) {
+                            PIPER_US_LESSAC_ID -> lessacDl
+                            PIPER_UK_ALBA_ID -> albaDl
+                            else -> null
+                        }
+                        item.withDownloadState(dl)
+                    }
+                    TtsVoiceManagerScreen(
+                        uiState = TtsVoiceManagerUiState(
+                            selectedVoiceId = readerSettings.ttsVoiceId,
+                            speechSpeed = readerSettings.ttsSpeed,
+                            isPreviewing = false,
+                            previewingVoiceId = null,
+                            kokoroPack = kokoroItem,
+                            piperVoices = piperItems
+                        ),
+                        onBack = { navController.popBackStack() },
+                        onSelectVoice = navHostViewModel::setTtsVoice,
+                        onPreviewVoice = navHostViewModel::previewVoice,
+                        onStopPreview = navHostViewModel::stopTts,
+                        onDownloadPack = navHostViewModel::downloadVoicePack,
+                        onCancelDownload = navHostViewModel::cancelVoiceDownload,
+                        onDeletePack = navHostViewModel::deleteVoicePack
+                    )
                 }
 
                 composable(
@@ -636,6 +746,11 @@ fun QuillshelfNavHost() {
                             navController.navigate("${TopLevelTab.SETTINGS.route}?fromReader=true") {
                                 launchSingleTop = true
                             }
+                        },
+                        onOpenTtsVoices = {
+                            navController.navigate("tts_voices") {
+                                launchSingleTop = true
+                            }
                         }
                     )
                 }
@@ -648,18 +763,22 @@ fun QuillshelfNavHost() {
                         .fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (showNowPlayingBar) {
-                        // TODO(integrator-qa-v140): Render LibraryNowPlayingBar when TTS playback session is active:
-                        // LibraryNowPlayingBar(
-                        //     title = session.title,
-                        //     voiceLabel = session.voiceLabel,
-                        //     speed = session.speed,
-                        //     isPlaying = session.isPlaying,
-                        //     coverPath = session.coverPath,
-                        //     onClick = { openReader(session.bookId) },
-                        //     onTogglePlayPause = navHostViewModel::toggleTtsPlayPause,
-                        //     onClose = navHostViewModel::stopTtsPlayback
-                        // )
+                    if (showNowPlayingBar && ttsState.isVisible && ttsState.bookId != null) {
+                        val activeTtsBookId = ttsState.bookId?.toLongOrNull()
+                        LibraryNowPlayingBar(
+                            title = ttsState.bookTitle.ifBlank { "Now Playing" },
+                            voiceLabel = ttsState.voiceLabel,
+                            speed = ttsState.speed,
+                            isPlaying = ttsState.isPlaying,
+                            coverPath = ttsState.coverPath,
+                            onClick = {
+                                if (activeTtsBookId != null) {
+                                    openReader(activeTtsBookId)
+                                }
+                            },
+                            onTogglePlayPause = navHostViewModel::toggleTtsPlayPause,
+                            onClose = navHostViewModel::stopTts
+                        )
                     }
                     FloatingGlassTabBar(
                         currentRoute = activeRoute,
@@ -754,6 +873,35 @@ fun QuillshelfNavHost() {
             )
         }
     }
+}
+
+private fun com.quillshelf.reader.ui.settings.TtsVoicePackItem.withDownloadState(
+    state: TtsModelDownloadState?
+): com.quillshelf.reader.ui.settings.TtsVoicePackItem = when (state) {
+    is TtsModelDownloadState.Downloading -> copy(
+        downloadState = VoiceDownloadState.DOWNLOADING,
+        progress = state.progress,
+        errorMessage = null
+    )
+    is TtsModelDownloadState.Extracting -> copy(
+        downloadState = VoiceDownloadState.DOWNLOADING,
+        progress = 0.99f,
+        errorMessage = null
+    )
+    is TtsModelDownloadState.Downloaded -> copy(
+        downloadState = VoiceDownloadState.DOWNLOADED,
+        progress = 1f,
+        errorMessage = null
+    )
+    is TtsModelDownloadState.Error -> copy(
+        downloadState = VoiceDownloadState.ERROR,
+        errorMessage = state.message
+    )
+    is TtsModelDownloadState.Idle, null -> copy(
+        downloadState = VoiceDownloadState.NOT_DOWNLOADED,
+        progress = 0f,
+        errorMessage = null
+    )
 }
 
 private fun folderKeyForPath(filePath: String): String {

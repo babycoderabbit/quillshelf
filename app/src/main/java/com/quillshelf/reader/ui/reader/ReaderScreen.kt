@@ -145,6 +145,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.quillshelf.reader.data.tts.TtsModelDownloadState
+import com.quillshelf.reader.data.tts.TtsVoiceCatalog
 import com.quillshelf.reader.domain.model.Annotation
 import com.quillshelf.reader.domain.model.BookFormat
 import com.quillshelf.reader.domain.model.PageFlipStyle
@@ -172,11 +174,15 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onTtsListenClick: (() -> Unit)? = null,
+    onOpenTtsVoices: () -> Unit = {},
     viewModel: ReaderViewModel = hiltViewModel(),
     actionsViewModel: BookActionsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val openDocumentsCount by viewModel.openDocumentsCount.collectAsStateWithLifecycle()
+    val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
+    val ttsCurrentSentence by viewModel.ttsCurrentSentence.collectAsStateWithLifecycle()
+    val ttsDownloads by viewModel.ttsDownloads.collectAsStateWithLifecycle()
     val glassColors = LocalGlassColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     val widthSizeClass = LocalWindowWidthSizeClass.current
@@ -305,6 +311,69 @@ fun ReaderScreen(
     var isOpenWithDialogVisible by remember { mutableStateOf(false) }
     var reflowZoomScale by remember { mutableFloatStateOf(1f) }
     var reflowPanOffset by remember { mutableStateOf(Offset.Zero) }
+    var showKokoroDownloadPrompt by remember { mutableStateOf(false) }
+    var pendingTtsStart by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var isTtsPlayerCollapsed by remember { mutableStateOf(false) }
+
+    val activeBookIdStr = uiState.book?.id?.toString()
+    val isTtsActiveForThisBook = activeBookIdStr != null &&
+        ttsState.isVisible &&
+        ttsState.bookId == activeBookIdStr
+    val kokoroDownloadState = ttsDownloads[TtsVoiceCatalog.KOKORO_PACK_ID]
+
+    LaunchedEffect(kokoroDownloadState, showKokoroDownloadPrompt) {
+        if (showKokoroDownloadPrompt && kokoroDownloadState is TtsModelDownloadState.Downloaded) {
+            showKokoroDownloadPrompt = false
+            val action = pendingTtsStart
+            pendingTtsStart = null
+            action?.invoke()
+        }
+    }
+
+    val triggerTtsStart: (() -> Unit) -> Unit = { startAction ->
+        if (viewModel.isSelectedVoiceReady()) {
+            startAction()
+        } else {
+            pendingTtsStart = startAction
+            showKokoroDownloadPrompt = true
+        }
+    }
+
+    LaunchedEffect(
+        ttsCurrentSentence,
+        ttsState.isPlaying,
+        isTtsActiveForThisBook,
+        uiState.settings.ttsAutoTurnPages,
+        useOriginalPdfPages,
+        useOriginalDocx,
+        bookSettings.pageFlipStyle,
+        pages
+    ) {
+        val sentence = ttsCurrentSentence ?: return@LaunchedEffect
+        if (!isTtsActiveForThisBook || !ttsState.isPlaying || !uiState.settings.ttsAutoTurnPages) {
+            return@LaunchedEffect
+        }
+        if (useOriginalPdfPages) {
+            val targetPdfPage = sentence.pdfPageIndex ?: return@LaunchedEffect
+            if (targetPdfPage in 0 until pdfPageCount && targetPdfPage != uiState.currentPdfPageIndex) {
+                pdfExternalTargetPage = targetPdfPage
+            }
+        } else if (!useOriginalDocx) {
+            val targetBlock = sentence.blockIndex.coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
+            if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                val visible = verticalListState.layoutInfo.visibleItemsInfo.any { it.index == targetBlock }
+                if (!visible && uiState.flattenedBlocks.isNotEmpty()) {
+                    verticalListState.animateScrollToItem(targetBlock)
+                }
+            } else if (pages.isNotEmpty()) {
+                val targetPage = ReaderPaginator.pageIndexForBlockIndex(pages, targetBlock)
+                    .coerceIn(0, pages.lastIndex)
+                if (targetPage != pagerState.currentPage && !pagerState.isScrollInProgress) {
+                    pagerState.animateScrollToPage(targetPage)
+                }
+            }
+        }
+    }
 
     DisposableEffect(activity) {
         onDispose {
@@ -876,6 +945,17 @@ fun ReaderScreen(
                                             block = item.block,
                                             previousBlockType = prevType
                                         )
+                                        val blockTtsRange = if (
+                                            isTtsActiveForThisBook &&
+                                            uiState.settings.ttsHighlightSentence &&
+                                            ttsCurrentSentence?.blockIndex == bIdx
+                                        ) {
+                                            val s = ttsCurrentSentence!!.startCharInBlock
+                                            val e = ttsCurrentSentence!!.endCharInBlock
+                                            if (e > s) s until e else null
+                                        } else {
+                                            null
+                                        }
                                         ReaderBlockView(
                                             item = item,
                                             blockIndex = bIdx,
@@ -890,6 +970,7 @@ fun ReaderScreen(
                                             isChapterOpening = isChapterOpening,
                                             annotations = uiState.annotations,
                                             activeSelection = activeReflowSelection,
+                                            activeTtsSentenceRange = blockTtsRange,
                                             flattenedBlocks = uiState.flattenedBlocks,
                                             visibleBlockRegistry = visibleBlockRegistry,
                                             onBlockLayoutUpdated = { id, entry ->
@@ -1151,6 +1232,13 @@ fun ReaderScreen(
                                                     }
                                                 },
                                                 onSelectAll = null,
+                                                onReadFromHere = {
+                                                    val text = selectedDocx
+                                                    clearDocxSelection()
+                                                    triggerTtsStart {
+                                                        viewModel.startTtsFromText(text = text)
+                                                    }
+                                                },
                                                 onAllHighlights = {
                                                     clearDocxSelection()
                                                     isAnnotationsVisible = true
@@ -1262,6 +1350,30 @@ fun ReaderScreen(
                                                 text = selected
                                             )
                                         },
+                                        activeTtsSpokenText = if (
+                                            isTtsActiveForThisBook &&
+                                            uiState.settings.ttsHighlightSentence
+                                        ) {
+                                            ttsCurrentSentence?.text
+                                        } else {
+                                            null
+                                        },
+                                        activeTtsPageIndex = if (
+                                            isTtsActiveForThisBook &&
+                                            uiState.settings.ttsHighlightSentence
+                                        ) {
+                                            ttsCurrentSentence?.pdfPageIndex
+                                        } else {
+                                            null
+                                        },
+                                        onReadFromHere = { selected, pageIdx ->
+                                            triggerTtsStart {
+                                                viewModel.startTtsFromText(
+                                                    text = selected,
+                                                    pdfPageIndex = pageIdx
+                                                )
+                                            }
+                                        },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
@@ -1331,6 +1443,17 @@ fun ReaderScreen(
                                                                 block = item.block,
                                                                 previousBlockType = prevType
                                                             )
+                                                            val vertTtsRange = if (
+                                                                isTtsActiveForThisBook &&
+                                                                uiState.settings.ttsHighlightSentence &&
+                                                                ttsCurrentSentence?.blockIndex == idx
+                                                            ) {
+                                                                val s = ttsCurrentSentence!!.startCharInBlock
+                                                                val e = ttsCurrentSentence!!.endCharInBlock
+                                                                if (e > s) s until e else null
+                                                            } else {
+                                                                null
+                                                            }
                                                             ReaderBlockView(
                                                                 item = item,
                                                                 blockIndex = idx,
@@ -1345,6 +1468,7 @@ fun ReaderScreen(
                                                                 isChapterOpening = isChapterOpening,
                                                                 annotations = uiState.annotations,
                                                                 activeSelection = activeReflowSelection,
+                                                                activeTtsSentenceRange = vertTtsRange,
                                                                 flattenedBlocks = uiState.flattenedBlocks,
                                                                 visibleBlockRegistry = visibleBlockRegistry,
                                                                 onBlockLayoutUpdated = { id, entry ->
@@ -1536,6 +1660,19 @@ fun ReaderScreen(
                                                 onSelectAll = {
                                                     activeSelectionSelectAll?.invoke()
                                                 },
+                                                onReadFromHere = {
+                                                    val text = selection.selectedText
+                                                    val bIdx = selection.startBlockIndex
+                                                    val pdfIdx = selection.startBlockItem.block.pdfPageIndex
+                                                    clearActiveSelection()
+                                                    triggerTtsStart {
+                                                        viewModel.startTtsFromText(
+                                                            text = text,
+                                                            blockIndex = bIdx,
+                                                            pdfPageIndex = pdfIdx
+                                                        )
+                                                    }
+                                                },
                                                 onAllHighlights = {
                                                     clearActiveSelection()
                                                     isAnnotationsVisible = true
@@ -1664,17 +1801,39 @@ fun ReaderScreen(
                             modifier = Modifier.padding(end = 2.dp)
                         )
                     }
-                    if (onTtsListenClick != null) {
-                        IconButton(
-                            onClick = onTtsListenClick,
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Headphones,
-                                contentDescription = "Listen aloud",
-                                tint = pageColors.text
+                    val effectiveOnTtsListenClick = onTtsListenClick ?: {
+                        triggerTtsStart {
+                            val startBlock = when {
+                                useOriginalPdfPages -> uiState.flattenedBlocks
+                                    .indexOfFirst { (it.block.pdfPageIndex ?: -1) >= uiState.currentPdfPageIndex }
+                                    .coerceAtLeast(0)
+                                bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL ->
+                                    verticalListState.firstVisibleItemIndex.coerceAtLeast(0)
+                                else -> {
+                                    val firstBlockId = pages.getOrNull(pagerState.currentPage)?.blocks?.firstOrNull()?.id
+                                    if (firstBlockId != null) {
+                                        uiState.flattenedBlocks.indexOfFirst { it.id == firstBlockId }.coerceAtLeast(0)
+                                    } else {
+                                        0
+                                    }
+                                }
+                            }
+                            viewModel.startTtsFromCurrentPosition(
+                                startBlockIndex = startBlock,
+                                startCharOffset = 0,
+                                pdfPageIndex = if (useOriginalPdfPages) uiState.currentPdfPageIndex else null
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = effectiveOnTtsListenClick,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Headphones,
+                            contentDescription = "Listen aloud",
+                            tint = if (isTtsActiveForThisBook) pageColors.accent else pageColors.text
+                        )
                     }
                     if (uiState.settings.multiDocumentMode) {
                         Box(contentAlignment = Alignment.Center) {
@@ -2438,6 +2597,82 @@ fun ReaderScreen(
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = isTtsActiveForThisBook && !isOverlayOpen,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = if (uiState.isChromeVisible) 136.dp else 20.dp
+                )
+                .zIndex(3f)
+        ) {
+            ReaderTtsMiniPlayer(
+                isPlaying = ttsState.isPlaying,
+                isCollapsed = isTtsPlayerCollapsed,
+                pageColors = pageColors,
+                onTogglePlayPause = viewModel::toggleTtsPlayPause,
+                onPrevious = viewModel::ttsPrevious,
+                onNext = viewModel::ttsNext,
+                onSpeedChange = viewModel::setTtsSpeed,
+                onToggleCollapse = { isTtsPlayerCollapsed = !isTtsPlayerCollapsed },
+                onClose = {
+                    isTtsPlayerCollapsed = false
+                    viewModel.stopTts()
+                },
+                isSynthesizing = ttsState.isSynthesizing,
+                speed = ttsState.speed,
+                voiceLabel = ttsState.voiceLabel,
+                sleepTimerRemainingSec = ttsState.sleepTimerRemainingSec,
+                onSelectSleepTimerMinutes = viewModel::setTtsSleepTimer,
+                onOpenVoiceManager = onOpenTtsVoices
+            )
+        }
+
+        if (showKokoroDownloadPrompt) {
+            val isDl = kokoroDownloadState is TtsModelDownloadState.Downloading ||
+                kokoroDownloadState is TtsModelDownloadState.Extracting
+            val dlProgress = when (kokoroDownloadState) {
+                is TtsModelDownloadState.Downloading -> kokoroDownloadState.progress
+                is TtsModelDownloadState.Extracting -> 0.99f
+                else -> 0f
+            }
+            val dlStatus = when (kokoroDownloadState) {
+                is TtsModelDownloadState.Extracting -> "Extracting voice pack…"
+                is TtsModelDownloadState.Downloading -> "Downloading… ${(kokoroDownloadState.progress * 100).toInt()}%"
+                else -> null
+            }
+            val dlError = (kokoroDownloadState as? TtsModelDownloadState.Error)?.message
+            KokoroDownloadPromptDialog(
+                onDownloadNow = viewModel::downloadKokoroPack,
+                onOpenVoiceManager = {
+                    showKokoroDownloadPrompt = false
+                    pendingTtsStart = null
+                    onOpenTtsVoices()
+                },
+                onCancel = {
+                    if (isDl) {
+                        viewModel.cancelKokoroDownload()
+                    }
+                    showKokoroDownloadPrompt = false
+                    pendingTtsStart = null
+                },
+                isDownloading = isDl,
+                downloadProgress = dlProgress,
+                statusMessage = dlStatus,
+                errorMessage = dlError,
+                surfaceColor = opaqueChromeBg,
+                textColor = pageColors.text,
+                secondaryTextColor = pageColors.secondaryText,
+                accentColor = pageColors.accent
+            )
         }
 
         SnackbarHost(

@@ -123,6 +123,7 @@ fun PdfPageViewer(
     onNote: ((String) -> Unit)? = null,
     activeTtsSpokenText: String? = null,
     activeTtsPageIndex: Int? = null,
+    onReadFromHere: ((String, Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val safePageCount = pageCount.coerceAtLeast(1)
@@ -770,6 +771,16 @@ fun PdfPageViewer(
                 val text = selectedWordsText
                 clearSelection()
                 onTranslateText(text)
+            },
+            onReadFromHere = if (onReadFromHere != null && selectedPageIndex != null) {
+                {
+                    val text = selectedWordsText
+                    val pageIdx = selectedPageIndex!!
+                    clearSelection()
+                    onReadFromHere(text, pageIdx)
+                }
+            } else {
+                null
             },
             onDismiss = clearSelection,
             modifier = Modifier
