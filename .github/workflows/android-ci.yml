@@ -61,7 +61,8 @@ jobs:
           QUILLSHELF_KEYSTORE_BASE64: ${{ secrets.QUILLSHELF_KEYSTORE_BASE64 }}
         run: |
           printf '%s' "$QUILLSHELF_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > /tmp/quillshelf-release.p12
-          gradle testDebugUnitTest assembleRelease --stacktrace
+          gradle testDebugUnitTest --stacktrace
+          gradle assembleRelease --stacktrace
           rm -f /tmp/quillshelf-release.p12
 
       - name: Upload debug APK
