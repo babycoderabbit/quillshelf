@@ -85,7 +85,9 @@ object TtsSentenceTokenizer {
                         var end = i
                         while (end < text.length && text[end] == '.') end++
                         end = advanceClosingPunctuation(text, end)
-                        if (isBoundaryAfterPunctuation(text, end)) {
+                        val nextContent = skipWhitespace(text, end)
+                        val continuesMidSentence = nextContent < text.length && text[nextContent].isLowerCase()
+                        if (!continuesMidSentence && isBoundaryAfterPunctuation(text, end)) {
                             val emitted = emitSentenceIfValid(
                                 source = text,
                                 rawStart = sentenceStart,
