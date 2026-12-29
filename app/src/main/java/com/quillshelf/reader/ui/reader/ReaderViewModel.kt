@@ -1475,7 +1475,7 @@ class ReaderViewModel @Inject constructor(
         ttsPlaybackController.startReading(
             bookId = bookId.toString(),
             bookTitle = title,
-            coverPath = state.book?.coverPath,
+            coverPath = state.book?.coverImagePath,
             sentences = sentences,
             startIndex = targetSentenceIdx.coerceIn(0, sentences.lastIndex),
             voiceId = state.settings.ttsVoiceId,
@@ -1525,7 +1525,7 @@ class ReaderViewModel @Inject constructor(
         ttsPlaybackController.startReading(
             bookId = bookId.toString(),
             bookTitle = title,
-            coverPath = state.book?.coverPath,
+            coverPath = state.book?.coverImagePath,
             sentences = fallbackSentences,
             startIndex = 0,
             voiceId = state.settings.ttsVoiceId,

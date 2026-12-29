@@ -43,23 +43,23 @@ class TtsPlaybackService : Service() {
         mediaSession = MediaSessionCompat(this, "QuillshelfTtsSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
-                    controller.resume()
+                    this@TtsPlaybackService.controller.resume()
                 }
 
                 override fun onPause() {
-                    controller.pause()
+                    this@TtsPlaybackService.controller.pause()
                 }
 
                 override fun onSkipToNext() {
-                    controller.next()
+                    this@TtsPlaybackService.controller.next()
                 }
 
                 override fun onSkipToPrevious() {
-                    controller.previous()
+                    this@TtsPlaybackService.controller.previous()
                 }
 
                 override fun onStop() {
-                    controller.stop()
+                    this@TtsPlaybackService.controller.stop()
                 }
             })
             isActive = true
