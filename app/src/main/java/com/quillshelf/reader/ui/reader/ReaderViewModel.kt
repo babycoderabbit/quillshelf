@@ -757,21 +757,38 @@ class ReaderViewModel @Inject constructor(
                 }
             } else if (doc.totalCharacterCount >= 100L) {
                 val safePdfPage = state.currentPdfPageIndex.coerceIn(0, maxPdfPage)
-                val exactBlockOffset = state.flattenedBlocks
-                    .firstOrNull { (it.block.pdfPageIndex ?: -1) >= safePdfPage }
-                    ?.block?.startOffset
-                val targetOffset = exactBlockOffset ?: state.currentOffset
                 val targetFraction = ChapterProgressHelper.computePageProgressFraction(safePdfPage, doc.pdfPageCount)
+                val exactBlockIndex = state.flattenedBlocks
+                    .indexOfFirst { (it.block.pdfPageIndex ?: -1) >= safePdfPage }
+                    .takeIf { it >= 0 }
+                    ?: state.flattenedBlocks
+                        .indexOfLast { (it.block.pdfPageIndex ?: -1) <= safePdfPage && it.block.pdfPageIndex != null }
+                        .takeIf { it >= 0 }
+                    ?: state.flattenedBlocks
+                        .indexOfLast { it.block.startOffset <= doc.percentageToOffset(targetFraction) }
+                        .coerceAtLeast(0)
+                val exactBlock = state.flattenedBlocks.getOrNull(exactBlockIndex)?.block
+                val targetOffset = exactBlock?.startOffset ?: doc.percentageToOffset(targetFraction)
+                val chapterTitle = doc.chapterAtOffset(targetOffset)?.title ?: doc.title
+                currentVisibleStartOffset = targetOffset
+                currentVisibleEndOffset = if (exactBlock != null) {
+                    (exactBlock.startOffset + exactBlock.text.length).coerceAtLeast(targetOffset)
+                } else {
+                    targetOffset
+                }
                 _uiState.update {
                     it.copy(
                         currentPdfPageIndex = safePdfPage,
+                        initialScrollBlockIndex = exactBlockIndex,
                         currentOffset = targetOffset,
                         progressFraction = targetFraction,
                         progressPercent = (targetFraction * 100f).roundToInt().coerceIn(0, 100),
+                        currentChapterTitle = chapterTitle,
                         chapterProgressList = ChapterProgressHelper.computeChapterProgress(
                             doc.chapters,
                             targetOffset
-                        )
+                        ),
+                        isBookmarked = isRangeBookmarked(currentVisibleStartOffset, currentVisibleEndOffset)
                     )
                 }
             }
@@ -1040,18 +1057,16 @@ class ReaderViewModel @Inject constructor(
         if (trimmedText.isEmpty()) return
         val state = _uiState.value
         val matchedBlock = findMatchingBlockForText(state, trimmedText, isOriginalPdf)
-        val exactPos = if (matchedBlock != null) {
+        val exactPos = if (isOriginalPdf) {
+            "pdf_page:${state.currentPdfPageIndex}"
+        } else if (matchedBlock != null) {
             val idxInBlock = matchedBlock.block.text.indexOf(trimmedText)
             if (idxInBlock >= 0) {
                 val startPos = matchedBlock.block.startOffset + idxInBlock
                 "$startPos:${startPos + trimmedText.length}"
-            } else if (isOriginalPdf) {
-                "pdf_page:${state.currentPdfPageIndex}"
             } else {
                 "${matchedBlock.block.startOffset}:${matchedBlock.block.startOffset + trimmedText.length}"
             }
-        } else if (isOriginalPdf) {
-            "pdf_page:${state.currentPdfPageIndex}"
         } else {
             val offset = state.currentOffset
             "$offset:${offset + trimmedText.length}"

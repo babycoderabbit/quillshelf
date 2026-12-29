@@ -1,5 +1,6 @@
 package com.quillshelf.reader.ui.reader
 
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -132,7 +133,16 @@ fun PdfPageViewer(
     val topSafeTapPx = with(density) { 96.dp.toPx() }
     val bottomSafeTapPx = with(density) { 120.dp.toPx() }
 
-    var zoomScale by remember(filePath) { mutableFloatStateOf(1f) }
+    val zoomPrefs = remember(context) {
+        context.getSharedPreferences("quillshelf_pdf_zoom", Context.MODE_PRIVATE)
+    }
+    val zoomKey = remember(filePath) { "zoom_${filePath.hashCode()}" }
+    var zoomScale by remember(filePath) {
+        mutableFloatStateOf(zoomPrefs.getFloat(zoomKey, 1f).coerceIn(1f, 3.5f))
+    }
+    val persistZoom: (Float) -> Unit = { scale ->
+        zoomPrefs.edit().putFloat(zoomKey, scale.coerceIn(1f, 3.5f)).apply()
+    }
     var panOffset by remember(filePath) { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var edgeOverscrollX by remember(filePath) { mutableFloatStateOf(0f) }
@@ -194,7 +204,6 @@ fun PdfPageViewer(
                 if (selectedPageIndex != null && selectedPageIndex != target) {
                     clearSelection()
                 }
-                zoomScale = 1f
                 panOffset = Offset.Zero
                 edgeOverscrollX = 0f
                 suppressPageCallback = true
@@ -231,7 +240,6 @@ fun PdfPageViewer(
                 val handler: (Int) -> Boolean = { delta ->
                     val next = (listState.firstVisibleItemIndex + delta).coerceIn(0, safePageCount - 1)
                     if (next != listState.firstVisibleItemIndex) {
-                        zoomScale = 1f
                         panOffset = Offset.Zero
                         edgeOverscrollX = 0f
                         coroutineScope.launch { listState.animateScrollToItem(next) }
@@ -269,7 +277,11 @@ fun PdfPageViewer(
                         getScale = { zoomScale },
                         allowVerticalPassThrough = true,
                         onZoomChange = { newScale, pan ->
+                            val zoomChanged = abs(newScale - zoomScale) > 0.001f
                             zoomScale = newScale
+                            if (zoomChanged) {
+                                persistZoom(newScale)
+                            }
                             panOffset = clampPan(
                                 Offset(panOffset.x + pan.x, 0f),
                                 newScale
@@ -277,6 +289,7 @@ fun PdfPageViewer(
                         },
                         onResetZoom = {
                             zoomScale = 1f
+                            persistZoom(1f)
                             panOffset = Offset.Zero
                         },
                         onDoubleTapZoom = {
@@ -286,6 +299,7 @@ fun PdfPageViewer(
                             } else {
                                 zoomScale = 2.0f
                             }
+                            persistZoom(zoomScale)
                         },
                         onSingleTap = {
                             if (System.currentTimeMillis() - lastLongPressMs < 450L) {
@@ -340,7 +354,6 @@ fun PdfPageViewer(
                                 val target = link.targetPage
                                 if (target != null && target in 0 until safePageCount) {
                                     onJumpBackTrack(listState.firstVisibleItemIndex, target)
-                                    zoomScale = 1f
                                     panOffset = Offset.Zero
                                     edgeOverscrollX = 0f
                                     coroutineScope.launch {
@@ -455,7 +468,11 @@ fun PdfPageViewer(
                         getScale = { zoomScale },
                         onZoomChange = { newScale, pan ->
                             val wasZoomed = zoomScale > 1.04f
+                            val zoomChanged = abs(newScale - zoomScale) > 0.001f
                             zoomScale = newScale
+                            if (zoomChanged) {
+                                persistZoom(newScale)
+                            }
                             if (newScale <= 1.02f || viewportSize.width == 0) {
                                 panOffset = Offset.Zero
                                 edgeOverscrollX = 0f
@@ -497,6 +514,7 @@ fun PdfPageViewer(
                         },
                         onResetZoom = {
                             zoomScale = 1f
+                            persistZoom(1f)
                             panOffset = Offset.Zero
                             edgeOverscrollX = 0f
                         },
@@ -507,6 +525,7 @@ fun PdfPageViewer(
                             } else {
                                 zoomScale = 2.0f
                             }
+                            persistZoom(zoomScale)
                             edgeOverscrollX = 0f
                         },
                         onSingleTap = { tapOffset ->
@@ -979,10 +998,14 @@ private fun PdfRenderedPageItem(
                         }
                         val matches = mutableListOf<Pair<IntRange, Color>>()
                         for (annotation in annotations) {
-                            if (annotation.position.startsWith("bookmark:")) continue
-                            if (annotation.position != pagePrefix &&
-                                !annotation.position.startsWith("$pagePrefix:")
-                            ) {
+                            val pos = annotation.position
+                            if (pos.startsWith("bookmark:")) continue
+                            val isThisPdfPage = pos == pagePrefix || pos.startsWith("$pagePrefix:")
+                            if (pos.startsWith("pdf_page:") && !isThisPdfPage) continue
+                            val isOffsetRange = !pos.startsWith("pdf_page:") &&
+                                pos.substringBefore(':').toLongOrNull() != null &&
+                                pos.substringAfter(':', "").toLongOrNull() != null
+                            if (!isThisPdfPage && !isOffsetRange) {
                                 continue
                             }
                             val queryTokens = annotation.highlightedText
