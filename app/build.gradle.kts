@@ -118,6 +118,9 @@ dependencies {
     implementation(libs.mupdf.fitz)
     implementation(libs.readium.shared)
     implementation(libs.readium.streamer)
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("androidx.media:media:1.7.0")
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
