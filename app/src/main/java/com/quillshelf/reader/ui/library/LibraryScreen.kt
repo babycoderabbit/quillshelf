@@ -25,16 +25,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,6 +109,8 @@ import com.quillshelf.reader.ui.components.createAllFilesAccessIntent
 import com.quillshelf.reader.ui.components.rememberBookActionsController
 import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
+import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
+import kotlinx.coroutines.launch
 
 private enum class LibrarySubTab {
     ALL,
@@ -194,7 +204,42 @@ fun LibraryScreen(
 
     LiquidGlassBackdrop {
         val allVisibleBooks = if (!uiState.hasValidPermission) emptyList() else uiState.filteredBooks
+        val swipeableTabs = remember {
+            listOf(
+                LibrarySubTab.ALL,
+                LibrarySubTab.READING,
+                LibrarySubTab.TO_READ,
+                LibrarySubTab.FINISHED
+            )
+        }
         var selectedSubTab by rememberSaveable { mutableStateOf(LibrarySubTab.ALL) }
+        val initialPage = remember { swipeableTabs.indexOf(selectedSubTab).coerceAtLeast(0) }
+        val pagerState = rememberPagerState(
+            initialPage = initialPage,
+            pageCount = { swipeableTabs.size }
+        )
+        val coroutineScope = rememberCoroutineScope()
+
+        fun selectSubTab(tab: LibrarySubTab) {
+            if (tab == LibrarySubTab.COLLECTIONS) {
+                onOpenCollections()
+                return
+            }
+            selectedSubTab = tab
+            val targetPage = swipeableTabs.indexOf(tab)
+            if (targetPage >= 0 && pagerState.currentPage != targetPage) {
+                coroutineScope.launch {
+                    pagerState.animateScrollToPage(targetPage)
+                }
+            }
+        }
+
+        LaunchedEffect(pagerState.settledPage) {
+            val settledTab = swipeableTabs[pagerState.settledPage]
+            if (selectedSubTab != settledTab) {
+                selectedSubTab = settledTab
+            }
+        }
 
         val displayedBooks = remember(allVisibleBooks, selectedSubTab) {
             when (selectedSubTab) {
@@ -219,164 +264,197 @@ fun LibraryScreen(
             inProgressBookIds = inProgressIds
         )
 
-        BookCollectionView(
-            books = displayedBooks,
-            layoutMode = uiState.layoutMode,
-            onBookClick = { item ->
-                actionsController.handleBookClick(item, onOpenBook)
-            },
-            onBookLongPress = { item ->
-                actionsController.handleBookLongPress(item)
-            },
-            expandedActionBookId = actionsController.expandedActionBookId,
-            selectedBookIds = actionsController.selectedBookIds,
-            actionRowContent = { item ->
-                actionsController.ActionRow(item)
-            },
-            headerContent = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (actionsController.isMultiSelectMode) {
-                        actionsController.SelectionTopBar()
-                    } else {
-                        LibraryHeader(
-                            visibleBooks = allVisibleBooks.size,
-                            totalLibraryBooks = uiState.books.size,
-                            isFiltered = uiState.searchQuery.isNotBlank(),
-                            dailyMinutes = uiState.readingStats.dailyReadingMinutes,
-                            scanStatus = uiState.scanStatus,
-                            hasPermission = uiState.hasValidPermission,
-                            onOpenDrawer = onOpenDrawer,
-                            onOpenStats = onOpenStats,
-                            onGrantFullAccess = { launchAllFilesAccessSettings() },
-                            onRescan = viewModel::onRescanRequested
-                        )
-                    }
-                    if (uiState.scanStatus is ScanStatus.Scanning) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .clip(RoundedCornerShape(999.dp)),
-                            color = LocalGlassColors.current.primaryAccent,
-                            trackColor = LocalGlassColors.current.primaryAccent.copy(alpha = 0.14f)
-                        )
-                    }
-                    val activeScanError = (uiState.scanStatus as? ScanStatus.Error)?.message
-                    if (activeScanError != null && activeScanError != dismissedScanErrorMessage && uiState.books.isNotEmpty()) {
-                        ScanErrorBanner(
-                            message = activeScanError,
-                            onRetry = {
-                                dismissedScanErrorMessage = null
-                                viewModel.onRescanRequested()
-                            },
-                            onDismiss = { dismissedScanErrorMessage = activeScanError }
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = uiState.isSearchVisible,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        val appStrings = LocalAppStrings.current
-                        LiquidGlassSearchBar(
-                            query = uiState.searchQuery,
-                            onQueryChange = viewModel::onSearchQueryChanged,
-                            onClose = viewModel::closeSearch,
-                            placeholder = appStrings.searchPlaceholder
-                        )
-                    }
+        val widthSizeClass = LocalWindowWidthSizeClass.current
+        val horizontalPadding = if (widthSizeClass == WindowWidthSizeClass.Compact) 16.dp else 28.dp
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-                    LibrarySubTabsRow(
-                        selectedTab = selectedSubTab,
-                        onSelectTab = { tab ->
-                            if (tab == LibrarySubTab.COLLECTIONS) {
-                                onOpenCollections()
-                            } else {
-                                selectedSubTab = tab
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 16.dp + statusBarTop)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (actionsController.isMultiSelectMode) {
+                    actionsController.SelectionTopBar()
+                } else {
+                    LibraryHeader(
+                        visibleBooks = allVisibleBooks.size,
+                        totalLibraryBooks = uiState.books.size,
+                        isFiltered = uiState.searchQuery.isNotBlank(),
+                        dailyMinutes = uiState.readingStats.dailyReadingMinutes,
+                        scanStatus = uiState.scanStatus,
+                        hasPermission = uiState.hasValidPermission,
+                        onOpenDrawer = onOpenDrawer,
+                        onOpenStats = onOpenStats,
+                        onGrantFullAccess = { launchAllFilesAccessSettings() },
+                        onRescan = viewModel::onRescanRequested
+                    )
+                }
+                if (uiState.scanStatus is ScanStatus.Scanning) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = LocalGlassColors.current.primaryAccent,
+                        trackColor = LocalGlassColors.current.primaryAccent.copy(alpha = 0.14f)
+                    )
+                }
+                val activeScanError = (uiState.scanStatus as? ScanStatus.Error)?.message
+                if (activeScanError != null && activeScanError != dismissedScanErrorMessage && uiState.books.isNotEmpty()) {
+                    ScanErrorBanner(
+                        message = activeScanError,
+                        onRetry = {
+                            dismissedScanErrorMessage = null
+                            viewModel.onRescanRequested()
+                        },
+                        onDismiss = { dismissedScanErrorMessage = activeScanError }
+                    )
+                }
+                AnimatedVisibility(
+                    visible = uiState.isSearchVisible,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    val appStrings = LocalAppStrings.current
+                    LiquidGlassSearchBar(
+                        query = uiState.searchQuery,
+                        onQueryChange = viewModel::onSearchQueryChanged,
+                        onClose = viewModel::closeSearch,
+                        placeholder = appStrings.searchPlaceholder
+                    )
+                }
+
+                LibrarySubTabsRow(
+                    selectedTab = selectedSubTab,
+                    onSelectTab = ::selectSubTab
+                )
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = horizontalPadding),
+                beyondViewportPageCount = 1,
+                key = { page -> swipeableTabs[page].name }
+            ) { page ->
+                val tab = swipeableTabs[page]
+                val pageBooks = remember(allVisibleBooks, tab) {
+                    when (tab) {
+                        LibrarySubTab.ALL, LibrarySubTab.COLLECTIONS -> allVisibleBooks
+                        LibrarySubTab.READING -> allVisibleBooks.filter { it.isInProgress }
+                        LibrarySubTab.TO_READ -> allVisibleBooks.filter { it.book.toRead }
+                        LibrarySubTab.FINISHED -> allVisibleBooks.filter { it.isCompleted }
+                    }
+                }
+
+                BookCollectionView(
+                    books = pageBooks,
+                    layoutMode = uiState.layoutMode,
+                    onBookClick = { item ->
+                        actionsController.handleBookClick(item, onOpenBook)
+                    },
+                    onBookLongPress = { item ->
+                        actionsController.handleBookLongPress(item)
+                    },
+                    expandedActionBookId = actionsController.expandedActionBookId,
+                    selectedBookIds = actionsController.selectedBookIds,
+                    actionRowContent = { item ->
+                        actionsController.ActionRow(item)
+                    },
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 112.dp + navBarBottom),
+                    headerContent = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (tab == LibrarySubTab.ALL && readingNowBooks.isNotEmpty()) {
+                                PinnedReadingNowStrip(
+                                    books = readingNowBooks,
+                                    onBookClick = onOpenBook
+                                )
+                            }
+
+                            LibraryUtilityRow(
+                                count = pageBooks.size,
+                                totalCount = if (uiState.searchQuery.isNotBlank()) uiState.books.size else null,
+                                layoutMode = uiState.layoutMode,
+                                onToggleLayoutMode = viewModel::toggleLayoutMode
+                            )
+                        }
+                    },
+                    emptyContent = {
+                        if (!uiState.hasValidPermission) {
+                            EmptyLibraryGlassCard(
+                                title = "Access Device Books",
+                                subtitle = "Grant 'All files access' so Quillshelf can automatically find all PDF, EPUB, MOBI, Markdown, TXT, and DOCX books across your phone and SD card.",
+                                actionLabel = "Allow All Files Access",
+                                onAction = { launchAllFilesAccessSettings() },
+                                secondaryActionLabel = "Choose folder instead",
+                                onSecondaryAction = { folderPickerLauncher.launch(null) }
+                            )
+                        } else if (uiState.books.isEmpty()) {
+                            val scanError = (uiState.scanStatus as? ScanStatus.Error)?.message
+                            EmptyLibraryGlassCard(
+                                title = when {
+                                    uiState.scanStatus is ScanStatus.Scanning -> {
+                                        if (isFullDeviceMode) "Scanning device for books..." else "Scanning library folder..."
+                                    }
+                                    scanError != null -> "Scan failed"
+                                    else -> "No supported books found"
+                                },
+                                subtitle = scanError ?: "Supported formats: .pdf, .epub, .mobi, .md, .txt, .docx",
+                                actionLabel = when {
+                                    scanError != null -> "Retry"
+                                    isFullDeviceMode -> "Rescan Device"
+                                    else -> "Rescan Folder"
+                                },
+                                onAction = viewModel::onRescanRequested
+                            )
+                        } else if (uiState.searchQuery.isNotBlank()) {
+                            EmptyLibraryGlassCard(
+                                title = "No matching books",
+                                subtitle = "Try a different search term or clear the filter.",
+                                actionLabel = "Clear Search",
+                                onAction = viewModel::closeSearch
+                            )
+                        } else {
+                            when (tab) {
+                                LibrarySubTab.READING -> EmptyLibraryGlassCard(
+                                    title = "No books in progress",
+                                    subtitle = "Open any book to start reading and it will appear here.",
+                                    actionLabel = "View All Books",
+                                    onAction = { selectSubTab(LibrarySubTab.ALL) }
+                                )
+                                LibrarySubTab.TO_READ -> EmptyLibraryGlassCard(
+                                    title = "Your To Read list is empty",
+                                    subtitle = "Long-press any book to queue it for later.",
+                                    actionLabel = "View All Books",
+                                    onAction = { selectSubTab(LibrarySubTab.ALL) }
+                                )
+                                LibrarySubTab.FINISHED -> EmptyLibraryGlassCard(
+                                    title = "No finished books yet",
+                                    subtitle = "Books you finish or mark as Have Read will appear here.",
+                                    actionLabel = "View All Books",
+                                    onAction = { selectSubTab(LibrarySubTab.ALL) }
+                                )
+                                else -> EmptyLibraryGlassCard(
+                                    title = "No matching books",
+                                    subtitle = "Try a different search term or clear the filter.",
+                                    actionLabel = "Clear Search",
+                                    onAction = viewModel::closeSearch
+                                )
                             }
                         }
-                    )
-
-                    if (selectedSubTab == LibrarySubTab.ALL && readingNowBooks.isNotEmpty()) {
-                        PinnedReadingNowStrip(
-                            books = readingNowBooks,
-                            onBookClick = onOpenBook
-                        )
                     }
-
-                    LibraryUtilityRow(
-                        count = displayedBooks.size,
-                        totalCount = if (uiState.searchQuery.isNotBlank()) uiState.books.size else null,
-                        layoutMode = uiState.layoutMode,
-                        onToggleLayoutMode = viewModel::toggleLayoutMode
-                    )
-                }
-            },
-            emptyContent = {
-                if (!uiState.hasValidPermission) {
-                    EmptyLibraryGlassCard(
-                        title = "Access Device Books",
-                        subtitle = "Grant 'All files access' so Quillshelf can automatically find all PDF, EPUB, MOBI, Markdown, TXT, and DOCX books across your phone and SD card.",
-                        actionLabel = "Allow All Files Access",
-                        onAction = { launchAllFilesAccessSettings() },
-                        secondaryActionLabel = "Choose folder instead",
-                        onSecondaryAction = { folderPickerLauncher.launch(null) }
-                    )
-                } else if (uiState.books.isEmpty()) {
-                    val scanError = (uiState.scanStatus as? ScanStatus.Error)?.message
-                    EmptyLibraryGlassCard(
-                        title = when {
-                            uiState.scanStatus is ScanStatus.Scanning -> {
-                                if (isFullDeviceMode) "Scanning device for books..." else "Scanning library folder..."
-                            }
-                            scanError != null -> "Scan failed"
-                            else -> "No supported books found"
-                        },
-                        subtitle = scanError ?: "Supported formats: .pdf, .epub, .mobi, .md, .txt, .docx",
-                        actionLabel = when {
-                            scanError != null -> "Retry"
-                            isFullDeviceMode -> "Rescan Device"
-                            else -> "Rescan Folder"
-                        },
-                        onAction = viewModel::onRescanRequested
-                    )
-                } else if (uiState.searchQuery.isNotBlank()) {
-                    EmptyLibraryGlassCard(
-                        title = "No matching books",
-                        subtitle = "Try a different search term or clear the filter.",
-                        actionLabel = "Clear Search",
-                        onAction = viewModel::closeSearch
-                    )
-                } else {
-                    when (selectedSubTab) {
-                        LibrarySubTab.READING -> EmptyLibraryGlassCard(
-                            title = "No books in progress",
-                            subtitle = "Open any book to start reading and it will appear here.",
-                            actionLabel = "View All Books",
-                            onAction = { selectedSubTab = LibrarySubTab.ALL }
-                        )
-                        LibrarySubTab.TO_READ -> EmptyLibraryGlassCard(
-                            title = "Your To Read list is empty",
-                            subtitle = "Long-press any book to queue it for later.",
-                            actionLabel = "View All Books",
-                            onAction = { selectedSubTab = LibrarySubTab.ALL }
-                        )
-                        LibrarySubTab.FINISHED -> EmptyLibraryGlassCard(
-                            title = "No finished books yet",
-                            subtitle = "Books you finish or mark as Have Read will appear here.",
-                            actionLabel = "View All Books",
-                            onAction = { selectedSubTab = LibrarySubTab.ALL }
-                        )
-                        else -> EmptyLibraryGlassCard(
-                            title = "No matching books",
-                            subtitle = "Try a different search term or clear the filter.",
-                            actionLabel = "Clear Search",
-                            onAction = viewModel::closeSearch
-                        )
-                    }
-                }
+                )
             }
-        )
+        }
 
         BookActionsOverlays(
             actionsViewModel = actionsController.actionsViewModel,
