@@ -435,6 +435,36 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setTtsVoiceId(voiceId: String) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsVoiceId(voiceId)
+        }
+    }
+
+    fun setTtsSpeed(speed: Float) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsSpeed(speed)
+        }
+    }
+
+    fun setTtsSleepTimerMinutes(minutes: Int) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsSleepTimerMinutes(minutes)
+        }
+    }
+
+    fun setTtsAutoTurnPages(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsAutoTurnPages(enabled)
+        }
+    }
+
+    fun setTtsHighlightSentence(enabled: Boolean) {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsHighlightSentence(enabled)
+        }
+    }
+
     // Section 4: Flipping & Indicator of Pages
     fun setDefaultFlipAnimation(enabled: Boolean) {
         viewModelScope.launch {
