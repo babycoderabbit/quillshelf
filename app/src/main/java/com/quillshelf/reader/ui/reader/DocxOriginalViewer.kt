@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -35,9 +36,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.quillshelf.reader.data.engine.docx.DocxHtmlRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
 
 private const val LARGE_HTML_THRESHOLD_CHARS = 900_000
+private const val DOCX_LOCAL_HOST = "quillshelf.local"
+private const val DOCX_LOCAL_BASE_URL = "https://$DOCX_LOCAL_HOST/"
 
 private sealed interface DocxLoadState {
     data object Loading : DocxLoadState
@@ -206,8 +211,8 @@ fun DocxOriginalViewer(
                     factory = { viewContext ->
                         WebView(viewContext).apply {
                             settings.apply {
-                                blockNetworkLoads = true
-                                allowFileAccess = true
+                                blockNetworkLoads = false
+                                allowFileAccess = false
                                 allowContentAccess = false
                                 builtInZoomControls = true
                                 displayZoomControls = false
@@ -271,6 +276,72 @@ fun DocxOriginalViewer(
                                 "QuillshelfBridge"
                             )
                             webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): WebResourceResponse {
+                                    val url = request?.url
+                                    if (url == null ||
+                                        !url.scheme.equals("https", ignoreCase = true) ||
+                                        !url.host.equals(DOCX_LOCAL_HOST, ignoreCase = true)
+                                    ) {
+                                        return WebResourceResponse(
+                                            "text/plain",
+                                            "UTF-8",
+                                            403,
+                                            "Forbidden",
+                                            emptyMap(),
+                                            ByteArrayInputStream(ByteArray(0))
+                                        )
+                                    }
+                                    val relPath = (url.path ?: "").removePrefix("/")
+                                    val decoded = runCatching { Uri.decode(relPath) }.getOrDefault(relPath)
+                                    if (decoded.isBlank() || decoded.contains("..")) {
+                                        return WebResourceResponse(
+                                            "text/plain",
+                                            "UTF-8",
+                                            404,
+                                            "Not Found",
+                                            emptyMap(),
+                                            ByteArrayInputStream(ByteArray(0))
+                                        )
+                                    }
+                                    val mediaRoot = state.mediaDir
+                                    val targetFile = File(mediaRoot, decoded)
+                                    val canonicalRoot = runCatching { mediaRoot.canonicalPath }.getOrNull()
+                                    val canonicalTarget = runCatching { targetFile.canonicalPath }.getOrNull()
+                                    if (canonicalRoot == null ||
+                                        canonicalTarget == null ||
+                                        !canonicalTarget.startsWith(canonicalRoot + File.separator) ||
+                                        !targetFile.isFile
+                                    ) {
+                                        return WebResourceResponse(
+                                            "text/plain",
+                                            "UTF-8",
+                                            404,
+                                            "Not Found",
+                                            emptyMap(),
+                                            ByteArrayInputStream(ByteArray(0))
+                                        )
+                                    }
+                                    val mimeType = when (targetFile.extension.lowercase()) {
+                                        "html", "htm" -> "text/html"
+                                        "png" -> "image/png"
+                                        "jpg", "jpeg" -> "image/jpeg"
+                                        "gif" -> "image/gif"
+                                        "webp" -> "image/webp"
+                                        "svg" -> "image/svg+xml"
+                                        "bmp" -> "image/bmp"
+                                        "css" -> "text/css"
+                                        else -> "application/octet-stream"
+                                    }
+                                    return WebResourceResponse(
+                                        mimeType,
+                                        "UTF-8",
+                                        FileInputStream(targetFile)
+                                    )
+                                }
+
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView?,
                                     request: WebResourceRequest?
@@ -278,8 +349,20 @@ fun DocxOriginalViewer(
                                     val uri = request?.url ?: return true
                                     val scheme = uri.scheme?.lowercase()
                                     return when (scheme) {
-                                        "file" -> false
-                                        "http", "https", "mailto" -> {
+                                        "https" -> {
+                                            if (uri.host.equals(DOCX_LOCAL_HOST, ignoreCase = true)) {
+                                                false
+                                            } else {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, uri)
+                                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }
+                                                true
+                                            }
+                                        }
+                                        "http", "mailto" -> {
                                             runCatching {
                                                 context.startActivity(
                                                     Intent(Intent.ACTION_VIEW, uri)
@@ -314,10 +397,9 @@ fun DocxOriginalViewer(
                             loadedState = state
                             val prewrittenIndex = state.indexFile
                             if (prewrittenIndex != null && prewrittenIndex.exists()) {
-                                webView.loadUrl("file://${prewrittenIndex.absolutePath}")
+                                webView.loadUrl("${DOCX_LOCAL_BASE_URL}index.html")
                             } else {
-                                val baseUrl = "file://${state.mediaDir.absolutePath}/"
-                                webView.loadDataWithBaseURL(baseUrl, state.html, "text/html", "UTF-8", null)
+                                webView.loadDataWithBaseURL(DOCX_LOCAL_BASE_URL, state.html, "text/html", "UTF-8", null)
                             }
                         }
                     }

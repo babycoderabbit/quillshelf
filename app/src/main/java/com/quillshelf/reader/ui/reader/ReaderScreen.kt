@@ -1,13 +1,18 @@
 package com.quillshelf.reader.ui.reader
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -330,7 +335,24 @@ fun ReaderScreen(
         }
     }
 
+    var hasPromptedNotificationPermission by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* playback proceeds regardless of grant */ }
+
     val triggerTtsStart: (() -> Unit) -> Unit = { startAction ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasPromptedNotificationPermission &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            hasPromptedNotificationPermission = true
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         if (viewModel.isSelectedVoiceReady()) {
             startAction()
         } else {
@@ -358,7 +380,21 @@ fun ReaderScreen(
             if (targetPdfPage in 0 until pdfPageCount && targetPdfPage != uiState.currentPdfPageIndex) {
                 pdfExternalTargetPage = targetPdfPage
             }
-        } else if (!useOriginalDocx) {
+        } else if (useOriginalDocx) {
+            val blocks = uiState.flattenedBlocks
+            if (blocks.isNotEmpty()) {
+                val safeBlockIdx = sentence.blockIndex.coerceIn(0, blocks.lastIndex)
+                val totalChars = uiState.document?.totalCharacterCount ?: 0L
+                val fraction = if (totalChars > 0L) {
+                    (blocks[safeBlockIdx].block.startOffset.toFloat() / totalChars.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    (safeBlockIdx.toFloat() / (blocks.size - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                }
+                if (kotlin.math.abs(fraction - uiState.progressFraction) > 0.02f) {
+                    docxExternalTargetFraction = fraction
+                }
+            }
+        } else {
             val targetBlock = sentence.blockIndex.coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
             if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
                 val visible = verticalListState.layoutInfo.visibleItemsInfo.any { it.index == targetBlock }

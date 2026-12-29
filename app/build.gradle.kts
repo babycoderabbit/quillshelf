@@ -14,8 +14,8 @@ android {
         applicationId = "com.quillshelf.reader"
         minSdk = 30
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.4.0"
+        versionCode = 29
+        versionName = "1.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -118,7 +118,7 @@ dependencies {
     implementation(libs.mupdf.fitz)
     implementation(libs.readium.shared)
     implementation(libs.readium.streamer)
-    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    implementation(files("libs/sherpa-onnx-1.12.23.aar"))
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("androidx.media:media:1.7.0")
 

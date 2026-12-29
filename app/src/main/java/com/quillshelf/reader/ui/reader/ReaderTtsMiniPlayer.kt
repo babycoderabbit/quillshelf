@@ -513,7 +513,7 @@ fun KokoroDownloadPromptDialog(
                             color = textColor
                         )
                         Text(
-                            text = "Kokoro-82M · ~98.5 MB · Offline",
+                            text = "Kokoro-82M · ~103 MB download · ~180 MB installed · Offline",
                             style = MaterialTheme.typography.labelSmall,
                             color = secondaryTextColor
                         )
@@ -521,7 +521,7 @@ fun KokoroDownloadPromptDialog(
                 }
 
                 Text(
-                    text = "To read your books aloud with natural, studio-quality offline voices, Quillshelf needs to download the Kokoro-82M voice pack once (~98.5 MB). You can also pick smaller Piper voices (~20 MB) in Voice Manager.",
+                    text = "To read your books aloud with natural, studio-quality offline voices, Quillshelf needs to download the Kokoro-82M voice pack once (~103 MB download, ~180 MB installed). You can also pick smaller Piper voices (~20 MB) in Voice Manager.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryTextColor,
                     lineHeight = 20.sp

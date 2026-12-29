@@ -2,6 +2,9 @@ package com.quillshelf.reader.data.tts
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import androidx.core.content.ContextCompat
 import com.quillshelf.reader.di.ApplicationScope
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -32,6 +35,52 @@ class TtsPlaybackController @Inject constructor(
     private val _currentSentence = MutableStateFlow<TtsSentence?>(null)
     val currentSentence: StateFlow<TtsSentence?> = _currentSentence.asStateFlow()
 
+    private val _previewingVoiceId = MutableStateFlow<String?>(null)
+    val previewingVoiceId: StateFlow<String?> = _previewingVoiceId.asStateFlow()
+
+    private val audioManager by lazy {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (_previewingVoiceId.value != null) {
+                    stopPreview()
+                } else if (_state.value.isPlaying) {
+                    pause()
+                }
+            }
+        }
+    }
+
+    private val audioFocusRequest: AudioFocusRequest by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener(focusChangeListener)
+            .build()
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        return runCatching {
+            audioManager.requestAudioFocus(audioFocusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }.getOrDefault(true)
+    }
+
+    private fun abandonAudioFocus() {
+        runCatching {
+            audioManager.abandonAudioFocusRequest(audioFocusRequest)
+        }
+    }
+
     @Volatile
     private var queue: List<TtsSentence> = emptyList()
 
@@ -57,12 +106,20 @@ class TtsPlaybackController @Inject constructor(
 
         cancelPlaybackLoop()
         previewJob?.cancel()
+        _previewingVoiceId.value = null
         queue = sentences
 
         val clampedIndex = startIndex.coerceIn(0, sentences.lastIndex)
         val requestedVoiceId = voiceId ?: _state.value.voiceId
         val resolvedVoice = resolveAvailableVoice(requestedVoiceId)
         val resolvedSpeed = (speed ?: _state.value.speed).coerceIn(MIN_SPEED, MAX_SPEED)
+
+        if (!requestAudioFocus()) {
+            _state.update {
+                it.copy(errorMessage = "Audio focus unavailable right now.")
+            }
+            return
+        }
 
         _currentSentence.value = sentences[clampedIndex]
         _state.update {
@@ -98,6 +155,13 @@ class TtsPlaybackController @Inject constructor(
 
         val resumeIndex = snapshot.currentSentence.coerceIn(0, queue.lastIndex)
         previewJob?.cancel()
+        _previewingVoiceId.value = null
+        if (!requestAudioFocus()) {
+            _state.update {
+                it.copy(errorMessage = "Audio focus unavailable right now.")
+            }
+            return
+        }
         _currentSentence.value = queue[resumeIndex]
         _state.update {
             it.copy(
@@ -114,6 +178,7 @@ class TtsPlaybackController @Inject constructor(
     fun pause() {
         if (!_state.value.isPlaying && _state.value.isPaused) return
         cancelPlaybackLoop()
+        abandonAudioFocus()
         _state.update {
             it.copy(
                 isPlaying = false,
@@ -214,6 +279,14 @@ class TtsPlaybackController @Inject constructor(
         }
         cancelPlaybackLoop()
         previewJob?.cancel()
+        _previewingVoiceId.value = voice.id
+        if (!requestAudioFocus()) {
+            _previewingVoiceId.value = null
+            _state.update {
+                it.copy(errorMessage = "Audio focus unavailable right now.")
+            }
+            return
+        }
         _state.update {
             it.copy(
                 isPlaying = false,
@@ -223,23 +296,45 @@ class TtsPlaybackController @Inject constructor(
             )
         }
         previewJob = applicationScope.launch {
-            val result = engine.previewVoice(
-                voiceId = voice.id,
-                speed = speed.coerceIn(MIN_SPEED, MAX_SPEED)
-            )
-            result.onFailure { error ->
-                _state.update {
-                    it.copy(errorMessage = error.message ?: "Voice preview failed.")
+            try {
+                val result = engine.previewVoice(
+                    voiceId = voice.id,
+                    speed = speed.coerceIn(MIN_SPEED, MAX_SPEED)
+                )
+                result.onFailure { error ->
+                    _state.update {
+                        it.copy(errorMessage = error.message ?: "Voice preview failed.")
+                    }
+                }
+            } finally {
+                if (_previewingVoiceId.value == voice.id) {
+                    _previewingVoiceId.value = null
+                }
+                if (!_state.value.isPlaying) {
+                    abandonAudioFocus()
                 }
             }
+        }
+    }
+
+    fun stopPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        _previewingVoiceId.value = null
+        if (!_state.value.isPlaying) {
+            engine.stopPlayback()
+            abandonAudioFocus()
         }
     }
 
     fun stop() {
         cancelPlaybackLoop()
         previewJob?.cancel()
+        previewJob = null
+        _previewingVoiceId.value = null
         sleepTimerJob?.cancel()
         sleepTimerJob = null
+        abandonAudioFocus()
         queue = emptyList()
         _currentSentence.value = null
         _state.update {
@@ -323,6 +418,7 @@ class TtsPlaybackController @Inject constructor(
                 }
 
                 if (isActive && index >= queue.size) {
+                    abandonAudioFocus()
                     _state.update {
                         it.copy(
                             isPlaying = false,

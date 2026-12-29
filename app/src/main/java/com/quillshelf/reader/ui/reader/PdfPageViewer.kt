@@ -405,7 +405,6 @@ fun PdfPageViewer(
                 if (selectedPageIndex != null && selectedPageIndex != target) {
                     clearSelection()
                 }
-                zoomScale = 1f
                 panOffset = Offset.Zero
                 edgeOverscrollX = 0f
                 suppressPageCallback = true
@@ -442,7 +441,6 @@ fun PdfPageViewer(
                 val handler: (Int) -> Boolean = { delta ->
                     val next = (pagerState.currentPage + delta).coerceIn(0, safePageCount - 1)
                     if (next != pagerState.currentPage) {
-                        zoomScale = 1f
                         panOffset = Offset.Zero
                         edgeOverscrollX = 0f
                         coroutineScope.launch { pagerState.animateScrollToPage(next) }
@@ -492,7 +490,6 @@ fun PdfPageViewer(
                                         edgeOverscrollX += (rawX - maxX)
                                         if (edgeOverscrollX > 72f) {
                                             edgeOverscrollX = 0f
-                                            zoomScale = 1f
                                             panOffset = Offset.Zero
                                             coroutineScope.launch {
                                                 pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
@@ -502,7 +499,6 @@ fun PdfPageViewer(
                                         edgeOverscrollX += (rawX + maxX)
                                         if (edgeOverscrollX < -72f) {
                                             edgeOverscrollX = 0f
-                                            zoomScale = 1f
                                             panOffset = Offset.Zero
                                             coroutineScope.launch {
                                                 pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(safePageCount - 1))
@@ -619,7 +615,6 @@ fun PdfPageViewer(
                                     val target = link.targetPage
                                     if (target != null && target in 0 until safePageCount) {
                                         onJumpBackTrack(pagerState.currentPage, target)
-                                        zoomScale = 1f
                                         panOffset = Offset.Zero
                                         edgeOverscrollX = 0f
                                         coroutineScope.launch {

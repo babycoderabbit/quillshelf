@@ -103,6 +103,9 @@ class ApkUpdateDownloader @Inject constructor(
                         error("Update download redirected to a non-HTTPS URL.")
                     }
                     val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
+                    if (totalBytes > MAX_APK_BYTES) {
+                        error("Update package exceeds maximum allowed size.")
+                    }
                     var downloaded = 0L
                     val buffer = ByteArray(16 * 1024)
 
@@ -111,8 +114,13 @@ class ApkUpdateDownloader @Inject constructor(
                             while (true) {
                                 val read = input.read(buffer)
                                 if (read <= 0) break
-                                output.write(buffer, 0, read)
                                 downloaded += read
+                                if (downloaded > MAX_APK_BYTES) {
+                                    output.close()
+                                    targetFile.delete()
+                                    error("Update package exceeds maximum allowed size.")
+                                }
+                                output.write(buffer, 0, read)
                                 if (totalBytes > 0L) {
                                     onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
                                 }
@@ -121,6 +129,10 @@ class ApkUpdateDownloader @Inject constructor(
                     }
                 } finally {
                     connection.disconnect()
+                }
+                if (!targetFile.exists() || targetFile.length() <= 0L) {
+                    targetFile.delete()
+                    error("Downloaded update package is empty.")
                 }
                 targetFile
             }
@@ -144,5 +156,6 @@ class ApkUpdateDownloader @Inject constructor(
 
     companion object {
         private const val SAFE_UPDATE_APK_NAME = "Quillshelf-update.apk"
+        private const val MAX_APK_BYTES = 150L * 1024L * 1024L
     }
 }

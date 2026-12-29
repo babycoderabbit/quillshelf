@@ -34,7 +34,8 @@ class KokoroSherpaEngine @Inject constructor(
 ) {
 
     private val engineLock = Any()
-    private var loadedPackId: String? = null
+    private val audioTrackLock = Any()
+    private var loadedEngineKey: String? = null
     private var offlineTts: OfflineTts? = null
 
     @Volatile
@@ -96,17 +97,17 @@ class KokoroSherpaEngine @Inject constructor(
 
     fun stopPlayback() {
         stopRequested.set(true)
-        val track = activeAudioTrack
-        activeAudioTrack = null
-        if (track != null) {
-            runCatching {
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    track.pause()
-                    track.flush()
+        synchronized(audioTrackLock) {
+            val track = activeAudioTrack
+            if (track != null) {
+                runCatching {
+                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        track.pause()
+                        track.flush()
+                    }
+                    track.stop()
                 }
-                track.stop()
             }
-            runCatching { track.release() }
         }
         runCatching {
             systemTts?.stop()
@@ -117,7 +118,7 @@ class KokoroSherpaEngine @Inject constructor(
         stopPlayback()
         synchronized(engineLock) {
             releaseOfflineTtsLocked()
-            loadedPackId = null
+            loadedEngineKey = null
         }
         runCatching {
             systemTts?.shutdown()
@@ -142,12 +143,17 @@ class KokoroSherpaEngine @Inject constructor(
     }
 
     private fun ensureOfflineTtsLocked(voice: TtsVoice): OfflineTts {
-        if (loadedPackId == voice.packId && offlineTts != null) {
+        val engineKey = if (voice.engineType == TtsEngineType.KOKORO) {
+            "${voice.packId}:${voice.locale.lowercase()}"
+        } else {
+            voice.packId
+        }
+        if (loadedEngineKey == engineKey && offlineTts != null) {
             return offlineTts!!
         }
 
         releaseOfflineTtsLocked()
-        loadedPackId = null
+        loadedEngineKey = null
 
         val packDir = downloadManager.getPackDir(voice.packId)
         if (!downloadManager.isPackDownloaded(voice.packId)) {
@@ -155,24 +161,25 @@ class KokoroSherpaEngine @Inject constructor(
         }
 
         val config = when (voice.engineType) {
-            TtsEngineType.KOKORO -> buildKokoroConfig(packDir)
+            TtsEngineType.KOKORO -> buildKokoroConfig(packDir, voice)
             TtsEngineType.PIPER -> buildVitsConfig(packDir)
             TtsEngineType.SYSTEM -> error("System voice does not use OfflineTts.")
         }
 
         val instance = OfflineTts(assetManager = null, config = config)
         offlineTts = instance
-        loadedPackId = voice.packId
+        loadedEngineKey = engineKey
         return instance
     }
 
-    private fun buildKokoroConfig(packDir: File): OfflineTtsConfig {
+    private fun buildKokoroConfig(packDir: File, voice: TtsVoice): OfflineTtsConfig {
         val modelFile = findModelOnnxFile(packDir)
             ?: throw IllegalStateException("Missing Kokoro .onnx model file.")
         val voicesFile = File(packDir, "voices.bin")
         val tokensFile = File(packDir, "tokens.txt")
         val dataDir = File(packDir, "espeak-ng-data")
         val lexiconFile = findLexiconFile(packDir)
+        val langTag = voice.locale.lowercase().ifBlank { "en-us" }
 
         return OfflineTtsConfig(
             model = OfflineTtsModelConfig(
@@ -182,7 +189,7 @@ class KokoroSherpaEngine @Inject constructor(
                     tokens = tokensFile.absolutePath,
                     dataDir = if (dataDir.exists()) dataDir.absolutePath else "",
                     lexicon = lexiconFile?.absolutePath ?: "",
-                    lang = "en",
+                    lang = langTag,
                     lengthScale = 1.0f
                 ),
                 numThreads = 2,
@@ -258,7 +265,9 @@ class KokoroSherpaEngine @Inject constructor(
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
-        activeAudioTrack = track
+        synchronized(audioTrackLock) {
+            activeAudioTrack = track
+        }
         try {
             track.play()
             val chunkSize = 2048
@@ -279,8 +288,10 @@ class KokoroSherpaEngine @Inject constructor(
                 runCatching { track.stop() }
             }
         } finally {
-            if (activeAudioTrack === track) {
-                activeAudioTrack = null
+            synchronized(audioTrackLock) {
+                if (activeAudioTrack === track) {
+                    activeAudioTrack = null
+                }
             }
             runCatching { track.release() }
         }

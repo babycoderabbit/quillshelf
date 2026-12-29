@@ -119,7 +119,7 @@ fun defaultKokoroPack(): TtsVoicePackItem = TtsVoicePackItem(
     id = KOKORO_PACK_ID,
     title = "Kokoro-82M Studio Pack",
     subtitle = "11 expressive US & UK audiobook voices",
-    sizeLabel = "~180 MB",
+    sizeLabel = "~103 MB download · ~180 MB installed",
     downloadState = VoiceDownloadState.NOT_DOWNLOADED,
     progress = 0f
 )

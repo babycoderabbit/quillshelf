@@ -36,15 +36,15 @@ jobs:
       - name: Cache Sherpa-ONNX AAR
         uses: actions/cache@v4
         with:
-          path: app/libs/sherpa-onnx-2.0.4.aar
-          key: sherpa-onnx-static-2.0.4
+          path: app/libs/sherpa-onnx-1.12.23.aar
+          key: sherpa-onnx-static-1.12.23
 
       - name: Download Sherpa-ONNX AAR if missing
         run: |
           mkdir -p app/libs
-          if [ ! -f app/libs/sherpa-onnx-2.0.4.aar ]; then
-            curl -fsSL -o app/libs/sherpa-onnx-2.0.4.aar \
-              "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"
+          if [ ! -f app/libs/sherpa-onnx-1.12.23.aar ]; then
+            curl -fsSL -o app/libs/sherpa-onnx-1.12.23.aar \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-static-link-onnxruntime-1.12.23.aar"
           fi
 
       - name: Run unit tests and build debug APK

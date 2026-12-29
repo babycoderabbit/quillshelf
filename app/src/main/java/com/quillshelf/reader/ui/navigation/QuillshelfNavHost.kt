@@ -139,6 +139,7 @@ class QuillshelfNavHostViewModel @Inject constructor(
 
     val ttsState: StateFlow<TtsPlaybackState> = ttsPlaybackController.state
     val ttsDownloads: StateFlow<Map<String, TtsModelDownloadState>> = ttsModelDownloadManager.downloadStates
+    val ttsPreviewingVoiceId: StateFlow<String?> = ttsPlaybackController.previewingVoiceId
     val readerSettings: StateFlow<ReaderSettings> = readerPreferencesDataStore.settings
         .stateIn(
             scope = viewModelScope,
@@ -301,6 +302,12 @@ class QuillshelfNavHostViewModel @Inject constructor(
         ttsPlaybackController.previewVoice(voiceId = voiceId, speed = readerSettings.value.ttsSpeed)
     }
 
+    fun stopVoicePreview() {
+        ttsPlaybackController.stopPreview()
+    }
+
+    fun computeTtsStorageBytes(): Long = ttsModelDownloadManager.computeTotalStorageBytes()
+
     fun setTtsVoice(voiceId: String) {
         viewModelScope.launch {
             readerPreferencesDataStore.setTtsVoiceId(voiceId)
@@ -386,6 +393,7 @@ fun QuillshelfNavHost() {
     val hasStoragePermission by navHostViewModel.hasStoragePermission.collectAsStateWithLifecycle()
     val ttsState by navHostViewModel.ttsState.collectAsStateWithLifecycle()
     val ttsDownloads by navHostViewModel.ttsDownloads.collectAsStateWithLifecycle()
+    val ttsPreviewingVoiceId by navHostViewModel.ttsPreviewingVoiceId.collectAsStateWithLifecycle()
     val readerSettings by navHostViewModel.readerSettings.collectAsStateWithLifecycle()
     var hasHandledStartupBook by rememberSaveable { mutableStateOf(false) }
 
@@ -713,19 +721,31 @@ fun QuillshelfNavHost() {
                         }
                         item.withDownloadState(dl)
                     }
+                    val storageUsedBytes = remember(ttsDownloads) {
+                        navHostViewModel.computeTtsStorageBytes()
+                    }
+                    val storageUsedLabel = remember(storageUsedBytes) {
+                        if (storageUsedBytes > 0L) {
+                            val mb = storageUsedBytes.toDouble() / (1024.0 * 1024.0)
+                            String.format(java.util.Locale.US, "%.1f MB", mb)
+                        } else {
+                            null
+                        }
+                    }
                     TtsVoiceManagerScreen(
                         uiState = TtsVoiceManagerUiState(
                             selectedVoiceId = readerSettings.ttsVoiceId,
                             speechSpeed = readerSettings.ttsSpeed,
-                            isPreviewing = false,
-                            previewingVoiceId = null,
+                            isPreviewing = ttsPreviewingVoiceId != null,
+                            previewingVoiceId = ttsPreviewingVoiceId,
                             kokoroPack = kokoroItem,
-                            piperVoices = piperItems
+                            piperVoices = piperItems,
+                            storageUsedLabel = storageUsedLabel
                         ),
                         onBack = { navController.popBackStack() },
                         onSelectVoice = navHostViewModel::setTtsVoice,
                         onPreviewVoice = navHostViewModel::previewVoice,
-                        onStopPreview = navHostViewModel::stopTts,
+                        onStopPreview = navHostViewModel::stopVoicePreview,
                         onDownloadPack = navHostViewModel::downloadVoicePack,
                         onCancelDownload = navHostViewModel::cancelVoiceDownload,
                         onDeletePack = navHostViewModel::deleteVoicePack

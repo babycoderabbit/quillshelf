@@ -302,6 +302,14 @@ class TtsModelDownloadManager @Inject constructor(
 
     private fun packDirFor(packId: String): File = File(modelsRootDir, packId)
 
+    fun computeTotalStorageBytes(): Long {
+        val root = File(context.filesDir, MODELS_DIR_NAME)
+        if (!root.exists()) return 0L
+        return root.walkTopDown()
+            .filter { it.isFile }
+            .sumOf { it.length() }
+    }
+
     private fun updateState(packId: String, state: TtsModelDownloadState) {
         _downloadStates.update { current -> current + (packId to state) }
     }
