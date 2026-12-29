@@ -121,6 +121,8 @@ fun PdfPageViewer(
     onWebSearch: (String) -> Unit = {},
     onTranslateText: (String) -> Unit = {},
     onNote: ((String) -> Unit)? = null,
+    activeTtsSpokenText: String? = null,
+    activeTtsPageIndex: Int? = null,
     modifier: Modifier = Modifier
 ) {
     val safePageCount = pageCount.coerceAtLeast(1)
@@ -336,6 +338,7 @@ fun PdfPageViewer(
                             pageIndex = pageIndex,
                             zoomScale = zoomScale,
                             annotations = annotations,
+                            activeTtsSpokenText = if (pageIndex == activeTtsPageIndex) activeTtsSpokenText else null,
                             selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
                             onSelectWords = { range, text ->
                                 lastLongPressMs = System.currentTimeMillis()
@@ -596,6 +599,7 @@ fun PdfPageViewer(
                                 pageIndex = pageIndex,
                                 zoomScale = zoomScale,
                                 annotations = annotations,
+                                activeTtsSpokenText = if (pageIndex == activeTtsPageIndex) activeTtsSpokenText else null,
                                 selectedWordRange = if (selectedPageIndex == pageIndex) selectedWordRange else null,
                                 onSelectWords = { range, text ->
                                     lastLongPressMs = System.currentTimeMillis()
@@ -853,12 +857,59 @@ private fun findNearestWord(words: List<PdfPageWord>, xFrac: Float, yFrac: Float
     return bestIdx
 }
 
+private fun findTtsWordMatchRange(
+    pageWords: List<PdfPageWord>,
+    spokenText: String
+): IntRange? {
+    if (pageWords.isEmpty() || spokenText.isBlank()) return null
+    val queryTokens = spokenText
+        .split(WHITESPACE_REGEX)
+        .map { it.lowercase().replace(NON_ALNUM_REGEX, "") }
+        .filter { it.isNotEmpty() }
+    if (queryTokens.isEmpty()) return null
+    val normalizedPageWords = pageWords.map {
+        it.text.lowercase().replace(NON_ALNUM_REGEX, "")
+    }
+    if (queryTokens.size <= normalizedPageWords.size) {
+        for (start in 0..(normalizedPageWords.size - queryTokens.size)) {
+            var matched = true
+            for (offset in queryTokens.indices) {
+                if (normalizedPageWords[start + offset] != queryTokens[offset]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) {
+                return start until (start + queryTokens.size)
+            }
+        }
+    }
+    // Fallback: match the longest leading prefix of at least 2 tokens
+    val maxPrefix = minOf(queryTokens.size, normalizedPageWords.size)
+    for (len in maxPrefix downTo 2) {
+        for (start in 0..(normalizedPageWords.size - len)) {
+            var matched = true
+            for (offset in 0 until len) {
+                if (normalizedPageWords[start + offset] != queryTokens[offset]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) {
+                return start until (start + len)
+            }
+        }
+    }
+    return null
+}
+
 @Composable
 private fun PdfRenderedPageItem(
     filePath: String,
     pageIndex: Int,
     zoomScale: Float = 1f,
     annotations: List<Annotation>,
+    activeTtsSpokenText: String? = null,
     selectedWordRange: IntRange?,
     onSelectWords: (IntRange, String) -> Unit,
     onDraggingHandleChanged: (Boolean) -> Unit,
@@ -1043,6 +1094,37 @@ private fun PdfRenderedPageItem(
                                     .size(width = wDp, height = hDp)
                                     .background(matchColor, RoundedCornerShape(2.dp))
                             )
+                        }
+                    }
+                }
+                // Highlight actively spoken TTS sentence directly on Original PDF page
+                if (!activeTtsSpokenText.isNullOrBlank() && pageWords.isNotEmpty()) {
+                    val ttsRange = remember(pageIndex, pageWords, activeTtsSpokenText) {
+                        findTtsWordMatchRange(pageWords, activeTtsSpokenText)
+                    }
+                    if (ttsRange != null) {
+                        val ttsFill = Color(0x281E3A5F)
+                        val ttsRule = Color(0xAA1E3A5F)
+                        for (idx in ttsRange) {
+                            val w = pageWords[idx]
+                            val leftPx = (w.leftFrac * pageWidthPx).roundToInt()
+                            val topPx = (w.topFrac * pageHeightPx).roundToInt()
+                            val wDp = with(density) { ((w.rightFrac - w.leftFrac) * pageWidthPx).coerceAtLeast(6f).toDp() }
+                            val hDp = with(density) { ((w.bottomFrac - w.topFrac) * pageHeightPx).coerceAtLeast(10f).toDp() }
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(leftPx, topPx) }
+                                    .size(width = wDp, height = hDp)
+                                    .background(ttsFill, RoundedCornerShape(2.dp))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .heightIn(min = 1.5.dp)
+                                        .background(ttsRule)
+                                )
+                            }
                         }
                     }
                 }

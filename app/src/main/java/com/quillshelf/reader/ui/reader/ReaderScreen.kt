@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreVert
@@ -170,6 +171,7 @@ import kotlin.math.roundToInt
 fun ReaderScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
+    onTtsListenClick: (() -> Unit)? = null,
     viewModel: ReaderViewModel = hiltViewModel(),
     actionsViewModel: BookActionsViewModel = hiltViewModel()
 ) {
@@ -1661,6 +1663,18 @@ fun ReaderScreen(
                             color = pageColors.accent,
                             modifier = Modifier.padding(end = 2.dp)
                         )
+                    }
+                    if (onTtsListenClick != null) {
+                        IconButton(
+                            onClick = onTtsListenClick,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = "Listen aloud",
+                                tint = pageColors.text
+                            )
+                        }
                     }
                     if (uiState.settings.multiDocumentMode) {
                         Box(contentAlignment = Alignment.Center) {
