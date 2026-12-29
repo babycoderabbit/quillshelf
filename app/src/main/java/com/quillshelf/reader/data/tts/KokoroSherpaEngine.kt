@@ -14,6 +14,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import com.quillshelf.reader.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ensureActive
@@ -70,12 +71,25 @@ class KokoroSherpaEngine @Inject constructor(
                 }
             }
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (ce: CancellationException) {
             onSynthesizing(false)
-            if (stopRequested.get()) {
+            throw ce
+        } catch (t: Throwable) {
+            onSynthesizing(false)
+            if (t is OutOfMemoryError || t is UnsatisfiedLinkError || t is LinkageError) {
+                synchronized(engineLock) {
+                    releaseOfflineTtsLocked()
+                    loadedEngineKey = null
+                }
+                Result.failure(
+                    IllegalStateException(
+                        "This voice ran out of memory or could not start on this device. Try a lighter Piper voice or Device System Voice in Voice Manager."
+                    )
+                )
+            } else if (stopRequested.get()) {
                 Result.success(Unit)
             } else {
-                Result.failure(e)
+                Result.failure(if (t is Exception) t else IllegalStateException(t.message ?: "Speech synthesis failed."))
             }
         }
     }
@@ -111,6 +125,20 @@ class KokoroSherpaEngine @Inject constructor(
         }
         runCatching {
             systemTts?.stop()
+        }
+    }
+
+    fun unloadPack(packId: String) {
+        val matchesLoaded = synchronized(engineLock) {
+            val key = loadedEngineKey
+            key == packId || (key != null && key.startsWith("$packId:"))
+        }
+        if (matchesLoaded) {
+            stopPlayback()
+            synchronized(engineLock) {
+                releaseOfflineTtsLocked()
+                loadedEngineKey = null
+            }
         }
     }
 

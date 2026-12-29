@@ -5,14 +5,19 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import com.quillshelf.reader.MainActivity
 import com.quillshelf.reader.R
@@ -36,11 +41,31 @@ class TtsPlaybackService : Service() {
     private lateinit var notificationManager: NotificationManager
     private var isForegroundStarted = false
     private var isDetached = false
+    private var noisyReceiverRegistered = false
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                controller.state.value.isPlaying
+            ) {
+                controller.pause()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         notificationManager = getSystemService(NotificationManager::class.java)
         createNotificationChannel()
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                becomingNoisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            noisyReceiverRegistered = true
+        }
 
         mediaSession = MediaSessionCompat(this, "QuillshelfTtsSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
@@ -135,6 +160,10 @@ class TtsPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        if (noisyReceiverRegistered) {
+            runCatching { unregisterReceiver(becomingNoisyReceiver) }
+            noisyReceiverRegistered = false
+        }
         serviceScope.cancel()
         runCatching {
             mediaSession.isActive = false

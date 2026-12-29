@@ -20,12 +20,18 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
+import java.net.ProtocolException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -49,11 +55,19 @@ class TtsModelDownloadManager @Inject constructor(
 
     init {
         applicationScope.launch(ioDispatcher) {
+            val interruptedPacks = cleanupInterruptedDownloads()
             val diskStates = buildInitialStates()
             _downloadStates.update { current ->
                 diskStates.mapValues { (packId, diskState) ->
                     val existing = current[packId]
-                    if (existing != null && existing != TtsModelDownloadState.Idle) existing else diskState
+                    when {
+                        existing != null && existing != TtsModelDownloadState.Idle -> existing
+                        diskState == TtsModelDownloadState.Downloaded -> diskState
+                        packId in interruptedPacks -> TtsModelDownloadState.Error(
+                            "Previous download was interrupted. Temporary files were cleared. Tap Retry to download again."
+                        )
+                        else -> diskState
+                    }
                 }
             }
         }
@@ -62,9 +76,41 @@ class TtsModelDownloadManager @Inject constructor(
     private val jobLock = Any()
     private val activeJobs = ConcurrentHashMap<String, Job>()
 
+    private fun cleanupInterruptedDownloads(): Set<String> {
+        val interrupted = mutableSetOf<String>()
+        val root = modelsRootDir
+        val activePackIds = synchronized(jobLock) { activeJobs.keys.toSet() }
+        val entries = root.listFiles()?.toList().orEmpty()
+        for (entry in entries) {
+            val name = entry.name
+            val isTempPart = name.endsWith(".tar.bz2.part") || name.endsWith(".extracting")
+            if (isTempPart) {
+                val matchingPack = TtsVoiceCatalog.downloadablePacks.firstOrNull { pack ->
+                    name.startsWith("${pack.id}.")
+                }
+                if (matchingPack != null && matchingPack.id in activePackIds) continue
+                runCatching {
+                    if (entry.isDirectory) entry.deleteRecursively() else entry.delete()
+                }
+                if (matchingPack != null) {
+                    interrupted.add(matchingPack.id)
+                }
+            }
+        }
+        for (pack in TtsVoiceCatalog.downloadablePacks) {
+            if (pack.id in activePackIds) continue
+            val packDir = packDirFor(pack.id)
+            if (packDir.exists() && !hasValidPackFiles(packDir, pack.engineType)) {
+                runCatching { packDir.deleteRecursively() }
+                interrupted.add(pack.id)
+            }
+        }
+        return interrupted
+    }
+
     private fun buildInitialStates(): Map<String, TtsModelDownloadState> =
         TtsVoiceCatalog.downloadablePacks.associate { pack ->
-            pack.id to if (hasValidPackFiles(packDirFor(pack.id))) {
+            pack.id to if (hasValidPackFiles(packDirFor(pack.id), pack.engineType)) {
                 TtsModelDownloadState.Downloaded
             } else {
                 TtsModelDownloadState.Idle
@@ -84,7 +130,7 @@ class TtsModelDownloadManager @Inject constructor(
     fun isPackDownloaded(packId: String): Boolean {
         val pack = TtsVoiceCatalog.findPack(packId) ?: return false
         if (pack.engineType == TtsEngineType.SYSTEM) return true
-        return hasValidPackFiles(packDirFor(packId))
+        return hasValidPackFiles(packDirFor(packId), pack.engineType)
     }
 
     fun isVoiceAvailable(voiceId: String): Boolean {
@@ -115,6 +161,19 @@ class TtsModelDownloadManager @Inject constructor(
                 val finalDir = packDirFor(pack.id)
 
                 try {
+                    val requiredBytes = if (pack.engineType == TtsEngineType.KOKORO) {
+                        KOKORO_REQUIRED_FREE_BYTES
+                    } else {
+                        PIPER_REQUIRED_FREE_BYTES
+                    }
+                    val availableBytes = modelsRootDir.usableSpace
+                    if (availableBytes in 1L until requiredBytes) {
+                        val neededMb = requiredBytes / (1024L * 1024L)
+                        throw IOException(
+                            "Not enough free storage. Need about $neededMb MB free to install ${pack.displayName}."
+                        )
+                    }
+
                     updateState(
                         packId,
                         TtsModelDownloadState.Downloading(
@@ -135,8 +194,8 @@ class TtsModelDownloadManager @Inject constructor(
                     coroutineContext.ensureActive()
 
                     val sourceDir = unwrapSingleChildDir(extractTempDir)
-                    if (!hasModelFiles(sourceDir)) {
-                        throw IllegalStateException("Downloaded voice pack is missing required model files.")
+                    if (!hasRequiredModelFiles(sourceDir, pack.engineType)) {
+                        throw IllegalStateException("Downloaded voice pack is incomplete or missing required files.")
                     }
 
                     coroutineContext.ensureActive()
@@ -144,13 +203,17 @@ class TtsModelDownloadManager @Inject constructor(
                     if (!sourceDir.renameTo(finalDir)) {
                         coroutineContext.ensureActive()
                         val copied = sourceDir.copyRecursively(finalDir, overwrite = true)
-                        if (!copied || !hasModelFiles(finalDir)) {
+                        if (!copied || !hasRequiredModelFiles(finalDir, pack.engineType)) {
                             finalDir.deleteRecursively()
-                            throw IOException("Insufficient storage or failed to install voice pack.")
+                            throw IOException("Not enough storage or failed to install voice pack.")
                         }
                     }
                     coroutineContext.ensureActive()
                     File(finalDir, READY_MARKER_FILE).writeText("ok")
+                    if (!hasValidPackFiles(finalDir, pack.engineType)) {
+                        finalDir.deleteRecursively()
+                        throw IOException("Voice pack verification failed after extraction.")
+                    }
                     updateState(packId, TtsModelDownloadState.Downloaded)
                 } catch (ce: CancellationException) {
                     updateState(
@@ -158,12 +221,13 @@ class TtsModelDownloadManager @Inject constructor(
                         if (isPackDownloaded(packId)) TtsModelDownloadState.Downloaded else TtsModelDownloadState.Idle
                     )
                     throw ce
-                } catch (e: Exception) {
+                } catch (t: Throwable) {
+                    if (finalDir.exists() && !hasValidPackFiles(finalDir, pack.engineType)) {
+                        runCatching { finalDir.deleteRecursively() }
+                    }
                     updateState(
                         packId,
-                        TtsModelDownloadState.Error(
-                            e.message?.takeIf { it.isNotBlank() } ?: "Failed to download voice pack."
-                        )
+                        TtsModelDownloadState.Error(friendlyErrorMessage(t))
                     )
                 } finally {
                     archiveFile.delete()
@@ -319,18 +383,51 @@ class TtsModelDownloadManager @Inject constructor(
         return if (children.size == 1 && children[0].isDirectory) children[0] else dir
     }
 
-    private fun hasValidPackFiles(dir: File): Boolean {
+    private fun hasValidPackFiles(dir: File, engineType: TtsEngineType): Boolean {
         if (!dir.exists() || !dir.isDirectory) return false
-        if (File(dir, READY_MARKER_FILE).exists()) return true
-        return hasModelFiles(unwrapSingleChildDir(dir))
+        if (!File(dir, READY_MARKER_FILE).exists()) return false
+        return hasRequiredModelFiles(unwrapSingleChildDir(dir), engineType)
     }
 
-    private fun hasModelFiles(dir: File): Boolean {
+    private fun hasRequiredModelFiles(dir: File, engineType: TtsEngineType): Boolean {
         if (!dir.exists() || !dir.isDirectory) return false
         val files = dir.listFiles()?.toList().orEmpty()
-        val hasOnnx = files.any { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) }
-        val hasTokens = files.any { it.isFile && it.name.equals("tokens.txt", ignoreCase = true) }
-        return hasOnnx && hasTokens
+        val hasOnnx = files.any {
+            it.isFile && it.name.endsWith(".onnx", ignoreCase = true) && it.length() > 0L
+        }
+        val hasTokens = files.any {
+            it.isFile && it.name.equals("tokens.txt", ignoreCase = true) && it.length() > 0L
+        }
+        if (!hasOnnx || !hasTokens) return false
+        val espeakDir = File(dir, "espeak-ng-data")
+        if (!espeakDir.exists() || !espeakDir.isDirectory || espeakDir.list().isNullOrEmpty()) {
+            return false
+        }
+        if (engineType == TtsEngineType.KOKORO) {
+            val voicesFile = File(dir, "voices.bin")
+            if (!voicesFile.exists() || !voicesFile.isFile || voicesFile.length() <= 0L) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun friendlyErrorMessage(t: Throwable): String {
+        val msg = t.message.orEmpty()
+        return when {
+            t is UnknownHostException || t is ConnectException || t is NoRouteToHostException ->
+                "No internet connection. Connect to Wi-Fi or mobile data and tap Retry."
+            t is SocketTimeoutException ->
+                "Download timed out. Check your connection and tap Retry."
+            t is EOFException || t is ProtocolException ->
+                "Download was interrupted. Tap Retry to start again."
+            t is OutOfMemoryError ->
+                "Not enough memory to extract this voice pack. Close other apps and tap Retry."
+            t is IOException && (msg.contains("ENOSPC", ignoreCase = true) || msg.contains("No space", ignoreCase = true)) ->
+                "Not enough free storage on your device. Free up space and tap Retry."
+            msg.isNotBlank() -> msg
+            else -> "Voice download failed. Tap Retry to try again."
+        }
     }
 
     private fun packDirFor(packId: String): File = File(modelsRootDir, packId)
@@ -353,5 +450,7 @@ class TtsModelDownloadManager @Inject constructor(
         private const val MAX_ARCHIVE_BYTES = 250L * 1024L * 1024L
         private const val MAX_UNCOMPRESSED_BYTES = 600L * 1024L * 1024L
         private const val MAX_ARCHIVE_ENTRIES = 10_000
+        private const val KOKORO_REQUIRED_FREE_BYTES = 300L * 1024L * 1024L
+        private const val PIPER_REQUIRED_FREE_BYTES = 60L * 1024L * 1024L
     }
 }

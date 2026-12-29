@@ -107,7 +107,8 @@ data class TtsVoiceManagerUiState(
     val kokoroVoices: List<TtsVoiceOption> = defaultKokoroVoices(),
     val piperVoices: List<TtsVoicePackItem> = defaultPiperVoices(),
     val systemVoices: List<TtsVoiceOption> = defaultSystemVoices(),
-    val storageUsedLabel: String? = null
+    val storageUsedLabel: String? = null,
+    val playbackError: String? = null
 )
 
 const val DEFAULT_TTS_VOICE_ID = "kokoro_af_bella"
@@ -170,7 +171,8 @@ fun TtsVoiceManagerScreen(
     onStopPreview: () -> Unit = {},
     onDownloadPack: (String) -> Unit = {},
     onCancelDownload: (String) -> Unit = {},
-    onDeletePack: (String) -> Unit = {}
+    onDeletePack: (String) -> Unit = {},
+    onDismissPlaybackError: () -> Unit = {}
 ) {
     val glassColors = LocalGlassColors.current
     val widthSizeClass = LocalWindowWidthSizeClass.current
@@ -237,6 +239,41 @@ fun TtsVoiceManagerScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                }
+
+                // Playback / Preview Error Banner
+                if (!uiState.playbackError.isNullOrBlank()) {
+                    item {
+                        LiquidGlassPanel(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = uiState.playbackError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onDismissPlaybackError,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Dismiss error",
+                                        tint = glassColors.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

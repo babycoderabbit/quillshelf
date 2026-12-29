@@ -1434,7 +1434,12 @@ class ReaderViewModel @Inject constructor(
     ) {
         val state = _uiState.value
         val blocks = state.flattenedBlocks
-        if (blocks.isEmpty()) return
+        if (blocks.isEmpty()) {
+            ttsPlaybackController.reportError(
+                "No readable text found on this page. Scanned image PDFs cannot be read aloud yet."
+            )
+            return
+        }
 
         val sentences = mutableListOf<TtsSentence>()
         var targetSentenceIdx = 0
@@ -1470,7 +1475,12 @@ class ReaderViewModel @Inject constructor(
             sentences.addAll(blockSentences)
         }
 
-        if (sentences.isEmpty()) return
+        if (sentences.isEmpty()) {
+            ttsPlaybackController.reportError(
+                "No readable text found on this page. Scanned image PDFs cannot be read aloud yet."
+            )
+            return
+        }
         val title = state.book?.displayTitle ?: state.document?.title.orEmpty()
         ttsPlaybackController.startReading(
             bookId = bookId.toString(),
@@ -1569,6 +1579,10 @@ class ReaderViewModel @Inject constructor(
 
     fun cancelKokoroDownload() {
         ttsModelDownloadManager.cancelDownload(TtsVoiceCatalog.KOKORO_PACK_ID)
+    }
+
+    fun clearTtsError() {
+        ttsPlaybackController.clearError()
     }
 
     override fun onCleared() {

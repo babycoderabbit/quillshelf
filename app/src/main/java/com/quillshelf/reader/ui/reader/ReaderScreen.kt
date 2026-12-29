@@ -340,6 +340,19 @@ fun ReaderScreen(
         }
     }
 
+    LaunchedEffect(ttsState.errorMessage) {
+        val err = ttsState.errorMessage ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = err,
+            actionLabel = "Voices",
+            duration = SnackbarDuration.Long
+        )
+        viewModel.clearTtsError()
+        if (result == SnackbarResult.ActionPerformed) {
+            onOpenTtsVoices()
+        }
+    }
+
     var hasPromptedNotificationPermission by remember { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()

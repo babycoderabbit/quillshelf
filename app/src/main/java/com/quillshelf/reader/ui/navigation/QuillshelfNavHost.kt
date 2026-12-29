@@ -295,9 +295,14 @@ class QuillshelfNavHostViewModel @Inject constructor(
 
     fun deleteVoicePack(packId: String) {
         val catalogPackId = mapUiPackIdToCatalog(packId)
+        ttsPlaybackController.stopIfUsingPack(catalogPackId)
         viewModelScope.launch {
             ttsModelDownloadManager.deletePack(catalogPackId)
         }
+    }
+
+    fun clearTtsError() {
+        ttsPlaybackController.clearError()
     }
 
     fun previewVoice(voiceId: String) {
@@ -759,7 +764,8 @@ fun QuillshelfNavHost(
                             previewingVoiceId = ttsPreviewingVoiceId,
                             kokoroPack = kokoroItem,
                             piperVoices = piperItems,
-                            storageUsedLabel = storageUsedLabel
+                            storageUsedLabel = storageUsedLabel,
+                            playbackError = ttsState.errorMessage
                         ),
                         onBack = { navController.popBackStack() },
                         onSelectVoice = navHostViewModel::setTtsVoice,
@@ -767,7 +773,8 @@ fun QuillshelfNavHost(
                         onStopPreview = navHostViewModel::stopVoicePreview,
                         onDownloadPack = navHostViewModel::downloadVoicePack,
                         onCancelDownload = navHostViewModel::cancelVoiceDownload,
-                        onDeletePack = navHostViewModel::deleteVoicePack
+                        onDeletePack = navHostViewModel::deleteVoicePack,
+                        onDismissPlaybackError = navHostViewModel::clearTtsError
                     )
                 }
 

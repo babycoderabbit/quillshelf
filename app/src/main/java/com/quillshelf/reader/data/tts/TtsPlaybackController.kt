@@ -356,6 +356,22 @@ class TtsPlaybackController @Inject constructor(
         _state.update { it.copy(errorMessage = null) }
     }
 
+    fun reportError(message: String) {
+        _state.update { it.copy(errorMessage = message) }
+    }
+
+    fun stopIfUsingPack(packId: String) {
+        val activeVoice = TtsVoiceCatalog.findVoice(_state.value.voiceId)
+        val previewVoice = _previewingVoiceId.value?.let { TtsVoiceCatalog.findVoice(it) }
+        if (previewVoice?.packId == packId) {
+            stopPreview()
+        }
+        if (activeVoice?.packId == packId && (_state.value.isPlaying || _state.value.isVisible)) {
+            stop()
+        }
+        engine.unloadPack(packId)
+    }
+
     private fun jumpToIndex(targetIndex: Int) {
         val wasPlaying = _state.value.isPlaying
         cancelPlaybackLoop()
