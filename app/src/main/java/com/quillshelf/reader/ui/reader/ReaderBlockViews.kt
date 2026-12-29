@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -154,6 +155,7 @@ internal fun ReaderBlockView(
     isChapterOpening: Boolean,
     annotations: List<Annotation>,
     activeSelection: ActiveReflowSelection?,
+    activeTtsSentenceRange: IntRange? = null,
     flattenedBlocks: List<ReaderBlockItem>,
     visibleBlockRegistry: Map<Int, BlockLayoutEntry>,
     onBlockLayoutUpdated: (Int, BlockLayoutEntry) -> Unit,
@@ -230,7 +232,8 @@ internal fun ReaderBlockView(
         isChapterOpening,
         baseFontSizeSp,
         activeLocalRange,
-        activeSelection?.existingAnnotation?.id
+        activeSelection?.existingAnnotation?.id,
+        activeTtsSentenceRange
     ) {
         buildAnnotatedString {
             append(block.text)
@@ -299,6 +302,20 @@ internal fun ReaderBlockView(
                     activeLocalRange.first,
                     activeLocalRange.second
                 )
+            }
+            if (activeTtsSentenceRange != null && block.text.isNotEmpty()) {
+                val ttsStart = activeTtsSentenceRange.first.coerceIn(0, block.text.length)
+                val ttsEnd = (activeTtsSentenceRange.last + 1).coerceIn(ttsStart, block.text.length)
+                if (ttsStart < ttsEnd) {
+                    addStyle(
+                        SpanStyle(
+                            background = accentColor.copy(alpha = 0.16f),
+                            textDecoration = TextDecoration.Underline
+                        ),
+                        ttsStart,
+                        ttsEnd
+                    )
+                }
             }
         }
     }

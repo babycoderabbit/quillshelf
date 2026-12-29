@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -77,6 +78,7 @@ fun TextSelectionActionBar(
     onHighlightWithColor: ((AnnotationColor) -> Unit)? = null,
     onNote: (() -> Unit)? = null,
     onSelectAll: (() -> Unit)? = null,
+    onReadFromHere: (() -> Unit)? = null,
     onAllHighlights: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     selectedText: String = "",
@@ -198,6 +200,16 @@ fun TextSelectionActionBar(
                         tint = resolvedText,
                         secondaryTint = resolvedSecondary,
                         onClick = onSelectAll
+                    )
+                }
+                if (onReadFromHere != null) {
+                    SelectionDivider(resolvedBorder)
+                    SelectionActionItem(
+                        icon = Icons.Rounded.VolumeUp,
+                        label = "Read from here",
+                        tint = resolvedText,
+                        secondaryTint = resolvedSecondary,
+                        onClick = onReadFromHere
                     )
                 }
                 SelectionDivider(resolvedBorder)

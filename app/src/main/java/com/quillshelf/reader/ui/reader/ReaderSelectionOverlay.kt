@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -661,6 +662,7 @@ internal fun ReflowSelectionFloatingBar(
     onTranslate: () -> Unit,
     onDictionary: () -> Unit,
     onSelectAll: (() -> Unit)? = null,
+    onReadFromHere: (() -> Unit)? = null,
     onAllHighlights: () -> Unit,
     onWebSearch: () -> Unit,
     onShare: () -> Unit,
@@ -790,6 +792,16 @@ internal fun ReflowSelectionFloatingBar(
                         tint = contentColor,
                         secondaryTint = secondaryContentColor,
                         onClick = onSelectAll
+                    )
+                }
+                if (onReadFromHere != null) {
+                    ReflowBarDivider(borderColor)
+                    ReflowBarActionItem(
+                        icon = Icons.Rounded.VolumeUp,
+                        label = "Read from here",
+                        tint = contentColor,
+                        secondaryTint = secondaryContentColor,
+                        onClick = onReadFromHere
                     )
                 }
                 ReflowBarDivider(borderColor)
