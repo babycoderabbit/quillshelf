@@ -58,6 +58,7 @@ fun SettingsScreen(
     fromReader: Boolean = false,
     onBack: () -> Unit = {},
     onOpenDictionary: () -> Unit = {},
+    onOpenTtsVoices: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -206,7 +207,11 @@ fun SettingsScreen(
                             ) {
                                 TextSettingsPanel(uiState, viewModel)
                                 AppearanceSettingsPanel(uiState, viewModel)
-                                ReadingFeaturesPanel(uiState, viewModel)
+                                ReadingFeaturesPanel(
+                                    uiState = uiState,
+                                    viewModel = viewModel,
+                                    onOpenTtsVoices = onOpenTtsVoices
+                                )
                                 FlippingAndIndicatorSettingsPanel(uiState, viewModel)
                                 FullScreenSettingsPanel(uiState, viewModel)
                                 MultiDocumentSettingsPanel(uiState, viewModel)
@@ -329,7 +334,11 @@ fun SettingsScreen(
                             expanded = expandedSectionKey == "reading",
                             onToggle = { toggleSection("reading") }
                         ) {
-                            ReadingFeaturesPanel(uiState, viewModel)
+                            ReadingFeaturesPanel(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onOpenTtsVoices = onOpenTtsVoices
+                            )
                         }
                     }
                     item {

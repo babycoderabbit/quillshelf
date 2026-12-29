@@ -775,7 +775,8 @@ internal fun BackupRestoreSettingsPanel(
 @Composable
 internal fun ReadingFeaturesPanel(
     uiState: SettingsUiState,
-    viewModel: SettingsViewModel
+    viewModel: SettingsViewModel,
+    onOpenTtsVoices: () -> Unit = {}
 ) {
     val glassColors = LocalGlassColors.current
     LiquidGlassPanel(
@@ -802,23 +803,33 @@ internal fun ReadingFeaturesPanel(
             HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenTtsVoices)
+                    .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
-                        text = "Text-to-Speech (TTS)",
+                        text = "Text-to-Speech & Voices",
                         style = MaterialTheme.typography.bodyMedium,
                         color = glassColors.textPrimary
                     )
                     Text(
-                        text = "Listen to books offline with voice controls",
+                        text = "Offline voices · ${"%.1f".format(Locale.US, uiState.settings.ttsSpeed)}x speed",
                         style = MaterialTheme.typography.labelSmall,
                         color = glassColors.textSecondary
                     )
                 }
-                ComingSoonBadge(text = "Coming in v2")
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Open Text-to-Speech & Voices",
+                    tint = glassColors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
             HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))

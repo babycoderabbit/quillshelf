@@ -73,7 +73,12 @@ data class ReaderSettings(
     val readerOrientation: ReaderOrientation = ReaderOrientation.AUTO,
     val multiDocumentMode: Boolean = false,
     val screenOnExtraMinutes: Int = 10,
-    val interfaceLanguage: String = "system"
+    val interfaceLanguage: String = "system",
+    val ttsVoiceId: String = "kokoro_af_bella",
+    val ttsSpeed: Float = 1.0f,
+    val ttsSleepTimerMinutes: Int = 0,
+    val ttsAutoTurnPages: Boolean = true,
+    val ttsHighlightSentence: Boolean = true
 )
 
 data class DailyReadingPoint(

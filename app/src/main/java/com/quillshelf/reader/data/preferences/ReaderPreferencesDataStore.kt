@@ -97,7 +97,12 @@ class ReaderPreferencesDataStore @Inject constructor(
             readerOrientation = parseReaderOrientation(prefs[KEY_READER_ORIENTATION]),
             multiDocumentMode = prefs[KEY_MULTI_DOCUMENT_MODE] ?: false,
             screenOnExtraMinutes = (prefs[KEY_SCREEN_ON_EXTRA_MINUTES] ?: 10).coerceAtLeast(0),
-            interfaceLanguage = prefs[KEY_INTERFACE_LANGUAGE] ?: "system"
+            interfaceLanguage = prefs[KEY_INTERFACE_LANGUAGE] ?: "system",
+            ttsVoiceId = prefs[KEY_TTS_VOICE_ID]?.takeIf { it.isNotBlank() } ?: "kokoro_af_bella",
+            ttsSpeed = (prefs[KEY_TTS_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
+            ttsSleepTimerMinutes = (prefs[KEY_TTS_SLEEP_TIMER_MINUTES] ?: 0).coerceAtLeast(0),
+            ttsAutoTurnPages = prefs[KEY_TTS_AUTO_TURN_PAGES] ?: true,
+            ttsHighlightSentence = prefs[KEY_TTS_HIGHLIGHT_SENTENCE] ?: true
         )
     }
 
@@ -319,6 +324,37 @@ class ReaderPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun setTtsVoiceId(voiceId: String) {
+        val cleaned = voiceId.trim().ifEmpty { "kokoro_af_bella" }
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_VOICE_ID] = cleaned
+        }
+    }
+
+    suspend fun setTtsSpeed(speed: Float) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_SPEED] = speed.coerceIn(0.5f, 2.5f)
+        }
+    }
+
+    suspend fun setTtsSleepTimerMinutes(minutes: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_SLEEP_TIMER_MINUTES] = minutes.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setTtsAutoTurnPages(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_AUTO_TURN_PAGES] = enabled
+        }
+    }
+
+    suspend fun setTtsHighlightSentence(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_HIGHLIGHT_SENTENCE] = enabled
+        }
+    }
+
     suspend fun recordReadingSession(
         durationSeconds: Long,
         todayEpochDay: Long = LocalDate.now().toEpochDay(),
@@ -404,6 +440,11 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEY_MULTI_DOCUMENT_MODE = booleanPreferencesKey("multi_document_mode")
         val KEY_SCREEN_ON_EXTRA_MINUTES = intPreferencesKey("screen_on_extra_minutes")
         val KEY_INTERFACE_LANGUAGE = stringPreferencesKey("interface_language")
+        val KEY_TTS_VOICE_ID = stringPreferencesKey("tts_voice_id")
+        val KEY_TTS_SPEED = floatPreferencesKey("tts_speed")
+        val KEY_TTS_SLEEP_TIMER_MINUTES = intPreferencesKey("tts_sleep_timer_minutes")
+        val KEY_TTS_AUTO_TURN_PAGES = booleanPreferencesKey("tts_auto_turn_pages")
+        val KEY_TTS_HIGHLIGHT_SENTENCE = booleanPreferencesKey("tts_highlight_sentence")
         val KEY_STREAK_DAYS = intPreferencesKey("stats_streak_days")
         val KEY_LAST_READ_EPOCH_DAY = longPreferencesKey("stats_last_read_epoch_day")
         val KEY_WEEK_KEY = stringPreferencesKey("stats_week_key")
