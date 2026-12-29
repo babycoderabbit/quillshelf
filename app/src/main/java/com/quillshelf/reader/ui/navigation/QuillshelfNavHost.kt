@@ -398,7 +398,10 @@ fun QuillshelfNavHost() {
         !isReaderRoute &&
         activeRoute != "dictionary" &&
         currentRoute != "dictionary" &&
+        activeRoute != "tts_voices" &&
+        currentRoute != "tts_voices" &&
         !isSettingsFromReader
+    val showNowPlayingBar = showBottomTabBar && !MultiSelectDockState.isActive
 
     fun navigateTopLevelOrDrawer(route: String) {
         if (currentRoute == route) return
@@ -615,6 +618,10 @@ fun QuillshelfNavHost() {
                     )
                 }
 
+                composable("tts_voices") {
+                    // TODO(integrator-qa-v140): Wire TtsVoiceManagerScreen(onBack = { navController.popBackStack() })
+                }
+
                 composable(
                     route = "reader/{bookId}",
                     arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
@@ -635,19 +642,38 @@ fun QuillshelfNavHost() {
             }
 
             if (showBottomTabBar && !MultiSelectDockState.isActive) {
-                FloatingGlassTabBar(
-                    currentRoute = activeRoute,
-                    onTabSelected = { tab ->
-                        navigateTopLevelOrDrawer(tab.route)
-                    },
-                    onSearchClick = {
-                        if (activeRoute != TopLevelTab.LIBRARY.route) {
-                            navigateTopLevelOrDrawer(TopLevelTab.LIBRARY.route)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (showNowPlayingBar) {
+                        // TODO(integrator-qa-v140): Render LibraryNowPlayingBar when TTS playback session is active:
+                        // LibraryNowPlayingBar(
+                        //     title = session.title,
+                        //     voiceLabel = session.voiceLabel,
+                        //     speed = session.speed,
+                        //     isPlaying = session.isPlaying,
+                        //     coverPath = session.coverPath,
+                        //     onClick = { openReader(session.bookId) },
+                        //     onTogglePlayPause = navHostViewModel::toggleTtsPlayPause,
+                        //     onClose = navHostViewModel::stopTtsPlayback
+                        // )
+                    }
+                    FloatingGlassTabBar(
+                        currentRoute = activeRoute,
+                        onTabSelected = { tab ->
+                            navigateTopLevelOrDrawer(tab.route)
+                        },
+                        onSearchClick = {
+                            if (activeRoute != TopLevelTab.LIBRARY.route) {
+                                navigateTopLevelOrDrawer(TopLevelTab.LIBRARY.route)
+                            }
+                            searchTriggerCount++
                         }
-                        searchTriggerCount++
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
+                    )
+                }
             }
         }
 
