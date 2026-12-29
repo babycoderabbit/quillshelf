@@ -94,9 +94,9 @@ internal fun ReaderProgressIndicatorBar(
                 progress = { fraction },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp),
+                    .height(2.dp),
                 color = pageColors.accent,
-                trackColor = pageColors.secondaryText.copy(alpha = 0.18f)
+                trackColor = pageColors.secondaryText.copy(alpha = 0.14f)
             )
         }
         ProgressIndicatorMode.PAGE_NUMBER -> {
@@ -104,15 +104,17 @@ internal fun ReaderProgressIndicatorBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(pageColors.background)
-                    .padding(top = 6.dp, bottom = 8.dp),
+                    .padding(top = 3.dp, bottom = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "${currentPage + 1} / $totalPages",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Serif
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp
                     ),
-                    color = pageColors.secondaryText
+                    color = pageColors.secondaryText.copy(alpha = 0.72f)
                 )
             }
         }
@@ -121,13 +123,16 @@ internal fun ReaderProgressIndicatorBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(pageColors.background)
-                    .padding(top = 6.dp, bottom = 8.dp),
+                    .padding(top = 3.dp, bottom = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "$progressPercent%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = pageColors.secondaryText
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp
+                    ),
+                    color = pageColors.secondaryText.copy(alpha = 0.72f)
                 )
             }
         }
