@@ -231,6 +231,9 @@ class TtsPlaybackController @Inject constructor(
             }
             return
         }
+        if (_previewingVoiceId.value != null) {
+            stopPreview()
+        }
         _state.update {
             it.copy(
                 voiceId = voice.id,

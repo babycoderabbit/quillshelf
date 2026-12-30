@@ -17,6 +17,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -38,6 +40,7 @@ class KokoroSherpaEngine @Inject constructor(
     private val audioTrackLock = Any()
     private var loadedEngineKey: String? = null
     private var offlineTts: OfflineTts? = null
+    private val optimalThreads: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
 
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
@@ -62,12 +65,37 @@ class KokoroSherpaEngine @Inject constructor(
                 onSynthesizing(false)
                 speakWithSystemTts(text, voice.locale, clampedSpeed)
             } else {
-                onSynthesizing(true)
-                val audio = synthesizeWithSherpa(text, voice, clampedSpeed)
-                onSynthesizing(false)
-                coroutineContext.ensureActive()
-                if (!stopRequested.get()) {
-                    playFloatPcm(audio.samples, audio.sampleRate)
+                val chunks = splitIntoSpeakableChunks(text)
+                if (chunks.isEmpty()) return@withContext Result.success(Unit)
+                coroutineScope {
+                    onSynthesizing(true)
+                    var currentAudio = synthesizeWithSherpa(chunks[0], voice, clampedSpeed)
+                    onSynthesizing(false)
+                    coroutineContext.ensureActive()
+
+                    for (i in chunks.indices) {
+                        if (stopRequested.get()) break
+                        val nextDeferred = if (i + 1 < chunks.size && !stopRequested.get()) {
+                            async(ioDispatcher) {
+                                synthesizeWithSherpa(chunks[i + 1], voice, clampedSpeed)
+                            }
+                        } else {
+                            null
+                        }
+                        if (!stopRequested.get()) {
+                            playFloatPcm(currentAudio.samples, currentAudio.sampleRate)
+                        }
+                        if (nextDeferred != null) {
+                            if (stopRequested.get()) {
+                                nextDeferred.cancel()
+                                break
+                            }
+                            onSynthesizing(!nextDeferred.isCompleted)
+                            currentAudio = nextDeferred.await()
+                            onSynthesizing(false)
+                            coroutineContext.ensureActive()
+                        }
+                    }
                 }
             }
             Result.success(Unit)
@@ -170,12 +198,33 @@ class KokoroSherpaEngine @Inject constructor(
         }
     }
 
-    private fun ensureOfflineTtsLocked(voice: TtsVoice): OfflineTts {
-        val engineKey = if (voice.engineType == TtsEngineType.KOKORO) {
-            "${voice.packId}:${voice.locale.lowercase()}"
-        } else {
-            voice.packId
+    private fun splitIntoSpeakableChunks(text: String, maxChunkChars: Int = 115): List<String> {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (trimmed.length <= maxChunkChars) return listOf(trimmed)
+
+        val chunks = mutableListOf<String>()
+        var remaining = trimmed
+        while (remaining.length > maxChunkChars) {
+            val window = remaining.substring(0, maxChunkChars)
+            val clauseIdx = listOf("; ", ": ", " — ", " – ", ", ", " - ")
+                .map { delim -> window.lastIndexOf(delim).let { if (it >= 40) it + delim.length else -1 } }
+                .maxOrNull() ?: -1
+            val splitAt = if (clauseIdx >= 40) {
+                clauseIdx
+            } else {
+                window.lastIndexOf(' ').takeIf { it >= 30 } ?: maxChunkChars
+            }
+            val piece = remaining.substring(0, splitAt).trim()
+            if (piece.isNotEmpty()) chunks.add(piece)
+            remaining = remaining.substring(splitAt).trim()
         }
+        if (remaining.isNotEmpty()) chunks.add(remaining)
+        return chunks
+    }
+
+    private fun ensureOfflineTtsLocked(voice: TtsVoice): OfflineTts {
+        val engineKey = voice.packId
         if (loadedEngineKey == engineKey && offlineTts != null) {
             return offlineTts!!
         }
@@ -189,7 +238,7 @@ class KokoroSherpaEngine @Inject constructor(
         }
 
         val config = when (voice.engineType) {
-            TtsEngineType.KOKORO -> buildKokoroConfig(packDir, voice)
+            TtsEngineType.KOKORO -> buildKokoroConfig(packDir)
             TtsEngineType.PIPER -> buildVitsConfig(packDir)
             TtsEngineType.SYSTEM -> error("System voice does not use OfflineTts.")
         }
@@ -200,14 +249,13 @@ class KokoroSherpaEngine @Inject constructor(
         return instance
     }
 
-    private fun buildKokoroConfig(packDir: File, voice: TtsVoice): OfflineTtsConfig {
+    private fun buildKokoroConfig(packDir: File): OfflineTtsConfig {
         val modelFile = findModelOnnxFile(packDir)
             ?: throw IllegalStateException("Missing Kokoro .onnx model file.")
         val voicesFile = File(packDir, "voices.bin")
         val tokensFile = File(packDir, "tokens.txt")
         val dataDir = File(packDir, "espeak-ng-data")
         val lexiconFile = findLexiconFile(packDir)
-        val langTag = voice.locale.lowercase().ifBlank { "en-us" }
 
         return OfflineTtsConfig(
             model = OfflineTtsModelConfig(
@@ -217,10 +265,10 @@ class KokoroSherpaEngine @Inject constructor(
                     tokens = tokensFile.absolutePath,
                     dataDir = if (dataDir.exists()) dataDir.absolutePath else "",
                     lexicon = lexiconFile?.absolutePath ?: "",
-                    lang = langTag,
+                    lang = "",
                     lengthScale = 1.0f
                 ),
-                numThreads = 2,
+                numThreads = optimalThreads,
                 provider = "cpu"
             )
         )
@@ -242,7 +290,7 @@ class KokoroSherpaEngine @Inject constructor(
                     dataDir = if (dataDir.exists()) dataDir.absolutePath else "",
                     lengthScale = 1.0f
                 ),
-                numThreads = 2,
+                numThreads = optimalThreads,
                 provider = "cpu"
             )
         )

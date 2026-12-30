@@ -319,6 +319,13 @@ fun ReaderScreen(
     var showKokoroDownloadPrompt by remember { mutableStateOf(false) }
     var pendingTtsStart by remember { mutableStateOf<(() -> Unit)?>(null) }
     var isTtsPlayerCollapsed by remember { mutableStateOf(false) }
+    var isQuickControlsVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.isChromeVisible) {
+        if (!uiState.isChromeVisible) {
+            isQuickControlsVisible = false
+        }
+    }
 
     val activeBookIdStr = uiState.book?.id?.toString()
     val isTtsActiveForThisBook = activeBookIdStr != null &&
@@ -1210,7 +1217,7 @@ fun ReaderScreen(
                                             val gapPx = with(density) { 26.dp.toPx() }
                                             val belowGapPx = with(density) { 34.dp.toPx() }
                                             val minTopPx = with(density) { (if (uiState.isChromeVisible) 76.dp else 12.dp).toPx() }
-                                            val bottomMarginPx = with(density) { ((if (uiState.isChromeVisible) 168.dp else 14.dp) + ttsBottomClearanceDp).toPx() }
+                                            val bottomMarginPx = with(density) { ((if (uiState.isChromeVisible) 64.dp else 14.dp) + ttsBottomClearanceDp).toPx() }
                                             val viewH = viewportHeightPx.floatValue.coerceAtLeast(1f)
                                             val localTop = boundsDocx.top.coerceIn(0f, viewH)
                                             val localBottom = boundsDocx.bottom.coerceIn(localTop, viewH)
@@ -1428,7 +1435,7 @@ fun ReaderScreen(
                                                 )
                                             }
                                         },
-                                        bottomClearanceDp = (if (uiState.isChromeVisible) 168.dp else 24.dp) + ttsBottomClearanceDp,
+                                        bottomClearanceDp = (if (uiState.isChromeVisible) 64.dp else 24.dp) + ttsBottomClearanceDp,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
@@ -1594,7 +1601,7 @@ fun ReaderScreen(
                                             val gapPx = with(density) { 26.dp.toPx() }
                                             val belowGapPx = with(density) { 34.dp.toPx() }
                                             val minTopPx = with(density) { (if (uiState.isChromeVisible) 76.dp else 12.dp).toPx() }
-                                            val bottomMarginPx = with(density) { ((if (uiState.isChromeVisible) 168.dp else 14.dp) + ttsBottomClearanceDp).toPx() }
+                                            val bottomMarginPx = with(density) { ((if (uiState.isChromeVisible) 64.dp else 14.dp) + ttsBottomClearanceDp).toPx() }
                                             val viewH = viewportHeightPx.floatValue.coerceAtLeast(1f)
                                             val localTop = (selection.selectionBoundsInRoot.top - reflowBoxOriginInRoot.y)
                                                 .coerceIn(0f, viewH)
@@ -1930,20 +1937,13 @@ fun ReaderScreen(
                         }
                     }
                     IconButton(
-                        onClick = {
-                            val nextLabel = viewModel.cycleReaderOrientation().label
-                            Toast.makeText(context, "Orientation: $nextLabel", Toast.LENGTH_SHORT).show()
-                        },
+                        onClick = { isQuickControlsVisible = !isQuickControlsVisible },
                         modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ScreenRotation,
-                            contentDescription = "Rotate orientation",
-                            tint = if (uiState.settings.readerOrientation != ReaderOrientation.AUTO) {
-                                pageColors.accent
-                            } else {
-                                pageColors.text
-                            }
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Reader controls",
+                            tint = if (isQuickControlsVisible) pageColors.accent else pageColors.text
                         )
                     }
                     Box {
@@ -2109,70 +2109,197 @@ fun ReaderScreen(
             }
         }
 
-        // Floating glass bottom toolbar + progress scrubber + popovers
+        // Unified Quick Controls Panel anchored below the top bar
         AnimatedVisibility(
-            visible = uiState.isChromeVisible && !isOverlayOpen,
-            enter = fadeIn() + slideInVertically { it },
-            exit = fadeOut() + slideOutVertically { it },
+            visible = uiState.isChromeVisible && isQuickControlsVisible && !isOverlayOpen,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 },
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
                 .displayCutoutPadding()
-                .padding(horizontal = if (isTablet) 32.dp else 16.dp, vertical = 14.dp)
+                .padding(top = 68.dp, start = if (isTablet) 32.dp else 16.dp, end = if (isTablet) 32.dp else 16.dp)
+                .zIndex(4f)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = if (isTablet) 460.dp else 380.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = opaqueChromeBg,
+                border = BorderStroke(1.dp, opaqueChromeBorder),
+                shadowElevation = 6.dp
             ) {
-                if (uiState.activePopover == ReaderPopover.BRIGHTNESS) {
-                    Surface(
-                        modifier = Modifier
-                            .widthIn(max = if (isTablet) 440.dp else 340.dp)
-                            .fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = opaqueChromeBg,
-                        border = BorderStroke(1.dp, opaqueChromeBorder),
-                        shadowElevation = 2.dp
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Text(
-                                text = "Screen Brightness (${(brightnessLevel * 100).roundToInt()}%)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = pageColors.text
-                            )
-                            Slider(
-                                value = brightnessLevel,
-                                valueRange = 0.05f..1.0f,
-                                onValueChange = { value ->
-                                    val clamped = value.coerceIn(0.05f, 1.0f)
-                                    brightnessLevel = clamped
-                                    activity?.window?.let { window ->
-                                        val lp = window.attributes
-                                        lp.screenBrightness = clamped
-                                        window.attributes = lp
-                                    }
-                                },
-                                colors = SliderDefaults.colors(
-                                    thumbColor = pageColors.accent,
-                                    activeTrackColor = pageColors.accent
+                        Surface(
+                            onClick = {
+                                isQuickControlsVisible = false
+                                viewModel.openToc()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = pageColors.secondaryText.copy(alpha = 0.12f),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.List,
+                                    contentDescription = "Table of Contents",
+                                    tint = pageColors.text,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                            )
+                                Text(
+                                    text = "Contents",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = pageColors.text,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = viewModel::toggleBookmark,
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (uiState.isBookmarked) {
+                                pageColors.accent.copy(alpha = 0.16f)
+                            } else {
+                                pageColors.secondaryText.copy(alpha = 0.12f)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isBookmarked) {
+                                        Icons.Rounded.Bookmark
+                                    } else {
+                                        Icons.Rounded.BookmarkBorder
+                                    },
+                                    contentDescription = "Bookmark",
+                                    tint = if (uiState.isBookmarked) pageColors.accent else pageColors.text,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (uiState.isBookmarked) "Saved" else "Bookmark",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (uiState.isBookmarked) pageColors.accent else pageColors.text,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                val nextLabel = viewModel.cycleReaderOrientation().label
+                                Toast.makeText(context, "Orientation: $nextLabel", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (uiState.settings.readerOrientation != ReaderOrientation.AUTO) {
+                                pageColors.accent.copy(alpha = 0.16f)
+                            } else {
+                                pageColors.secondaryText.copy(alpha = 0.12f)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ScreenRotation,
+                                    contentDescription = "Rotate orientation",
+                                    tint = if (uiState.settings.readerOrientation != ReaderOrientation.AUTO) {
+                                        pageColors.accent
+                                    } else {
+                                        pageColors.text
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Rotate",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (uiState.settings.readerOrientation != ReaderOrientation.AUTO) {
+                                        pageColors.accent
+                                    } else {
+                                        pageColors.text
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                isQuickControlsVisible = false
+                                viewModel.openBookSettings()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = pageColors.secondaryText.copy(alpha = 0.12f),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Book settings",
+                                    tint = pageColors.text,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Settings",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = pageColors.text,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
-                } else if (uiState.activePopover == ReaderPopover.FONT) {
-                    Surface(
-                        modifier = Modifier
-                            .widthIn(max = if (isTablet) 460.dp else 360.dp)
-                            .fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = opaqueChromeBg,
-                        border = BorderStroke(1.dp, opaqueChromeBorder),
-                        shadowElevation = 2.dp
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Screen Brightness (${(brightnessLevel * 100).roundToInt()}%)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = pageColors.text
+                        )
+                        Slider(
+                            value = brightnessLevel,
+                            valueRange = 0.05f..1.0f,
+                            onValueChange = { value ->
+                                val clamped = value.coerceIn(0.05f, 1.0f)
+                                brightnessLevel = clamped
+                                activity?.window?.let { window ->
+                                    val lp = window.attributes
+                                    lp.screenBrightness = clamped
+                                    window.attributes = lp
+                                }
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = pageColors.accent,
+                                activeTrackColor = pageColors.accent
+                            )
+                        )
+                    }
+
+                    if (!useOriginalPdfPages && !useOriginalDocx) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2256,189 +2383,131 @@ fun ReaderScreen(
                                 }
                             }
                         }
+                    } else {
+                        Text(
+                            text = "Switch to Reflow mode in Settings to change font size or typeface.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = pageColors.secondaryText
+                        )
                     }
                 }
+            }
+        }
 
-                // Horizontal progress scrubber
-                val scrubberTotal = if (useOriginalDocx) {
-                    100
-                } else {
-                    activeTotalPages
-                }
-                val scrubberCurrent = if (useOriginalDocx) {
-                    displayedProgressPercent
-                } else {
-                    activeCurrentPage
-                }
+        // Minimal straight-line bottom progress bar (no thick toolbar card)
+        AnimatedVisibility(
+            visible = uiState.isChromeVisible && !isOverlayOpen,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .fillMaxWidth()
+                .background(pageColors.background.copy(alpha = 0.94f))
+                .padding(horizontal = if (isTablet) 32.dp else 16.dp, vertical = 4.dp)
+        ) {
+            val scrubberTotal = if (useOriginalDocx) {
+                100
+            } else {
+                activeTotalPages
+            }
+            val scrubberCurrent = if (useOriginalDocx) {
+                displayedProgressPercent
+            } else {
+                activeCurrentPage
+            }
 
-                if (scrubberTotal > 1) {
-                    var isScrubbing by remember(useOriginalDocx, useOriginalPdfPages, scrubberTotal) {
-                        mutableStateOf(false)
-                    }
-                    var scrubPreviewValue by remember(useOriginalDocx, useOriginalPdfPages, scrubberTotal) {
-                        mutableFloatStateOf(scrubberCurrent.toFloat())
-                    }
-                    val sliderDisplayValue = if (isScrubbing) scrubPreviewValue else scrubberCurrent.toFloat()
-                    val displayCurrentLabel = if (useOriginalDocx) {
+            if (scrubberTotal > 1) {
+                var isScrubbing by remember(useOriginalDocx, useOriginalPdfPages, scrubberTotal) {
+                    mutableStateOf(false)
+                }
+                var scrubPreviewValue by remember(useOriginalDocx, useOriginalPdfPages, scrubberTotal) {
+                    mutableFloatStateOf(scrubberCurrent.toFloat())
+                }
+                val sliderDisplayValue = if (isScrubbing) scrubPreviewValue else scrubberCurrent.toFloat()
+                val displayCurrentLabel = if (useOriginalDocx) {
+                    "${sliderDisplayValue.roundToInt().coerceIn(0, 100)}%"
+                } else {
+                    "${sliderDisplayValue.roundToInt().coerceIn(0, scrubberTotal - 1) + 1}/$scrubberTotal"
+                }
+                val displayPercentLabel = if (isScrubbing) {
+                    if (useOriginalDocx) {
                         "${sliderDisplayValue.roundToInt().coerceIn(0, 100)}%"
+                    } else if (isPdf && pdfPageCount > 0 && !useOriginalPdfPages) {
+                        val scrubPage = sliderDisplayValue.roundToInt().coerceIn(0, scrubberTotal - 1)
+                        val scrubPdfPage = pages.getOrNull(scrubPage)?.blocks
+                            ?.firstNotNullOfOrNull { it.block.pdfPageIndex }
+                            ?: uiState.currentPdfPageIndex
+                        "${ChapterProgressHelper.computePageProgressPercent(scrubPdfPage.coerceIn(0, pdfPageCount - 1), pdfPageCount)}%"
                     } else {
-                        "${sliderDisplayValue.roundToInt().coerceIn(0, scrubberTotal - 1) + 1}/$scrubberTotal"
+                        "${ChapterProgressHelper.computePageProgressPercent(sliderDisplayValue.roundToInt(), scrubberTotal)}%"
                     }
-                    val displayPercentLabel = if (isScrubbing) {
-                        if (useOriginalDocx) {
-                            "${sliderDisplayValue.roundToInt().coerceIn(0, 100)}%"
-                        } else if (isPdf && pdfPageCount > 0 && !useOriginalPdfPages) {
-                            val scrubPage = sliderDisplayValue.roundToInt().coerceIn(0, scrubberTotal - 1)
-                            val scrubPdfPage = pages.getOrNull(scrubPage)?.blocks
-                                ?.firstNotNullOfOrNull { it.block.pdfPageIndex }
-                                ?: uiState.currentPdfPageIndex
-                            "${ChapterProgressHelper.computePageProgressPercent(scrubPdfPage.coerceIn(0, pdfPageCount - 1), pdfPageCount)}%"
-                        } else {
-                            "${ChapterProgressHelper.computePageProgressPercent(sliderDisplayValue.roundToInt(), scrubberTotal)}%"
-                        }
-                    } else {
-                        "${displayedProgressPercent}%"
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .widthIn(max = if (isTablet) 520.dp else 400.dp)
-                            .fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = opaqueChromeBg,
-                        border = BorderStroke(1.dp, opaqueChromeBorder),
-                        shadowElevation = 2.dp
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = displayCurrentLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = pageColors.text
-                            )
-                            Slider(
-                                value = sliderDisplayValue,
-                                onValueChange = { raw ->
-                                    isScrubbing = true
-                                    scrubPreviewValue = raw
-                                },
-                                onValueChangeFinished = {
-                                    val committed = scrubPreviewValue
-                                    isScrubbing = false
-                                    if (useOriginalDocx) {
-                                        val fraction = (committed / 100f).coerceIn(0f, 1f)
-                                        docxExternalTargetFraction = fraction
-                                        viewModel.onDocxProgressFractionChanged(fraction)
-                                    } else {
-                                        val target = committed.roundToInt().coerceIn(0, scrubberTotal - 1)
-                                        if (target != scrubberCurrent) {
-                                            if (useOriginalPdfPages) {
-                                                pdfExternalTargetPage = target
-                                            } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
-                                                val targetBlockId = pages.getOrNull(target)?.blocks?.firstOrNull()?.id ?: 0
-                                                val safeBlock = targetBlockId.coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
-                                                coroutineScope.launch { verticalListState.scrollToItem(safeBlock) }
-                                            } else {
-                                                coroutineScope.launch { pagerState.scrollToPage(target) }
-                                            }
-                                        }
-                                    }
-                                },
-                                valueRange = 0f..(if (useOriginalDocx) 100f else (scrubberTotal - 1).toFloat()),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = pageColors.accent,
-                                    activeTrackColor = pageColors.accent
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(30.dp)
-                            )
-                            Text(
-                                text = displayPercentLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = pageColors.accent
-                            )
-                        }
-                    }
+                } else {
+                    "${displayedProgressPercent}%"
                 }
 
-                Surface(
-                    modifier = Modifier
-                        .widthIn(max = if (isTablet) 520.dp else 400.dp)
-                        .fillMaxWidth(),
-                    shape = CircleShape,
-                    color = opaqueChromeBg,
-                    border = BorderStroke(1.dp, opaqueChromeBorder),
-                    shadowElevation = 2.dp
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                horizontal = if (isTablet) 24.dp else 10.dp,
-                                vertical = 6.dp
-                            ),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .widthIn(max = if (isTablet) 600.dp else 460.dp)
+                            .fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        IconButton(onClick = viewModel::openToc) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.List,
-                                contentDescription = "Table of Contents",
-                                tint = pageColors.text
-                            )
-                        }
-                        IconButton(onClick = { viewModel.togglePopover(ReaderPopover.BRIGHTNESS) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Brightness6,
-                                contentDescription = "Brightness",
-                                tint = if (uiState.activePopover == ReaderPopover.BRIGHTNESS) {
-                                    pageColors.accent
+                        Text(
+                            text = displayCurrentLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = pageColors.secondaryText
+                        )
+                        Slider(
+                            value = sliderDisplayValue,
+                            onValueChange = { raw ->
+                                isScrubbing = true
+                                scrubPreviewValue = raw
+                            },
+                            onValueChangeFinished = {
+                                val committed = scrubPreviewValue
+                                isScrubbing = false
+                                if (useOriginalDocx) {
+                                    val fraction = (committed / 100f).coerceIn(0f, 1f)
+                                    docxExternalTargetFraction = fraction
+                                    viewModel.onDocxProgressFractionChanged(fraction)
                                 } else {
-                                    pageColors.text
+                                    val target = committed.roundToInt().coerceIn(0, scrubberTotal - 1)
+                                    if (target != scrubberCurrent) {
+                                        if (useOriginalPdfPages) {
+                                            pdfExternalTargetPage = target
+                                        } else if (bookSettings.pageFlipStyle == PageFlipStyle.VERTICAL) {
+                                            val targetBlockId = pages.getOrNull(target)?.blocks?.firstOrNull()?.id ?: 0
+                                            val safeBlock = targetBlockId.coerceIn(0, (uiState.flattenedBlocks.size - 1).coerceAtLeast(0))
+                                            coroutineScope.launch { verticalListState.scrollToItem(safeBlock) }
+                                        } else {
+                                            coroutineScope.launch { pagerState.scrollToPage(target) }
+                                        }
+                                    }
                                 }
-                            )
-                        }
-                        IconButton(onClick = { viewModel.togglePopover(ReaderPopover.FONT) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.FormatSize,
-                                contentDescription = "Font Size",
-                                tint = if (uiState.activePopover == ReaderPopover.FONT) {
-                                    pageColors.accent
-                                } else {
-                                    pageColors.text
-                                }
-                            )
-                        }
-                        IconButton(onClick = viewModel::toggleBookmark) {
-                            Icon(
-                                imageVector = if (uiState.isBookmarked) {
-                                    Icons.Rounded.Bookmark
-                                } else {
-                                    Icons.Rounded.BookmarkBorder
-                                },
-                                contentDescription = "Bookmark",
-                                tint = if (uiState.isBookmarked) {
-                                    pageColors.accent
-                                } else {
-                                    pageColors.text
-                                }
-                            )
-                        }
-                        IconButton(onClick = viewModel::openBookSettings) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Reader Settings",
-                                tint = pageColors.text
-                            )
-                        }
+                            },
+                            valueRange = 0f..(if (useOriginalDocx) 100f else (scrubberTotal - 1).toFloat()),
+                            colors = SliderDefaults.colors(
+                                thumbColor = pageColors.accent,
+                                activeTrackColor = pageColors.accent,
+                                inactiveTrackColor = pageColors.secondaryText.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(24.dp)
+                        )
+                        Text(
+                            text = displayPercentLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = pageColors.accent
+                        )
                     }
                 }
             }
@@ -2577,7 +2646,7 @@ fun ReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = (if (uiState.isChromeVisible) 136.dp else 44.dp) + ttsBottomClearanceDp)
+                .padding(bottom = (if (uiState.isChromeVisible) 56.dp else 36.dp) + ttsBottomClearanceDp)
         ) {
             if (returnPage != null) {
                 Surface(
@@ -2665,7 +2734,7 @@ fun ReaderScreen(
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    bottom = if (uiState.isChromeVisible) 136.dp else 20.dp
+                    bottom = if (uiState.isChromeVisible) 56.dp else 18.dp
                 )
                 .zIndex(3f)
         ) {
@@ -2735,7 +2804,7 @@ fun ReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = (if (uiState.isChromeVisible) 140.dp else 48.dp) + ttsBottomClearanceDp, start = 16.dp, end = 16.dp)
+                .padding(bottom = (if (uiState.isChromeVisible) 60.dp else 40.dp) + ttsBottomClearanceDp, start = 16.dp, end = 16.dp)
                 .zIndex(5f)
         )
 
