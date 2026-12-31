@@ -203,6 +203,11 @@ fun ReaderScreen(
     val density = LocalDensity.current
 
     val bookSettings = uiState.bookSettings
+    val composeFontFamily = when (bookSettings.fontFamily) {
+        ReaderFontFamily.SERIF -> FontFamily.Serif
+        ReaderFontFamily.SANS_SERIF -> FontFamily.SansSerif
+        ReaderFontFamily.MONOSPACE -> FontFamily.Monospace
+    }
     val pageColors = remember(bookSettings.colorMode, glassColors) {
         resolveReaderPageColors(bookSettings.colorMode, glassColors)
     }
@@ -955,11 +960,6 @@ fun ReaderScreen(
                     }
                 }
                 else -> {
-                    val composeFontFamily = when (bookSettings.fontFamily) {
-                        ReaderFontFamily.SERIF -> FontFamily.Serif
-                        ReaderFontFamily.SANS_SERIF -> FontFamily.SansSerif
-                        ReaderFontFamily.MONOSPACE -> FontFamily.Monospace
-                    }
                     val systemDirection = LocalLayoutDirection.current
                     val resolvedDirection = when (bookSettings.textDirection) {
                         ReaderTextDirection.SYSTEM -> systemDirection
