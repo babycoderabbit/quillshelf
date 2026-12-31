@@ -606,10 +606,14 @@ class ReaderViewModel @Inject constructor(
             }
         }
         val matchedPdfPage = if (doc.format == com.quillshelf.reader.domain.model.BookFormat.PDF && doc.pdfPageCount > 0) {
-            state.flattenedBlocks
-                .lastOrNull { it.block.startOffset <= effectiveOffset && it.block.pdfPageIndex != null }
-                ?.block?.pdfPageIndex
-                ?.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+            if (isLastPage) {
+                (doc.pdfPageCount - 1).coerceAtLeast(0)
+            } else {
+                state.flattenedBlocks
+                    .lastOrNull { it.block.startOffset <= effectiveOffset && it.block.pdfPageIndex != null }
+                    ?.block?.pdfPageIndex
+                    ?.coerceIn(0, (doc.pdfPageCount - 1).coerceAtLeast(0))
+            }
         } else {
             null
         }
@@ -842,8 +846,11 @@ class ReaderViewModel @Inject constructor(
         currentVisibleEndOffset = newOffset
 
         _uiState.update { s ->
+            val maxPageIdx = (s.totalPages - 1).coerceAtLeast(0)
+            val syncedPageIndex = (clamped * maxPageIdx).roundToInt().coerceIn(0, maxPageIdx)
             s.copy(
                 currentOffset = newOffset,
+                currentPageIndex = syncedPageIndex,
                 progressPercent = pct,
                 progressFraction = clamped,
                 currentChapterTitle = chapterTitle,
@@ -1134,13 +1141,25 @@ class ReaderViewModel @Inject constructor(
         }
         val nearStart = currentVisibleStartOffset
         val nearEnd = currentVisibleEndOffset.coerceAtLeast(nearStart)
-        return state.flattenedBlocks.firstOrNull {
+        val exactVisible = state.flattenedBlocks.firstOrNull {
             val bStart = it.block.startOffset
             val bEnd = bStart + it.block.text.length
             bEnd >= nearStart && bStart <= nearEnd && it.block.text.contains(text)
-        } ?: state.flattenedBlocks.firstOrNull {
-            it.block.text.contains(text)
         }
+        if (exactVisible != null) return exactVisible
+
+        val targetOffset = state.currentOffset
+        return state.flattenedBlocks
+            .filter { it.block.text.contains(text) }
+            .minByOrNull { block ->
+                val bStart = block.block.startOffset
+                val bEnd = bStart + block.block.text.length
+                when {
+                    targetOffset in bStart..bEnd -> 0L
+                    targetOffset < bStart -> bStart - targetOffset
+                    else -> targetOffset - bEnd
+                }
+            }
     }
 
     fun saveExactHighlight(
@@ -1528,28 +1547,27 @@ class ReaderViewModel @Inject constructor(
         val normalizedSnippet = rawSnippet.replace(Regex("""\s+"""), " ")
         val shortPrefix = normalizedSnippet.split(" ").take(5).joinToString(" ")
 
+        fun buildBoundaryRegex(snippet: String): Regex? {
+            val words = snippet.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            if (words.isEmpty()) return null
+            val core = words.joinToString("""\s+""") { Regex.escape(it) }
+            val leading = if (words.first().first().isLetterOrDigit()) """\b""" else ""
+            val trailing = if (words.last().last().isLetterOrDigit()) """\b""" else ""
+            return runCatching {
+                Regex(leading + core + trailing, RegexOption.IGNORE_CASE)
+            }.getOrNull()
+        }
+
         fun findCharOffsetInBlock(blockText: String): Int {
-            val direct = blockText.indexOf(rawSnippet, ignoreCase = true)
-            if (direct >= 0) return direct
             if (normalizedSnippet.isNotEmpty()) {
-                val pattern = normalizedSnippet.split(" ")
-                    .filter { it.isNotEmpty() }
-                    .joinToString("""\s+""") { Regex.escape(it) }
-                val match = runCatching {
-                    Regex(pattern, RegexOption.IGNORE_CASE).find(blockText)
-                }.getOrNull()
+                val match = buildBoundaryRegex(normalizedSnippet)?.find(blockText)
                 if (match != null) return match.range.first
             }
             if (shortPrefix.length >= 4) {
-                val prefixPattern = shortPrefix.split(" ")
-                    .filter { it.isNotEmpty() }
-                    .joinToString("""\s+""") { Regex.escape(it) }
-                val match = runCatching {
-                    Regex(prefixPattern, RegexOption.IGNORE_CASE).find(blockText)
-                }.getOrNull()
+                val match = buildBoundaryRegex(shortPrefix)?.find(blockText)
                 if (match != null) return match.range.first
             }
-            return -1
+            return blockText.indexOf(rawSnippet, ignoreCase = true)
         }
 
         if (blocks.isNotEmpty() && normalizedSnippet.isNotEmpty()) {

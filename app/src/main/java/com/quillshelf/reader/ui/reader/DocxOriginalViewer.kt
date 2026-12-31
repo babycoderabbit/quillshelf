@@ -39,6 +39,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val LARGE_HTML_THRESHOLD_CHARS = 900_000
 private const val DOCX_LOCAL_HOST = "quillshelf.local"
@@ -78,6 +79,7 @@ fun DocxOriginalViewer(
     var loadState by remember(filePath) { mutableStateOf<DocxLoadState>(DocxLoadState.Loading) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pageLoaded by remember(filePath) { mutableStateOf(false) }
+    val isDisposed = remember { AtomicBoolean(false) }
 
     LaunchedEffect(filePath) {
         loadState = DocxLoadState.Loading
@@ -158,7 +160,9 @@ fun DocxOriginalViewer(
     }
 
     DisposableEffect(Unit) {
+        isDisposed.set(false)
         onDispose {
+            isDisposed.set(true)
             webViewRef?.apply {
                 stopLoading()
                 removeJavascriptInterface("QuillshelfBridge")
@@ -226,14 +230,21 @@ fun DocxOriginalViewer(
                                 object {
                                     @JavascriptInterface
                                     fun onProgressChanged(fraction: Double) {
-                                        if (fraction.isNaN() || fraction.isInfinite()) return
+                                        if (isDisposed.get() || fraction.isNaN() || fraction.isInfinite()) return
                                         val clamped = fraction.toFloat().coerceIn(0f, 1f)
-                                        post { currentOnProgressChanged(clamped) }
+                                        post {
+                                            if (isDisposed.get()) return@post
+                                            currentOnProgressChanged(clamped)
+                                        }
                                     }
 
                                     @JavascriptInterface
                                     fun onTap() {
-                                        post { currentOnTap() }
+                                        if (isDisposed.get()) return
+                                        post {
+                                            if (isDisposed.get()) return@post
+                                            currentOnTap()
+                                        }
                                     }
 
                                     @JavascriptInterface
@@ -246,12 +257,17 @@ fun DocxOriginalViewer(
                                         viewportWidth: Double,
                                         viewportHeight: Double
                                     ) {
+                                        if (isDisposed.get()) return
                                         val trimmed = text.trim()
                                         if (trimmed.isEmpty()) {
-                                            post { currentOnSelectionCleared?.invoke() }
+                                            post {
+                                                if (isDisposed.get()) return@post
+                                                currentOnSelectionCleared?.invoke()
+                                            }
                                             return
                                         }
                                         post {
+                                            if (isDisposed.get()) return@post
                                             val w = width.toFloat().coerceAtLeast(1f)
                                             val h = height.toFloat().coerceAtLeast(1f)
                                             val vw = viewportWidth.toFloat().coerceAtLeast(1f)
@@ -270,7 +286,11 @@ fun DocxOriginalViewer(
 
                                     @JavascriptInterface
                                     fun onSelectionCleared() {
-                                        post { currentOnSelectionCleared?.invoke() }
+                                        if (isDisposed.get()) return
+                                        post {
+                                            if (isDisposed.get()) return@post
+                                            currentOnSelectionCleared?.invoke()
+                                        }
                                     }
                                 },
                                 "QuillshelfBridge"
@@ -335,10 +355,19 @@ fun DocxOriginalViewer(
                                         "css" -> "text/css"
                                         else -> "application/octet-stream"
                                     }
+                                    val stream = runCatching { FileInputStream(targetFile) }.getOrNull()
+                                        ?: return WebResourceResponse(
+                                            "text/plain",
+                                            "UTF-8",
+                                            404,
+                                            "Not Found",
+                                            emptyMap(),
+                                            ByteArrayInputStream(ByteArray(0))
+                                        )
                                     return WebResourceResponse(
                                         mimeType,
                                         "UTF-8",
-                                        FileInputStream(targetFile)
+                                        stream
                                     )
                                 }
 

@@ -32,7 +32,10 @@ data class QuillshelfGlassColors(
     val secondaryTint: Color,
     val textPrimary: Color,
     val textSecondary: Color,
-    val isDark: Boolean
+    val isDark: Boolean,
+    val subtleSurface: Color = if (isDark) DarkSubtle else LightSubtle,
+    val divider: Color = if (isDark) DarkDivider else LightDivider,
+    val streak: Color = if (isDark) DarkSecondaryTint else LightSecondaryTint
 )
 
 val LocalGlassColors = staticCompositionLocalOf {
@@ -43,7 +46,10 @@ val LocalGlassColors = staticCompositionLocalOf {
         secondaryTint = LightSecondaryTint,
         textPrimary = LightText,
         textSecondary = LightTextSecondary,
-        isDark = false
+        isDark = false,
+        subtleSurface = LightSubtle,
+        divider = LightDivider,
+        streak = LightSecondaryTint
     )
 }
 
@@ -102,7 +108,11 @@ fun QuillshelfTheme(
         ThemeMode.DARK -> true
     }
 
-    val primaryAccent = Color(if (isDark) accentPreset.darkHex else accentPreset.lightHex)
+    val primaryAccent = if (accentPreset == AccentPreset.OCEAN) {
+        if (isDark) DarkPrimaryAccent else LightPrimaryAccent
+    } else {
+        Color(if (isDark) accentPreset.darkHex else accentPreset.lightHex)
+    }
 
     val glassColors = if (isDark) {
         QuillshelfGlassColors(
@@ -112,7 +122,10 @@ fun QuillshelfTheme(
             secondaryTint = DarkSecondaryTint,
             textPrimary = DarkText,
             textSecondary = DarkTextSecondary,
-            isDark = true
+            isDark = true,
+            subtleSurface = DarkSubtle,
+            divider = DarkDivider,
+            streak = DarkSecondaryTint
         )
     } else {
         QuillshelfGlassColors(
@@ -122,7 +135,10 @@ fun QuillshelfTheme(
             secondaryTint = LightSecondaryTint,
             textPrimary = LightText,
             textSecondary = LightTextSecondary,
-            isDark = false
+            isDark = false,
+            subtleSurface = LightSubtle,
+            divider = LightDivider,
+            streak = LightSecondaryTint
         )
     }
 
@@ -136,8 +152,10 @@ fun QuillshelfTheme(
             onBackground = DarkText,
             surface = DarkGlassTint,
             onSurface = DarkText,
-            surfaceVariant = DarkGlassTint,
-            onSurfaceVariant = DarkTextSecondary
+            surfaceVariant = DarkSubtle,
+            onSurfaceVariant = DarkTextSecondary,
+            outline = DarkDivider,
+            outlineVariant = DarkDivider
         )
     } else {
         lightColorScheme(
@@ -149,8 +167,10 @@ fun QuillshelfTheme(
             onBackground = LightText,
             surface = LightGlassTint,
             onSurface = LightText,
-            surfaceVariant = LightGlassTint,
-            onSurfaceVariant = LightTextSecondary
+            surfaceVariant = LightSubtle,
+            onSurfaceVariant = LightTextSecondary,
+            outline = LightDivider,
+            outlineVariant = LightDivider
         )
     }
 

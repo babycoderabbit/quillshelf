@@ -156,10 +156,11 @@ internal fun ReaderBlockView(
     annotations: List<Annotation>,
     activeSelection: ActiveReflowSelection?,
     activeTtsSentenceRange: IntRange? = null,
+    zoomScale: Float = 1f,
     flattenedBlocks: List<ReaderBlockItem>,
-    visibleBlockRegistry: Map<Int, BlockLayoutEntry>,
-    onBlockLayoutUpdated: (Int, BlockLayoutEntry) -> Unit,
-    onBlockDisposed: (Int) -> Unit,
+    visibleBlockRegistry: Map<Long, BlockLayoutEntry>,
+    onBlockLayoutUpdated: (Long, BlockLayoutEntry) -> Unit,
+    onBlockDisposed: (Long) -> Unit,
     onSelectionStateChanged: (ActiveReflowSelection, (() -> Unit)?) -> Unit,
     onDragLoupeChanged: (Boolean, ReflowDragLoupeState?) -> Unit,
     onClearSelection: () -> Unit
@@ -200,24 +201,23 @@ internal fun ReaderBlockView(
         ranges
     }
 
+    val chunkKey = remember(item.id, block.startOffset) {
+        ReaderPaginator.chunkRegistryKey(item)
+    }
     val isInActiveSelectionRange = activeSelection != null &&
         blockIndex in activeSelection.startBlockIndex..activeSelection.endBlockIndex
     val activeLocalRange: Pair<Int, Int>? = if (isInActiveSelectionRange && activeSelection != null && block.text.isNotEmpty()) {
-        val s = when {
-            activeSelection.startBlockIndex == activeSelection.endBlockIndex ->
-                activeSelection.startCharIndex.coerceIn(0, block.text.length)
-            blockIndex == activeSelection.startBlockIndex ->
-                activeSelection.startCharIndex.coerceIn(0, block.text.length)
-            else -> 0
+        val chunkGlobalStart = block.startOffset
+        val chunkGlobalEnd = block.startOffset + block.text.length
+        val selGlobalStart = activeSelection.startBlockItem.block.startOffset + activeSelection.startCharIndex
+        val selGlobalEnd = activeSelection.endBlockItem.block.startOffset + activeSelection.endCharIndex
+        if (selGlobalEnd > chunkGlobalStart && selGlobalStart < chunkGlobalEnd) {
+            val s = (selGlobalStart - chunkGlobalStart).toInt().coerceIn(0, block.text.length)
+            val e = (selGlobalEnd - chunkGlobalStart).toInt().coerceIn(s, block.text.length)
+            if (s < e) s to e else null
+        } else {
+            null
         }
-        val e = when {
-            activeSelection.startBlockIndex == activeSelection.endBlockIndex ->
-                activeSelection.endCharIndex.coerceIn(s, block.text.length)
-            blockIndex == activeSelection.endBlockIndex ->
-                activeSelection.endCharIndex.coerceIn(0, block.text.length)
-            else -> block.text.length
-        }
-        if (s < e) s to e else null
     } else {
         null
     }
@@ -320,30 +320,31 @@ internal fun ReaderBlockView(
         }
     }
 
-    var textLayoutResult by remember(item.id) { mutableStateOf<TextLayoutResult?>(null) }
-    var textCoordinates by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
+    var textLayoutResult by remember(chunkKey) { mutableStateOf<TextLayoutResult?>(null) }
+    var textCoordinates by remember(chunkKey) { mutableStateOf<LayoutCoordinates?>(null) }
     val latestActiveSelection by rememberUpdatedState(activeSelection)
     val latestHighlightRanges by rememberUpdatedState(blockHighlightRanges)
     val latestFlattenedBlocks by rememberUpdatedState(flattenedBlocks)
     val latestRegistry by rememberUpdatedState(visibleBlockRegistry)
     val latestBlockIndex by rememberUpdatedState(blockIndex)
+    val latestZoomScale by rememberUpdatedState(zoomScale)
     val latestOnSelectionStateChanged by rememberUpdatedState(onSelectionStateChanged)
     val latestOnDragLoupeChanged by rememberUpdatedState(onDragLoupeChanged)
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
     val latestOnBlockLayoutUpdated by rememberUpdatedState(onBlockLayoutUpdated)
     val latestOnBlockDisposed by rememberUpdatedState(onBlockDisposed)
 
-    DisposableEffect(item.id) {
+    DisposableEffect(chunkKey) {
         onDispose {
-            latestOnBlockDisposed(item.id)
+            latestOnBlockDisposed(chunkKey)
         }
     }
 
-    LaunchedEffect(item.id, blockIndex, textLayoutResult, textCoordinates) {
+    LaunchedEffect(chunkKey, blockIndex, textLayoutResult, textCoordinates) {
         val layout = textLayoutResult
         val coords = textCoordinates
         if (layout != null && coords != null && coords.isAttached) {
-            latestOnBlockLayoutUpdated(item.id, BlockLayoutEntry(item, blockIndex, layout, coords))
+            latestOnBlockLayoutUpdated(chunkKey, BlockLayoutEntry(item, blockIndex, layout, coords))
         }
     }
 
@@ -352,10 +353,10 @@ internal fun ReaderBlockView(
             textCoordinates = coords
             val layout = textLayoutResult
             if (layout != null && coords.isAttached) {
-                latestOnBlockLayoutUpdated(item.id, BlockLayoutEntry(item, latestBlockIndex, layout, coords))
+                latestOnBlockLayoutUpdated(chunkKey, BlockLayoutEntry(item, latestBlockIndex, layout, coords))
             }
         }
-        .pointerInput(item.id, block.text) {
+        .pointerInput(chunkKey, block.text) {
             if (block.text.isEmpty()) return@pointerInput
             val touchSlop = viewConfiguration.touchSlop
             val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
@@ -403,17 +404,13 @@ internal fun ReaderBlockView(
 
                     if (currentSel != null) {
                         val bIdx = latestBlockIndex
+                        val chunkGlobalStart = block.startOffset
+                        val selGlobalStart = currentSel.startBlockItem.block.startOffset + currentSel.startCharIndex
+                        val selGlobalEnd = currentSel.endBlockItem.block.startOffset + currentSel.endCharIndex
+                        val tappedGlobal = if (tappedChar >= 0) chunkGlobalStart + tappedChar else -1L
                         val tappedInsideActive = bIdx in currentSel.startBlockIndex..currentSel.endBlockIndex &&
-                            tappedChar >= 0 &&
-                            when {
-                                currentSel.startBlockIndex == currentSel.endBlockIndex ->
-                                    tappedChar in currentSel.startCharIndex until currentSel.endCharIndex
-                                bIdx == currentSel.startBlockIndex ->
-                                    tappedChar >= currentSel.startCharIndex
-                                bIdx == currentSel.endBlockIndex ->
-                                    tappedChar < currentSel.endCharIndex
-                                else -> true
-                            }
+                            tappedGlobal >= 0L &&
+                            tappedGlobal in selGlobalStart until selGlobalEnd
                         if (!tappedInsideActive) {
                             latestOnClearSelection()
                         }
@@ -487,6 +484,11 @@ internal fun ReaderBlockView(
                         registry = latestRegistry
                     )
                     latestOnSelectionStateChanged(initialSel, selectAllAction)
+                    val initialRootPos = if (coords.isAttached) coords.localToRoot(downPos) else downPos
+                    latestOnDragLoupeChanged(
+                        true,
+                        buildLoupeState(block.text, anchorChar, initialRootPos)
+                    )
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -494,12 +496,13 @@ internal fun ReaderBlockView(
                             change.consume()
                             if (!change.pressed) break
                             val rootPos = if (coords.isAttached) coords.localToRoot(change.position) else change.position
-                            val hit = hitTestBlockAtRoot(rootPos, latestRegistry)
+                            val hit = hitTestBlockAtRoot(rootPos, latestRegistry, latestZoomScale)
                             if (hit != null) {
                                 val (targetEntry, dragChar) = hit
                                 val (dragStart, dragEnd) = findWordBounds(targetEntry.item.block.text, dragChar)
                                 val movingForward = targetEntry.blockIndex > bIdx ||
-                                    (targetEntry.blockIndex == bIdx && dragEnd >= anchorEnd)
+                                    (targetEntry.blockIndex == bIdx && targetEntry.item.block.startOffset > block.startOffset) ||
+                                    (targetEntry.blockIndex == bIdx && targetEntry.item.block.startOffset == block.startOffset && dragEnd >= anchorEnd)
                                 val sel = if (movingForward) {
                                     buildReflowSelection(
                                         flattenedBlocks = latestFlattenedBlocks,
@@ -603,17 +606,36 @@ internal fun ReaderBlockView(
             }
         }
         BlockType.BLOCKQUOTE -> {
-            wrapWithSelectionHandles(Modifier.padding(start = 14.dp)) {
-                Text(
-                    text = styledText,
-                    fontSize = baseFontSizeSp.sp,
-                    lineHeight = (baseFontSizeSp * 1.55f).sp,
-                    fontStyle = FontStyle.Italic,
-                    fontFamily = fontFamily,
-                    color = secondaryColor,
-                    onTextLayout = { textLayoutResult = it },
-                    modifier = selectableTextModifier
+            val quoteBarColor = if (textColor.luminance() < 0.5f) {
+                accentColor
+            } else {
+                accentColor.copy(alpha = 0.85f)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(vertical = 4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .fillMaxHeight()
+                        .background(quoteBarColor, RoundedCornerShape(1.5.dp))
                 )
+                Spacer(modifier = Modifier.width(14.dp))
+                wrapWithSelectionHandles(Modifier.weight(1f)) {
+                    Text(
+                        text = styledText,
+                        fontSize = baseFontSizeSp.sp,
+                        lineHeight = (baseFontSizeSp * 1.58f).sp,
+                        fontStyle = FontStyle.Italic,
+                        fontFamily = fontFamily,
+                        color = secondaryColor,
+                        onTextLayout = { textLayoutResult = it },
+                        modifier = selectableTextModifier
+                    )
+                }
             }
         }
         BlockType.CODE_BLOCK -> {

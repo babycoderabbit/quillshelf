@@ -592,7 +592,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             readerPreferencesDataStore.setInterfaceLanguage(languageCode)
             if (languageCode == "system") {
-                Locale.setDefault(Resources.getSystem().configuration.locales[0])
+                val systemLocale = Resources.getSystem().configuration.locales
+                    .takeIf { !it.isEmpty }
+                    ?.get(0)
+                    ?: Locale.getDefault()
+                Locale.setDefault(systemLocale)
             } else {
                 Locale.setDefault(Locale.forLanguageTag(languageCode))
             }

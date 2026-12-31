@@ -19,6 +19,7 @@ import com.artifex.mupdf.fitz.StructuredTextWalker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.sqrt
 
 data class PdfPageLink(
     val leftFrac: Float,
@@ -44,6 +45,7 @@ data class PdfPageWord(
 object PdfBitmapRenderer {
 
     private const val MAX_CACHE_KB = 24 * 1024 // 24 MB
+    private const val MAX_BITMAP_BYTES = 16L * 1024L * 1024L // 16 MB per rendered page bitmap
 
     private val bitmapCache = object : LruCache<String, Bitmap>(MAX_CACHE_KB) {
         override fun sizeOf(key: String, value: Bitmap): Int {
@@ -117,6 +119,28 @@ object PdfBitmapRenderer {
 
             cachedLocalPath = resolvedFile?.absolutePath
             return resolvedFile
+        }
+    }
+
+    /**
+     * Releases cached native PDF renderer, file descriptor, MuPDF document, and any temp cache file.
+     * When [filePath] is provided, only releases handles if it matches the currently active file.
+     */
+    fun release(filePath: String? = null) {
+        synchronized(handleLock) {
+            if (filePath != null && activeFilePath != filePath) return
+            runCatching { cachedRenderer?.close() }
+            cachedRenderer = null
+            runCatching { cachedPfd?.close() }
+            cachedPfd = null
+            runCatching { cachedFitzDoc?.destroy() }
+            cachedFitzDoc = null
+            cachedTempFile?.let { oldTemp ->
+                runCatching { oldTemp.delete() }
+            }
+            cachedTempFile = null
+            cachedLocalPath = null
+            activeFilePath = null
         }
     }
 
@@ -194,8 +218,15 @@ object PdfBitmapRenderer {
                     } else {
                         1.414f
                     }
-                    val targetHeight = (safeWidth * aspect).toInt().coerceIn(1, 4096)
-                    val bitmap = Bitmap.createBitmap(safeWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                    var renderWidth = safeWidth
+                    var renderHeight = (renderWidth * aspect).toInt().coerceIn(1, 4096)
+                    val estimatedBytes = renderWidth.toLong() * renderHeight.toLong() * 4L
+                    if (estimatedBytes > MAX_BITMAP_BYTES) {
+                        val scale = sqrt(MAX_BITMAP_BYTES.toDouble() / estimatedBytes.toDouble())
+                        renderWidth = (renderWidth * scale).toInt().coerceIn(1, safeWidth)
+                        renderHeight = (renderHeight * scale).toInt().coerceIn(1, 4096)
+                    }
+                    val bitmap = Bitmap.createBitmap(renderWidth, renderHeight, Bitmap.Config.ARGB_8888)
                     Canvas(bitmap).drawColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     bitmapCache.put(cacheKey, bitmap)

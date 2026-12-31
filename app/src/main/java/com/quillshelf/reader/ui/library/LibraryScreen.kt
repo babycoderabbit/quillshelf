@@ -3,17 +3,12 @@ package com.quillshelf.reader.ui.library
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,12 +40,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -78,18 +79,28 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.CompositionLocalProvider
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -321,17 +332,18 @@ fun LibraryScreen(
                         onDismiss = { dismissedScanErrorMessage = activeScanError }
                     )
                 }
-                AnimatedVisibility(
-                    visible = uiState.isSearchVisible,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    val appStrings = LocalAppStrings.current
+                val appStrings = LocalAppStrings.current
+                if (uiState.isSearchVisible) {
                     LiquidGlassSearchBar(
                         query = uiState.searchQuery,
                         onQueryChange = viewModel::onSearchQueryChanged,
                         onClose = viewModel::closeSearch,
                         placeholder = appStrings.searchPlaceholder
+                    )
+                } else {
+                    LibrarySearchTriggerBar(
+                        placeholder = appStrings.searchPlaceholder,
+                        onClick = viewModel::openSearch
                     )
                 }
 
@@ -377,6 +389,14 @@ fun LibraryScreen(
                     contentPadding = PaddingValues(top = 12.dp, bottom = 112.dp + navBarBottom + LocalExtraBottomBarPadding.current),
                     headerContent = {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (tab == LibrarySubTab.ALL) {
+                                ReadingStreakCard(
+                                    streakDays = uiState.readingStats.streakDays,
+                                    dailyHistory = uiState.readingStats.dailyHistory,
+                                    dailyReadingMinutes = uiState.readingStats.dailyReadingMinutes,
+                                    onClick = onOpenStats
+                                )
+                            }
                             if (tab == LibrarySubTab.ALL && readingNowBooks.isNotEmpty()) {
                                 PinnedReadingNowStrip(
                                     books = readingNowBooks,
@@ -490,57 +510,54 @@ private fun LibraryHeader(
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            LiquidGlassCircleButton(
-                icon = Icons.Rounded.Menu,
-                contentDescription = "Open navigation drawer",
-                onClick = onOpenDrawer,
-                size = 44.dp,
-                tint = glassColors.textPrimary
+            Icon(
+                imageVector = Icons.Rounded.MenuBook,
+                contentDescription = null,
+                tint = glassColors.primaryAccent,
+                modifier = Modifier.size(26.dp)
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = appStrings.libraryTitle,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    color = glassColors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() }
-                )
-                val statusText = when (scanStatus) {
-                    ScanStatus.Scanning -> "Indexing library..."
-                    is ScanStatus.Error -> "Scan error"
-                    else -> if (!hasPermission) {
-                        "Folder not connected"
-                    } else if (isFiltered) {
-                        "$visibleBooks of $totalLibraryBooks"
-                    } else if (visibleBooks == 1) {
-                        "1 book"
-                    } else {
-                        "$visibleBooks books"
-                    }
-                }
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (scanStatus is ScanStatus.Error) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        glassColors.textSecondary
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = appStrings.libraryTitle,
+                style = MaterialTheme.typography.headlineMedium,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                color = glassColors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() }
+            )
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val statusText = when (scanStatus) {
+                ScanStatus.Scanning -> "Indexing..."
+                is ScanStatus.Error -> "Scan error"
+                else -> if (!hasPermission) {
+                    "No access"
+                } else if (isFiltered) {
+                    "$visibleBooks of $totalLibraryBooks"
+                } else if (visibleBooks == 1) {
+                    "1 book"
+                } else {
+                    "$visibleBooks books"
+                }
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (scanStatus is ScanStatus.Error) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    glassColors.textSecondary
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             DailyGoalRingButton(
                 dailyMinutes = dailyMinutes,
                 onClick = onOpenStats
@@ -550,7 +567,7 @@ private fun LibraryHeader(
                     icon = Icons.Rounded.FolderOpen,
                     contentDescription = "Allow All Files Access",
                     onClick = onGrantFullAccess,
-                    size = 44.dp,
+                    size = 40.dp,
                     tint = glassColors.primaryAccent
                 )
             } else {
@@ -575,7 +592,7 @@ private fun LibraryHeader(
                             icon = Icons.Rounded.Refresh,
                             contentDescription = "Scanning device",
                             onClick = {},
-                            size = 44.dp,
+                            size = 40.dp,
                             tint = glassColors.primaryAccent
                         )
                     }
@@ -584,11 +601,18 @@ private fun LibraryHeader(
                         icon = Icons.Rounded.Refresh,
                         contentDescription = "Rescan Device",
                         onClick = onRescan,
-                        size = 44.dp,
+                        size = 40.dp,
                         tint = glassColors.primaryAccent
                     )
                 }
             }
+            LiquidGlassCircleButton(
+                icon = Icons.Rounded.Menu,
+                contentDescription = "Open navigation drawer",
+                onClick = onOpenDrawer,
+                size = 40.dp,
+                tint = glassColors.textPrimary
+            )
         }
     }
 }
@@ -631,13 +655,243 @@ private fun ScanErrorBanner(
 }
 
 @Composable
+private fun LibrarySearchTriggerBar(
+    placeholder: String,
+    onClick: () -> Unit
+) {
+    val glassColors = LocalGlassColors.current
+    LiquidGlassPanel(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = placeholder
+            },
+        shape = CircleShape,
+        tintAlpha = 0.72f,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = glassColors.textSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = placeholder,
+                style = MaterialTheme.typography.bodyMedium,
+                color = glassColors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReadingStreakCard(
+    streakDays: Int,
+    dailyHistory: List<com.quillshelf.reader.domain.model.DailyReadingPoint>,
+    dailyReadingMinutes: Int,
+    onClick: () -> Unit
+) {
+    val cardTopColor = Color(0xFF1D1B17)
+    val cardBottomColor = Color(0xFF26231E)
+    val amberAccent = Color(0xFFF29E4C)
+    val inkLight = Color(0xFFF4F0E8)
+    val inkMuted = Color(0xFFA39B8F)
+    val inactiveCircle = Color(0xFF2E2A24)
+
+    val weekDays = remember(dailyHistory, streakDays, dailyReadingMinutes) {
+        val today = LocalDate.now()
+        val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+        val minutesByEpochDay = dailyHistory.associate { it.epochDay to it.minutes }
+        val labels = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+        labels.mapIndexed { index, label ->
+            val date = weekStart.plusDays(index.toLong())
+            val recordedMinutes = minutesByEpochDay[date.toEpochDay()]
+            val completed = when {
+                recordedMinutes != null -> recordedMinutes > 0
+                date == today -> dailyReadingMinutes > 0
+                streakDays > 0 && !date.isAfter(today) -> {
+                    val daysAgo = today.toEpochDay() - date.toEpochDay()
+                    daysAgo in 0 until streakDays.toLong()
+                }
+                else -> false
+            }
+            label to completed
+        }
+    }
+
+    val completedCount = weekDays.count { it.second }
+    val cardShape = RoundedCornerShape(22.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "Reading streak: $streakDays days, $completedCount of 7 days completed this week"
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(cardTopColor)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(44.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    amberAccent.copy(alpha = 0.34f),
+                                    amberAccent.copy(alpha = 0.08f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width / 2f, size.height / 2f),
+                                radius = size.minDimension / 2f
+                            )
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.LocalFireDepartment,
+                        contentDescription = null,
+                        tint = amberAccent,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "$streakDays",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = inkLight,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = if (streakDays == 1) "day streak" else "days streak",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = inkMuted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                weekDays.forEach { (label, completed) ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(if (completed) amberAccent else inactiveCircle),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (completed) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "$label completed",
+                                    tint = cardTopColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                            color = if (completed) inkLight else inkMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(cardBottomColor)
+                .padding(horizontal = 16.dp, vertical = 11.dp)
+        ) {
+            val motivationalText = buildAnnotatedString {
+                when {
+                    completedCount >= 7 -> {
+                        append("You completed your ")
+                        withStyle(SpanStyle(color = amberAccent, fontWeight = FontWeight.SemiBold)) {
+                            append("perfect week!")
+                        }
+                    }
+                    completedCount >= 4 -> {
+                        append("You're more than halfway through your ")
+                        withStyle(SpanStyle(color = amberAccent, fontWeight = FontWeight.SemiBold)) {
+                            append("perfect week!")
+                        }
+                    }
+                    completedCount in 1..3 -> {
+                        append("Keep going — you're building a ")
+                        withStyle(SpanStyle(color = amberAccent, fontWeight = FontWeight.SemiBold)) {
+                            append("reading habit!")
+                        }
+                    }
+                    else -> {
+                        append("Read a few minutes today to spark your ")
+                        withStyle(SpanStyle(color = amberAccent, fontWeight = FontWeight.SemiBold)) {
+                            append("streak!")
+                        }
+                    }
+                }
+            }
+            Text(
+                text = motivationalText,
+                style = MaterialTheme.typography.bodySmall,
+                color = inkMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun DailyGoalRingButton(
     dailyMinutes: Int,
     onClick: () -> Unit
 ) {
     val glassColors = LocalGlassColors.current
+    val density = LocalDensity.current
     val progress = (dailyMinutes / 30f).coerceIn(0f, 1f)
     val label = if (dailyMinutes >= 60) "${dailyMinutes / 60}h" else "${dailyMinutes}m"
+    val ringSize = 40.dp
     Box(
         modifier = Modifier
             .size(44.dp)
@@ -649,7 +903,7 @@ private fun DailyGoalRingButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(40.dp)) {
+        Canvas(modifier = Modifier.size(ringSize)) {
             val strokePx = 3.5.dp.toPx()
             drawArc(
                 color = glassColors.textSecondary.copy(alpha = 0.18f),
@@ -666,14 +920,21 @@ private fun DailyGoalRingButton(
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
         }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = glassColors.textPrimary,
-            maxLines = 1,
-            softWrap = false
-        )
+        CompositionLocalProvider(
+            LocalDensity provides Density(
+                density = density.density,
+                fontScale = density.fontScale.coerceAtMost(1.15f)
+            )
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                fontWeight = FontWeight.Bold,
+                color = glassColors.textPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
@@ -764,7 +1025,10 @@ private fun LibraryUtilityRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             val isList = layoutMode == LibraryLayoutMode.LIST
             Box(
                 modifier = Modifier
@@ -774,7 +1038,7 @@ private fun LibraryUtilityRow(
                         role = Role.Tab
                         selected = isList
                     }
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -787,6 +1051,11 @@ private fun LibraryUtilityRow(
                     softWrap = false
                 )
             }
+            Text(
+                text = "|",
+                style = MaterialTheme.typography.labelMedium,
+                color = glassColors.textSecondary.copy(alpha = 0.45f)
+            )
             Box(
                 modifier = Modifier
                     .heightIn(min = 44.dp)
@@ -795,7 +1064,7 @@ private fun LibraryUtilityRow(
                         role = Role.Tab
                         selected = !isList
                     }
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(

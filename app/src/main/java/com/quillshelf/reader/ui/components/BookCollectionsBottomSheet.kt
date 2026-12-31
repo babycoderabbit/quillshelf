@@ -99,6 +99,7 @@ fun BookCollectionsBottomSheet(
             modifier = modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.45f))
+                .imePadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -111,7 +112,6 @@ fun BookCollectionsBottomSheet(
                     .widthIn(max = 580.dp)
                     .fillMaxWidth()
                     .fillMaxHeight(0.75f)
-                    .imePadding()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

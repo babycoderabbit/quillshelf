@@ -40,6 +40,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quillshelf.reader.domain.model.Book
 import com.quillshelf.reader.ui.library.BookWithProgress
+import com.quillshelf.reader.ui.theme.LocalExtraBottomBarPadding
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -319,7 +320,12 @@ fun BookActionsOverlays(
         modifier = Modifier
             .fillMaxSize()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 104.dp)
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 104.dp,
+                bottom = 104.dp + LocalExtraBottomBarPadding.current
+            )
             .zIndex(20f),
         contentAlignment = Alignment.BottomCenter
     ) {

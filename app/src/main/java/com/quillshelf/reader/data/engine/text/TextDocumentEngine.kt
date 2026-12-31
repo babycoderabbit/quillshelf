@@ -21,7 +21,7 @@ class TextDocumentEngine @Inject constructor(
     override val supportedFormats: Set<BookFormat> = setOf(BookFormat.MD, BookFormat.TXT)
 
     override suspend fun parse(book: Book): Document = withContext(ioDispatcher) {
-        val bytes = inputSource.readBytes(book.filePath)
+        val bytes = inputSource.readBytesBounded(book.filePath)
         val text = decodeTextWithBomAndFallback(bytes)
         when (book.format) {
             BookFormat.MD -> MarkdownParser.parse(

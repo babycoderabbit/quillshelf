@@ -589,7 +589,7 @@ fun QuillshelfNavHost(
             )
     ) {
         val extraBottomBarPadding = if (showNowPlayingBar && ttsState.isVisible && ttsState.bookId != null) {
-            68.dp
+            60.dp
         } else {
             0.dp
         }

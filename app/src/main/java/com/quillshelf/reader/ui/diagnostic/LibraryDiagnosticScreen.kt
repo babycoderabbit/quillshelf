@@ -128,18 +128,20 @@ fun LibraryDiagnosticScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
-            } else if (uiState.parsedDocument != null) {
-                val doc = uiState.parsedDocument!!
-                Text(
-                    text = "Parsed: ${doc.title} [${doc.format.name}] — ${doc.chapters.size} chapter(s), ${doc.totalCharacterCount} chars (structured=${doc.hasChapterStructure})",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                val previewTitles = doc.chapters.take(5).joinToString(" | ") { "${it.orderIndex + 1}. ${it.title}" }
-                if (previewTitles.isNotEmpty()) {
+            } else {
+                val doc = uiState.parsedDocument
+                if (doc != null) {
                     Text(
-                        text = "Chapters: $previewTitles",
+                        text = "Parsed: ${doc.title} [${doc.format.name}] — ${doc.chapters.size} chapter(s), ${doc.totalCharacterCount} chars (structured=${doc.hasChapterStructure})",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    val previewTitles = doc.chapters.take(5).joinToString(" | ") { "${it.orderIndex + 1}. ${it.title}" }
+                    if (previewTitles.isNotEmpty()) {
+                        Text(
+                            text = "Chapters: $previewTitles",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
 

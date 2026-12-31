@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -45,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -126,11 +129,12 @@ fun StatsScreen(
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val density = LocalDensity.current
                         Box(
-                            modifier = Modifier.size(92.dp),
+                            modifier = Modifier.size(96.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Canvas(modifier = Modifier.size(88.dp)) {
+                            Canvas(modifier = Modifier.size(92.dp)) {
                                 val strokePx = 7.dp.toPx()
                                 drawArc(
                                     color = glassColors.textSecondary.copy(alpha = 0.16f),
@@ -147,22 +151,29 @@ fun StatsScreen(
                                     style = Stroke(width = strokePx, cap = StrokeCap.Round)
                                 )
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = dailyTimeLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = glassColors.textPrimary,
-                                    maxLines = 1,
-                                    softWrap = false
+                            CompositionLocalProvider(
+                                LocalDensity provides Density(
+                                    density = density.density,
+                                    fontScale = density.fontScale.coerceAtMost(1.25f)
                                 )
-                                Text(
-                                    text = "of 30m",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = glassColors.textSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = dailyTimeLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = glassColors.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = "of 30m",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = glassColors.textSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
 
@@ -297,9 +308,7 @@ fun StatsScreen(
                             )
                         }
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(84.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.Bottom
                         ) {
@@ -343,7 +352,7 @@ fun StatsScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .weight(1f),
+                                            .height(60.dp),
                                         contentAlignment = Alignment.BottomCenter
                                     ) {
                                         Box(

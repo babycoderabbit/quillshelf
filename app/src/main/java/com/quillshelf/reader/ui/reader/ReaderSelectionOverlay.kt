@@ -126,10 +126,12 @@ internal fun buildReflowSelection(
     bItem: ReaderBlockItem,
     bBlockIndex: Int,
     bChar: Int,
-    registry: Map<Int, BlockLayoutEntry>,
+    registry: Map<Long, BlockLayoutEntry>,
     existingAnnotation: Annotation? = null
 ): ActiveReflowSelection {
-    val swap = aBlockIndex > bBlockIndex || (aBlockIndex == bBlockIndex && aChar > bChar)
+    val swap = aBlockIndex > bBlockIndex ||
+        (aBlockIndex == bBlockIndex && aItem.block.startOffset > bItem.block.startOffset) ||
+        (aBlockIndex == bBlockIndex && aItem.block.startOffset == bItem.block.startOffset && aChar > bChar)
     val sItem = if (swap) bItem else aItem
     val sIdx = if (swap) bBlockIndex else aBlockIndex
     val sCharRaw = if (swap) bChar else aChar
@@ -137,8 +139,9 @@ internal fun buildReflowSelection(
     val eIdx = if (swap) aBlockIndex else bBlockIndex
     val eCharRaw = if (swap) aChar else bChar
 
+    val sameChunk = sIdx == eIdx && sItem.block.startOffset == eItem.block.startOffset
     val sChar = sCharRaw.coerceIn(0, sItem.block.text.length)
-    val eChar = if (sIdx == eIdx) {
+    val eChar = if (sameChunk) {
         eCharRaw.coerceIn(sChar, eItem.block.text.length)
     } else {
         eCharRaw.coerceIn(0, eItem.block.text.length)
@@ -146,11 +149,27 @@ internal fun buildReflowSelection(
 
     val textParts = mutableListOf<String>()
     for (idx in sIdx..eIdx) {
-        val blkText = flattenedBlocks.getOrNull(idx)?.block?.text ?: continue
+        val parentBlock = flattenedBlocks.getOrNull(idx)?.block ?: continue
+        val blkText = parentBlock.text
         val part = when {
-            sIdx == eIdx -> blkText.substring(sChar, eChar)
-            idx == sIdx -> blkText.substring(sChar)
-            idx == eIdx -> blkText.substring(0, eChar)
+            sameChunk -> sItem.block.text.substring(sChar, eChar)
+            sIdx == eIdx -> {
+                val gStart = (sItem.block.startOffset - parentBlock.startOffset + sChar)
+                    .toInt().coerceIn(0, blkText.length)
+                val gEnd = (eItem.block.startOffset - parentBlock.startOffset + eChar)
+                    .toInt().coerceIn(gStart, blkText.length)
+                blkText.substring(gStart, gEnd)
+            }
+            idx == sIdx -> {
+                val gStart = (sItem.block.startOffset - parentBlock.startOffset + sChar)
+                    .toInt().coerceIn(0, blkText.length)
+                blkText.substring(gStart)
+            }
+            idx == eIdx -> {
+                val gEnd = (eItem.block.startOffset - parentBlock.startOffset + eChar)
+                    .toInt().coerceIn(0, blkText.length)
+                blkText.substring(0, gEnd)
+            }
             else -> blkText
         }
         val trimmed = part.trim()
@@ -158,10 +177,10 @@ internal fun buildReflowSelection(
     }
     val combinedText = textParts.joinToString("\n\n")
 
-    val startEntry = registry[sItem.id]?.takeIf { it.coords.isAttached }
-    val endEntry = registry[eItem.id]?.takeIf { it.coords.isAttached }
+    val startEntry = registry[ReaderPaginator.chunkRegistryKey(sItem)]?.takeIf { it.coords.isAttached }
+    val endEntry = registry[ReaderPaginator.chunkRegistryKey(eItem)]?.takeIf { it.coords.isAttached }
     val bounds = when {
-        startEntry != null && endEntry != null && sIdx == eIdx ->
+        startEntry != null && endEntry != null && sameChunk ->
             computeSelectionBoundsInRoot(startEntry.layout, startEntry.coords, sChar, eChar)
         startEntry != null && endEntry != null -> {
             val sb = computeSelectionBoundsInRoot(
@@ -205,21 +224,23 @@ internal fun buildReflowSelection(
 
 internal fun hitTestBlockAtRoot(
     rootPos: Offset,
-    registry: Map<Int, BlockLayoutEntry>
+    registry: Map<Long, BlockLayoutEntry>,
+    zoomScale: Float = 1f
 ): Pair<BlockLayoutEntry, Int>? {
     val attached = registry.values
         .filter { it.coords.isAttached && it.item.block.text.isNotEmpty() }
     if (attached.isEmpty()) return null
+    val safeScale = if (zoomScale > 0.01f) zoomScale else 1f
 
     val exactMatch = attached.firstOrNull { entry ->
         val top = entry.coords.positionInRoot().y
-        val bottom = top + entry.coords.size.height
+        val bottom = top + entry.coords.size.height * safeScale
         rootPos.y in top..bottom
     }
 
     val chosen = exactMatch ?: attached.minByOrNull { entry ->
         val top = entry.coords.positionInRoot().y
-        val bottom = top + entry.coords.size.height
+        val bottom = top + entry.coords.size.height * safeScale
         when {
             rootPos.y < top -> top - rootPos.y
             rootPos.y > bottom -> rootPos.y - bottom
@@ -228,8 +249,8 @@ internal fun hitTestBlockAtRoot(
     } ?: return null
 
     val origin = chosen.coords.positionInRoot()
-    val localX = (rootPos.x - origin.x).coerceIn(0f, chosen.layout.size.width.toFloat())
-    val localY = (rootPos.y - origin.y).coerceIn(0f, chosen.layout.size.height.toFloat())
+    val localX = ((rootPos.x - origin.x) / safeScale).coerceIn(0f, chosen.layout.size.width.toFloat())
+    val localY = ((rootPos.y - origin.y) / safeScale).coerceIn(0f, chosen.layout.size.height.toFloat())
     val maxIdx = (chosen.item.block.text.length - 1).coerceAtLeast(0)
     val charIdx = chosen.layout.getOffsetForPosition(Offset(localX, localY)).coerceIn(0, maxIdx)
     return chosen to charIdx
@@ -326,10 +347,11 @@ internal fun ReflowDragLoupeBubble(
 @Composable
 internal fun ReflowTeardropHandleOverlay(
     selection: ActiveReflowSelection,
-    visibleBlockRegistry: Map<Int, BlockLayoutEntry>,
+    visibleBlockRegistry: Map<Long, BlockLayoutEntry>,
     flattenedBlocks: List<ReaderBlockItem>,
     reflowBoxOriginInRoot: Offset,
     viewportWidthPx: Float,
+    zoomScale: Float = 1f,
     accentColor: Color,
     onSelectionUpdated: (ActiveReflowSelection) -> Unit,
     onSelectAllUpdated: ((() -> Unit)?) -> Unit,
@@ -345,21 +367,24 @@ internal fun ReflowTeardropHandleOverlay(
     val latestSelection by rememberUpdatedState(selection)
     val latestRegistry by rememberUpdatedState(visibleBlockRegistry)
     val latestFlattened by rememberUpdatedState(flattenedBlocks)
+    val latestZoomScale by rememberUpdatedState(zoomScale)
     val latestOnSelectionUpdated by rememberUpdatedState(onSelectionUpdated)
     val latestOnSelectAllUpdated by rememberUpdatedState(onSelectAllUpdated)
     val latestOnDragLoupeChanged by rememberUpdatedState(onDragLoupeChanged)
 
-    val startEntry = visibleBlockRegistry[selection.startBlockItem.id]?.takeIf { it.coords.isAttached }
-    val endEntry = visibleBlockRegistry[selection.endBlockItem.id]?.takeIf { it.coords.isAttached }
+    val startEntry = visibleBlockRegistry[ReaderPaginator.chunkRegistryKey(selection.startBlockItem)]
+        ?.takeIf { it.coords.isAttached }
+    val endEntry = visibleBlockRegistry[ReaderPaginator.chunkRegistryKey(selection.endBlockItem)]
+        ?.takeIf { it.coords.isAttached }
 
     if (startEntry != null && startEntry.item.block.text.isNotEmpty()) {
         val sText = startEntry.item.block.text
         val safeStart = selection.startCharIndex.coerceIn(0, (sText.length - 1).coerceAtLeast(0))
         val startBox = startEntry.layout.getBoundingBox(safeStart)
-        val startOrigin = startEntry.coords.positionInRoot()
-        val handleX = (startOrigin.x - reflowBoxOriginInRoot.x + startBox.left - handleTouchPx + handleVisualOffsetPx)
+        val startRootPt = startEntry.coords.localToRoot(Offset(startBox.left, startBox.bottom))
+        val handleX = (startRootPt.x - reflowBoxOriginInRoot.x - handleTouchPx + handleVisualOffsetPx)
             .coerceAtLeast(minStartHandleBoxX)
-        val handleY = startOrigin.y - reflowBoxOriginInRoot.y + startBox.bottom - handleVisualOffsetPx
+        val handleY = startRootPt.y - reflowBoxOriginInRoot.y - handleVisualOffsetPx
         var startHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
         Box(
@@ -379,22 +404,21 @@ internal fun ReflowTeardropHandleOverlay(
                         val fixedChar = initialSel.endCharIndex
                         val downRoot = startHandleCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
                             ?: down.position
-                        val anchorEntry = latestRegistry[initialSel.startBlockItem.id]?.takeIf { it.coords.isAttached }
+                        val anchorEntry = latestRegistry[ReaderPaginator.chunkRegistryKey(initialSel.startBlockItem)]
+                            ?.takeIf { it.coords.isAttached }
                         val anchorStartBox = anchorEntry?.let {
                             val idx = initialSel.startCharIndex.coerceIn(0, (it.item.block.text.length - 1).coerceAtLeast(0))
                             it.layout.getBoundingBox(idx)
                         }
-                        val anchorOrigin = anchorEntry?.coords?.positionInRoot() ?: Offset.Zero
-                        val anchorRootX = if (anchorEntry != null && anchorStartBox != null) {
-                            anchorOrigin.x + anchorStartBox.left
+                        val anchorRootPt = if (anchorEntry != null && anchorStartBox != null) {
+                            anchorEntry.coords.localToRoot(
+                                Offset(anchorStartBox.left, anchorStartBox.top + anchorStartBox.height * 0.5f)
+                            )
                         } else {
-                            downRoot.x
+                            downRoot
                         }
-                        val anchorRootY = if (anchorEntry != null && anchorStartBox != null) {
-                            anchorOrigin.y + anchorStartBox.top + anchorStartBox.height * 0.5f
-                        } else {
-                            downRoot.y
-                        }
+                        val anchorRootX = anchorRootPt.x
+                        val anchorRootY = anchorRootPt.y
 
                         try {
                             while (true) {
@@ -408,11 +432,12 @@ internal fun ReflowTeardropHandleOverlay(
                                     x = anchorRootX + (curRoot.x - downRoot.x),
                                     y = anchorRootY + (curRoot.y - downRoot.y)
                                 )
-                                val hit = hitTestBlockAtRoot(targetRoot, latestRegistry) ?: continue
+                                val hit = hitTestBlockAtRoot(targetRoot, latestRegistry, latestZoomScale) ?: continue
                                 val (entry, rawIdx) = hit
                                 val (wordStart, wordEnd) = findWordBounds(entry.item.block.text, rawIdx)
                                 val movingAfterFixed = entry.blockIndex > fixedBlockIndex ||
-                                    (entry.blockIndex == fixedBlockIndex && wordStart >= fixedChar)
+                                    (entry.blockIndex == fixedBlockIndex && entry.item.block.startOffset > fixedItem.block.startOffset) ||
+                                    (entry.blockIndex == fixedBlockIndex && entry.item.block.startOffset == fixedItem.block.startOffset && wordStart >= fixedChar)
                                 val newSel = if (movingAfterFixed) {
                                     buildReflowSelection(
                                         flattenedBlocks = latestFlattened,
@@ -476,10 +501,10 @@ internal fun ReflowTeardropHandleOverlay(
         val eText = endEntry.item.block.text
         val safeEnd = (selection.endCharIndex - 1).coerceIn(0, (eText.length - 1).coerceAtLeast(0))
         val endBox = endEntry.layout.getBoundingBox(safeEnd)
-        val endOrigin = endEntry.coords.positionInRoot()
-        val handleX = (endOrigin.x - reflowBoxOriginInRoot.x + endBox.right - handleVisualOffsetPx)
+        val endRootPt = endEntry.coords.localToRoot(Offset(endBox.right, endBox.bottom))
+        val handleX = (endRootPt.x - reflowBoxOriginInRoot.x - handleVisualOffsetPx)
             .coerceIn(0f, maxEndHandleBoxX)
-        val handleY = endOrigin.y - reflowBoxOriginInRoot.y + endBox.bottom - handleVisualOffsetPx
+        val handleY = endRootPt.y - reflowBoxOriginInRoot.y - handleVisualOffsetPx
         var endHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
         Box(
@@ -499,22 +524,21 @@ internal fun ReflowTeardropHandleOverlay(
                         val fixedChar = initialSel.startCharIndex
                         val downRoot = endHandleCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
                             ?: down.position
-                        val anchorEntry = latestRegistry[initialSel.endBlockItem.id]?.takeIf { it.coords.isAttached }
+                        val anchorEntry = latestRegistry[ReaderPaginator.chunkRegistryKey(initialSel.endBlockItem)]
+                            ?.takeIf { it.coords.isAttached }
                         val anchorEndBox = anchorEntry?.let {
                             val idx = (initialSel.endCharIndex - 1).coerceIn(0, (it.item.block.text.length - 1).coerceAtLeast(0))
                             it.layout.getBoundingBox(idx)
                         }
-                        val anchorOrigin = anchorEntry?.coords?.positionInRoot() ?: Offset.Zero
-                        val anchorRootX = if (anchorEntry != null && anchorEndBox != null) {
-                            anchorOrigin.x + anchorEndBox.right
+                        val anchorRootPt = if (anchorEntry != null && anchorEndBox != null) {
+                            anchorEntry.coords.localToRoot(
+                                Offset(anchorEndBox.right, anchorEndBox.top + anchorEndBox.height * 0.5f)
+                            )
                         } else {
-                            downRoot.x
+                            downRoot
                         }
-                        val anchorRootY = if (anchorEntry != null && anchorEndBox != null) {
-                            anchorOrigin.y + anchorEndBox.top + anchorEndBox.height * 0.5f
-                        } else {
-                            downRoot.y
-                        }
+                        val anchorRootX = anchorRootPt.x
+                        val anchorRootY = anchorRootPt.y
 
                         try {
                             while (true) {
@@ -528,11 +552,12 @@ internal fun ReflowTeardropHandleOverlay(
                                     x = anchorRootX + (curRoot.x - downRoot.x),
                                     y = anchorRootY + (curRoot.y - downRoot.y)
                                 )
-                                val hit = hitTestBlockAtRoot(targetRoot, latestRegistry) ?: continue
+                                val hit = hitTestBlockAtRoot(targetRoot, latestRegistry, latestZoomScale) ?: continue
                                 val (entry, rawIdx) = hit
                                 val (wordStart, wordEnd) = findWordBounds(entry.item.block.text, rawIdx)
                                 val movingBeforeFixed = entry.blockIndex < fixedBlockIndex ||
-                                    (entry.blockIndex == fixedBlockIndex && wordEnd <= fixedChar)
+                                    (entry.blockIndex == fixedBlockIndex && entry.item.block.startOffset < fixedItem.block.startOffset) ||
+                                    (entry.blockIndex == fixedBlockIndex && entry.item.block.startOffset == fixedItem.block.startOffset && wordEnd <= fixedChar)
                                 val newSel = if (movingBeforeFixed) {
                                     buildReflowSelection(
                                         flattenedBlocks = latestFlattened,
@@ -622,15 +647,11 @@ internal fun computeSelectionBoundsInRoot(
     startIndex: Int,
     endIndex: Int
 ): Rect {
-    val rootOrigin = coords.positionInRoot()
     val textLen = layout.layoutInput.text.length
     if (textLen == 0) {
-        return Rect(
-            left = rootOrigin.x,
-            top = rootOrigin.y,
-            right = rootOrigin.x + coords.size.width,
-            bottom = rootOrigin.y + coords.size.height
-        )
+        val tl = coords.localToRoot(Offset.Zero)
+        val br = coords.localToRoot(Offset(coords.size.width.toFloat(), coords.size.height.toFloat()))
+        return Rect(left = tl.x, top = tl.y, right = br.x, bottom = br.y)
     }
     val safeStart = startIndex.coerceIn(0, textLen - 1)
     val safeEnd = (endIndex - 1).coerceIn(safeStart, textLen - 1)
@@ -640,12 +661,9 @@ internal fun computeSelectionBoundsInRoot(
     val bottom = maxOf(startBox.bottom, endBox.bottom)
     val left = minOf(startBox.left, endBox.left)
     val right = maxOf(startBox.right, endBox.right)
-    return Rect(
-        left = rootOrigin.x + left,
-        top = rootOrigin.y + top,
-        right = rootOrigin.x + right,
-        bottom = rootOrigin.y + bottom
-    )
+    val tl = coords.localToRoot(Offset(left, top))
+    val br = coords.localToRoot(Offset(right, bottom))
+    return Rect(left = tl.x, top = tl.y, right = br.x, bottom = br.y)
 }
 
 @Composable

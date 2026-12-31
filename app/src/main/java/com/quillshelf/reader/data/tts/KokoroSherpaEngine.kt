@@ -20,6 +20,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -47,6 +49,7 @@ class KokoroSherpaEngine @Inject constructor(
 
     @Volatile
     private var systemTts: TextToSpeech? = null
+    private val systemTtsMutex = Mutex()
     private val systemTtsReady = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
 
@@ -399,31 +402,44 @@ class KokoroSherpaEngine @Inject constructor(
         }
     }
 
-    private suspend fun ensureSystemTtsInitialized(localeTag: String): TextToSpeech {
-        val existing = systemTts
-        if (existing != null && systemTtsReady.get()) {
-            val locale = Locale.forLanguageTag(localeTag)
-            runCatching { existing.language = locale }
-            return existing
-        }
+    private suspend fun ensureSystemTtsInitialized(localeTag: String): TextToSpeech =
+        systemTtsMutex.withLock {
+            val existing = systemTts
+            if (existing != null && systemTtsReady.get()) {
+                val locale = Locale.forLanguageTag(localeTag)
+                runCatching { existing.language = locale }
+                return@withLock existing
+            }
 
-        val readyDeferred = CompletableDeferred<Boolean>()
-        val instance = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                systemTtsReady.set(true)
-                readyDeferred.complete(true)
-            } else {
+            if (existing != null) {
+                systemTts = null
                 systemTtsReady.set(false)
-                readyDeferred.completeExceptionally(
-                    IllegalStateException("System Text-to-Speech failed to initialize (status=$status).")
-                )
+                runCatching { existing.shutdown() }
+            }
+
+            val readyDeferred = CompletableDeferred<Boolean>()
+            val instance = TextToSpeech(context) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    readyDeferred.complete(true)
+                } else {
+                    readyDeferred.completeExceptionally(
+                        IllegalStateException("System Text-to-Speech failed to initialize (status=$status).")
+                    )
+                }
+            }
+            try {
+                readyDeferred.await()
+                systemTts = instance
+                systemTtsReady.set(true)
+                runCatching { instance.language = Locale.forLanguageTag(localeTag) }
+                instance
+            } catch (t: Throwable) {
+                systemTts = null
+                systemTtsReady.set(false)
+                runCatching { instance.shutdown() }
+                throw t
             }
         }
-        systemTts = instance
-        readyDeferred.await()
-        runCatching { instance.language = Locale.forLanguageTag(localeTag) }
-        return instance
-    }
 
     private suspend fun speakWithSystemTts(text: String, localeTag: String, speed: Float) {
         val tts = ensureSystemTtsInitialized(localeTag)

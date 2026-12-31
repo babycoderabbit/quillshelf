@@ -2,32 +2,31 @@ package com.quillshelf.reader.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -38,7 +37,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.quillshelf.reader.ui.theme.LocalAppStrings
 import com.quillshelf.reader.ui.theme.LocalGlassColors
-import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 
 enum class TopLevelTab(
     val route: String,
@@ -51,9 +49,11 @@ enum class TopLevelTab(
 }
 
 /**
- * Apple iOS 26/27 split floating Liquid Glass tab bar:
- * - Main capsule with inner frosted selection pill around the active tab
- * - Detached circular Liquid Glass Search orb on the right
+ * Full-width edge-to-edge docked bottom navigation bar in the Warm Bronze & Honey style.
+ * - Clean hairline top divider (`glassColors.divider`)
+ * - Minimal icon + small label, NO pill highlight boxes
+ * - Active tab in `glassColors.primaryAccent`, inactive tabs in muted `glassColors.textSecondary`
+ * - Keeps the `FloatingGlassTabBar` symbol and signature backward-compatible
  */
 @Composable
 fun FloatingGlassTabBar(
@@ -64,113 +64,117 @@ fun FloatingGlassTabBar(
 ) {
     val glassColors = LocalGlassColors.current
     val appStrings = LocalAppStrings.current
-    val widthSizeClass = LocalWindowWidthSizeClass.current
-    val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
 
-    val activePillBg = if (glassColors.isDark) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color.Black.copy(alpha = 0.07f)
-    }
-
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        glassColors.background.copy(alpha = 0.86f),
-                        glassColors.background
-                    )
-                )
-            )
-            .navigationBarsPadding()
-            .padding(horizontal = if (isTablet) 32.dp else 18.dp, vertical = 14.dp),
-        contentAlignment = Alignment.Center
+            .background(glassColors.glassTint)
     ) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = glassColors.divider
+        )
+
         Row(
             modifier = Modifier
-                .then(
-                    if (isTablet) Modifier.widthIn(max = 480.dp).fillMaxWidth()
-                    else Modifier.fillMaxWidth()
-                ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LiquidGlassPanel(
-                modifier = Modifier.weight(1f),
-                shape = CircleShape,
-                tintAlpha = if (glassColors.isDark) 0.84f else 0.86f,
-                blurRadius = 24.dp,
-                shadowElevation = 10.dp,
-                useFrostedGlass = true,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TopLevelTab.entries.forEach { tab ->
-                        val selected = when (tab) {
-                            TopLevelTab.LIBRARY -> currentRoute == tab.route ||
-                                currentRoute?.startsWith("drawer/") == true
-                            TopLevelTab.SETTINGS -> currentRoute == tab.route ||
-                                currentRoute?.startsWith("${tab.route}?") == true
-                            else -> currentRoute == tab.route
-                        }
-                        val tint = if (selected) glassColors.primaryAccent else glassColors.textPrimary.copy(alpha = 0.75f)
+            TopLevelTab.entries.forEach { tab ->
+                val selected = when (tab) {
+                    TopLevelTab.LIBRARY -> currentRoute == tab.route ||
+                        currentRoute?.startsWith("drawer/") == true
+                    TopLevelTab.SETTINGS -> currentRoute == tab.route ||
+                        currentRoute?.startsWith("${tab.route}?") == true
+                    else -> currentRoute == tab.route
+                }
+                val tint = if (selected) glassColors.primaryAccent else glassColors.textSecondary
 
-                        val tabLabel = when (tab) {
-                            TopLevelTab.LIBRARY -> appStrings.tabLibrary
-                            TopLevelTab.STATS -> appStrings.tabStats
-                            TopLevelTab.SETTINGS -> appStrings.tabSettings
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(if (selected) activePillBg else Color.Transparent)
-                                .semantics {
-                                    role = Role.Tab
-                                    semanticsSelected = selected
-                                }
-                                .clickable { onTabSelected(tab) }
-                                .padding(vertical = 7.dp, horizontal = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = null,
-                                tint = tint,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = tabLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = tint,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                val tabIcon = if (selected) {
+                    tab.icon
+                } else {
+                    when (tab) {
+                        TopLevelTab.LIBRARY -> Icons.Outlined.AutoStories
+                        TopLevelTab.STATS -> Icons.Outlined.BarChart
+                        TopLevelTab.SETTINGS -> Icons.Outlined.Settings
                     }
+                }
+
+                val tabLabel = when (tab) {
+                    TopLevelTab.LIBRARY -> appStrings.tabLibrary
+                    TopLevelTab.STATS -> appStrings.tabStats
+                    TopLevelTab.SETTINGS -> appStrings.tabSettings
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics {
+                            role = Role.Tab
+                            semanticsSelected = selected
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onTabSelected(tab) }
+                        )
+                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = tabIcon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = tabLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = tint,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            LiquidGlassCircleButton(
-                icon = Icons.Rounded.Search,
-                contentDescription = appStrings.searchLibrary,
-                onClick = onSearchClick,
-                size = 56.dp,
-                tint = glassColors.textPrimary,
-                tintAlpha = if (glassColors.isDark) 0.84f else 0.90f,
-                useFrostedGlass = true
-            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics {
+                        role = Role.Button
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onSearchClick
+                    )
+                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = appStrings.searchLibrary,
+                    tint = glassColors.textSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = "Search",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Normal,
+                    color = glassColors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

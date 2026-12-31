@@ -40,7 +40,6 @@ class TtsPlaybackService : Service() {
     private lateinit var mediaSession: MediaSessionCompat
     private lateinit var notificationManager: NotificationManager
     private var isForegroundStarted = false
-    private var isDetached = false
     private var noisyReceiverRegistered = false
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
@@ -96,31 +95,20 @@ class TtsPlaybackService : Service() {
             controller.state.collectLatest { state ->
                 if (!state.isVisible) {
                     if (isForegroundStarted) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                         isForegroundStarted = false
-                        isDetached = false
                         stopSelf()
                     }
                     return@collectLatest
                 }
                 updateMediaSession(state)
                 val notification = buildNotification(state)
-                if (state.isPlaying && isDetached) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        startForeground(
-                            NOTIFICATION_ID,
-                            notification,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                        )
+                if (!isForegroundStarted) {
+                    if (startForegroundSafe(notification)) {
+                        isForegroundStarted = true
                     } else {
-                        startForeground(NOTIFICATION_ID, notification)
+                        notificationManager.notify(NOTIFICATION_ID, notification)
                     }
-                    isForegroundStarted = true
-                    isDetached = false
-                } else if (!state.isPlaying && isForegroundStarted && !isDetached) {
-                    stopForeground(STOP_FOREGROUND_DETACH)
-                    isDetached = true
-                    notificationManager.notify(NOTIFICATION_ID, notification)
                 } else {
                     notificationManager.notify(NOTIFICATION_ID, notification)
                 }
@@ -130,17 +118,9 @@ class TtsPlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = buildNotification(controller.state.value)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        if (startForegroundSafe(notification)) {
+            isForegroundStarted = true
         }
-        isForegroundStarted = true
-        isDetached = false
 
         when (intent?.action) {
             ACTION_PLAY_PAUSE -> controller.togglePlayPause()
@@ -148,15 +128,28 @@ class TtsPlaybackService : Service() {
             ACTION_PREV -> controller.previous()
             ACTION_STOP -> {
                 controller.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 isForegroundStarted = false
-                isDetached = false
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    private fun startForegroundSafe(notification: Notification): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }.isSuccess
     }
 
     override fun onDestroy() {
@@ -261,7 +254,7 @@ class TtsPlaybackService : Service() {
         val intent = Intent(this, TtsPlaybackService::class.java).apply {
             this.action = action
         }
-        return PendingIntent.getService(
+        return PendingIntent.getForegroundService(
             this,
             requestCode,
             intent,

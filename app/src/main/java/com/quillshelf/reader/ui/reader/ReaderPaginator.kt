@@ -187,6 +187,13 @@ object ReaderPaginator {
         return result
     }
 
+    /**
+     * Unique layout-registry key for a (possibly split) block chunk so chunks
+     * derived from the same oversized [ReaderBlockItem] never collide.
+     */
+    fun chunkRegistryKey(item: ReaderBlockItem): Long =
+        (item.id.toLong() shl 32) xor (item.block.startOffset and 0xFFFF_FFFFL)
+
     fun pageIndexForBlockIndex(pages: List<ReaderPage>, blockIndex: Int): Int {
         if (pages.isEmpty()) return 0
         val idx = pages.indexOfFirst { page ->

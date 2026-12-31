@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -55,8 +55,8 @@ import androidx.compose.ui.zIndex
 import com.quillshelf.reader.ui.theme.LocalGlassColors
 
 /**
- * Ambient tonal backdrop so frosted Liquid Glass panels visibly catch light and depth
- * while preserving the exact light (#FAF7F2) and dark (#111317) base surface.
+ * Ambient tonal backdrop so surfaces catch warm editorial depth
+ * while preserving the exact light (#F7F5EF) and dark (#12110E) base surface.
  */
 @Composable
 fun LiquidGlassBackdrop(
@@ -134,12 +134,7 @@ fun LiquidGlassPanel(
             )
         }
     } else {
-        val subtleBorder = if (glassColors.isDark) {
-            Color.White.copy(alpha = 0.09f)
-        } else {
-            Color.Black.copy(alpha = 0.07f)
-        }
-        SolidColor(subtleBorder)
+        SolidColor(glassColors.divider)
     }
 
     val shadowColor = Color.Black.copy(alpha = if (glassColors.isDark) 0.40f else 0.08f)
@@ -253,7 +248,7 @@ fun LiquidGlassSearchBar(
     LiquidGlassPanel(
         modifier = modifier
             .fillMaxWidth()
-            .height(46.dp),
+            .heightIn(min = 46.dp),
         shape = CircleShape,
         tintAlpha = 0.72f,
         blurRadius = 22.dp,

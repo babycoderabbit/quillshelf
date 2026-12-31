@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -88,6 +91,7 @@ class TtsPlaybackController @Inject constructor(
     private var queue: List<TtsSentence> = emptyList()
 
     private var playbackJob: Job? = null
+    private val playbackMutex = Mutex()
     private var previewJob: Job? = null
     private var sleepTimerJob: Job? = null
 
@@ -386,9 +390,11 @@ class TtsPlaybackController @Inject constructor(
     }
 
     private fun jumpToIndex(targetIndex: Int) {
+        val currentQueue = queue
+        if (currentQueue.isEmpty() || targetIndex !in currentQueue.indices) return
         val wasPlaying = _state.value.isPlaying
         cancelPlaybackLoop()
-        _currentSentence.value = queue[targetIndex]
+        _currentSentence.value = currentQueue[targetIndex]
         _state.update {
             it.copy(
                 currentSentence = targetIndex,
@@ -402,104 +408,112 @@ class TtsPlaybackController @Inject constructor(
     }
 
     private fun launchPlaybackLoop(startIndex: Int) {
-        playbackJob?.cancel()
+        val previousJob = playbackJob
+        previousJob?.cancel()
+        engine.stopPlayback()
+        val currentQueue = queue
+        if (currentQueue.isEmpty() || startIndex !in currentQueue.indices) return
+
         playbackJob = applicationScope.launch {
-            var index = startIndex
-            var prefetched: Pair<Int, Deferred<Result<GeneratedAudio>>>? = null
-            try {
-                while (index < queue.size && isActive) {
-                    val sentence = queue[index]
-                    _currentSentence.value = sentence
-                    _state.update {
-                        it.copy(
-                            currentSentence = index,
-                            totalSentences = queue.size,
-                            isPlaying = true,
-                            isPaused = false
-                        )
-                    }
-
-                    val voice = resolveAvailableVoice(_state.value.voiceId)
-                    val speed = _state.value.speed
-                    val result: Result<Unit> = if (voice.engineType == TtsEngineType.PIPER) {
-                        val existingPrefetch = prefetched?.takeIf { it.first == index }?.second
-                        prefetched = null
-                        val audioResult = if (existingPrefetch != null) {
-                            _state.update { it.copy(isSynthesizing = !existingPrefetch.isCompleted) }
-                            existingPrefetch.await()
-                        } else {
-                            _state.update { it.copy(isSynthesizing = true) }
-                            engine.synthesize(sentence.text, voice, speed)
-                        }
-                        _state.update { it.copy(isSynthesizing = false) }
-                        if (!isActive) break
-
-                        val audio = audioResult.getOrNull()
-                        if (audio != null) {
-                            if (index + 1 < queue.size && isActive) {
-                                val nextSentence = queue[index + 1]
-                                prefetched = (index + 1) to async {
-                                    engine.synthesize(nextSentence.text, voice, speed)
-                                }
-                            }
-                            engine.playGeneratedAudio(audio)
-                        } else {
-                            Result.failure(
-                                audioResult.exceptionOrNull() ?: IllegalStateException("Speech synthesis failed.")
+            previousJob?.cancelAndJoin()
+            playbackMutex.withLock {
+                if (!isActive) return@withLock
+                var index = startIndex
+                var prefetched: Pair<Int, Deferred<Result<GeneratedAudio>>>? = null
+                try {
+                    while (index < currentQueue.size && isActive) {
+                        val sentence = currentQueue[index]
+                        _currentSentence.value = sentence
+                        _state.update {
+                            it.copy(
+                                currentSentence = index,
+                                totalSentences = currentQueue.size,
+                                isPlaying = true,
+                                isPaused = false
                             )
                         }
-                    } else {
-                        engine.speak(
-                            text = sentence.text,
-                            voice = voice,
-                            speed = speed,
-                            onSynthesizing = { synthesizing ->
-                                _state.update { it.copy(isSynthesizing = synthesizing) }
+
+                        val voice = resolveAvailableVoice(_state.value.voiceId)
+                        val speed = _state.value.speed
+                        val result: Result<Unit> = if (voice.engineType == TtsEngineType.PIPER) {
+                            val existingPrefetch = prefetched?.takeIf { it.first == index }?.second
+                            prefetched = null
+                            val audioResult = if (existingPrefetch != null) {
+                                _state.update { it.copy(isSynthesizing = !existingPrefetch.isCompleted) }
+                                existingPrefetch.await()
+                            } else {
+                                _state.update { it.copy(isSynthesizing = true) }
+                                engine.synthesize(sentence.text, voice, speed)
                             }
-                        )
+                            _state.update { it.copy(isSynthesizing = false) }
+                            if (!isActive) break
+
+                            val audio = audioResult.getOrNull()
+                            if (audio != null) {
+                                if (index + 1 < currentQueue.size && isActive) {
+                                    val nextSentence = currentQueue[index + 1]
+                                    prefetched = (index + 1) to async {
+                                        engine.synthesize(nextSentence.text, voice, speed)
+                                    }
+                                }
+                                engine.playGeneratedAudio(audio)
+                            } else {
+                                Result.failure(
+                                    audioResult.exceptionOrNull() ?: IllegalStateException("Speech synthesis failed.")
+                                )
+                            }
+                        } else {
+                            engine.speak(
+                                text = sentence.text,
+                                voice = voice,
+                                speed = speed,
+                                onSynthesizing = { synthesizing ->
+                                    _state.update { it.copy(isSynthesizing = synthesizing) }
+                                }
+                            )
+                        }
+
+                        if (!isActive) break
+
+                        val failed = result.exceptionOrNull()
+                        if (failed != null && failed !is CancellationException) {
+                            _state.update {
+                                it.copy(
+                                    isPlaying = false,
+                                    isPaused = true,
+                                    isSynthesizing = false,
+                                    errorMessage = failed.message ?: "Speech synthesis failed."
+                                )
+                            }
+                            return@launch
+                        }
+
+                        index++
                     }
 
-                    if (!isActive) break
-
-                    val failed = result.exceptionOrNull()
-                    if (failed != null && failed !is CancellationException) {
+                    if (isActive && index >= currentQueue.size) {
+                        abandonAudioFocus()
                         _state.update {
                             it.copy(
                                 isPlaying = false,
-                                isPaused = true,
+                                isPaused = false,
                                 isSynthesizing = false,
-                                errorMessage = failed.message ?: "Speech synthesis failed."
+                                currentSentence = currentQueue.lastIndex.coerceAtLeast(0)
                             )
                         }
-                        return@launch
                     }
-
-                    index++
+                } catch (_: CancellationException) {
+                    // Cooperative pause/stop/skip
+                } finally {
+                    prefetched?.second?.cancel()
+                    _state.update { it.copy(isSynthesizing = false) }
                 }
-
-                if (isActive && index >= queue.size) {
-                    abandonAudioFocus()
-                    _state.update {
-                        it.copy(
-                            isPlaying = false,
-                            isPaused = false,
-                            isSynthesizing = false,
-                            currentSentence = (queue.lastIndex).coerceAtLeast(0)
-                        )
-                    }
-                }
-            } catch (_: CancellationException) {
-                // Cooperative pause/stop/skip
-            } finally {
-                prefetched?.second?.cancel()
-                _state.update { it.copy(isSynthesizing = false) }
             }
         }
     }
 
     private fun cancelPlaybackLoop() {
         playbackJob?.cancel()
-        playbackJob = null
         engine.stopPlayback()
     }
 

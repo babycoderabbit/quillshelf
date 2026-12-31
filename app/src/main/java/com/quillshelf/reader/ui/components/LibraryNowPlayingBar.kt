@@ -8,13 +8,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,10 +21,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -43,7 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.quillshelf.reader.ui.theme.LocalGlassColors
-import com.quillshelf.reader.ui.theme.LocalWindowWidthSizeClass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -51,7 +49,7 @@ import java.util.Locale
 import kotlin.math.round
 
 /**
- * Slim frosted-glass now-playing pill displayed directly above [FloatingGlassTabBar]
+ * Slim full-width docked Read Aloud strip displayed flush directly above [FloatingGlassTabBar]
  * while TTS audio playback is active or paused in the background.
  */
 @Composable
@@ -67,8 +65,6 @@ fun LibraryNowPlayingBar(
     modifier: Modifier = Modifier
 ) {
     val glassColors = LocalGlassColors.current
-    val widthSizeClass = LocalWindowWidthSizeClass.current
-    val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
 
     val coverBitmap by produceState<Bitmap?>(initialValue = null, key1 = coverPath) {
         value = if (coverPath.isNullOrBlank()) {
@@ -81,125 +77,120 @@ fun LibraryNowPlayingBar(
     }
 
     val safeVoiceLabel = voiceLabel.ifBlank { "Default" }
-    val subtitle = "Listening · $safeVoiceLabel · ${formatPlaybackSpeed(speed)}x"
-    val playPauseIconTint = if (glassColors.isDark) Color(0xFF0E1A2B) else Color.White
+    val subtitle = "$safeVoiceLabel · ${formatPlaybackSpeed(speed)}x"
+    val playPauseIconTint = if (glassColors.isDark) glassColors.background else Color.White
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = if (isTablet) 32.dp else 18.dp),
-        contentAlignment = Alignment.Center
+            .background(glassColors.glassTint)
     ) {
-        LiquidGlassPanel(
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = glassColors.divider
+        )
+
+        Row(
             modifier = Modifier
-                .then(
-                    if (isTablet) Modifier.widthIn(max = 480.dp).fillMaxWidth()
-                    else Modifier.fillMaxWidth()
-                )
-                .clip(CircleShape)
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
                 .semantics {
                     role = Role.Button
                     contentDescription = "Open $title"
                 }
-                .clickable(onClick = onClick),
-            shape = CircleShape,
-            tintAlpha = if (glassColors.isDark) 0.84f else 0.88f,
-            blurRadius = 24.dp,
-            shadowElevation = 10.dp,
-            useFrostedGlass = true,
-            contentPadding = PaddingValues(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                .clickable(onClick = onClick)
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Box(
+                modifier = Modifier
+                    .size(width = 32.dp, height = 40.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(glassColors.subtleSurface),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = coverBitmap
+                if (bmp != null && !bmp.isRecycled) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.MenuBook,
+                        contentDescription = null,
+                        tint = glassColors.primaryAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = glassColors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glassColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onTogglePlayPause
+                    ),
+                contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 36.dp, height = 44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            glassColors.primaryAccent.copy(
-                                alpha = if (glassColors.isDark) 0.24f else 0.14f
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val bmp = coverBitmap
-                    if (bmp != null && !bmp.isRecycled) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MenuBook,
-                            contentDescription = null,
-                            tint = glassColors.primaryAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = glassColors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = glassColors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
-                        .background(glassColors.primaryAccent)
-                        .clickable(
-                            role = Role.Button,
-                            onClick = onTogglePlayPause
-                        ),
+                        .background(glassColors.primaryAccent),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (isPlaying) "Pause narration" else "Play narration",
                         tint = playPauseIconTint,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            role = Role.Button,
-                            onClick = onClose
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close mini player",
-                        tint = glassColors.textSecondary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onClose
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close mini player",
+                    tint = glassColors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

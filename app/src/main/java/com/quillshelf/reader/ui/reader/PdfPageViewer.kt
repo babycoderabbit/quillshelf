@@ -134,6 +134,12 @@ fun PdfPageViewer(
     val context = LocalContext.current
     val density = LocalDensity.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    DisposableEffect(filePath) {
+        onDispose {
+            PdfBitmapRenderer.release(filePath)
+        }
+    }
     val edgeTapPx = with(density) { 48.dp.toPx() }
     val topSafeTapPx = with(density) { 96.dp.toPx() }
     val bottomSafeTapPx = with(density) { 120.dp.toPx() }
