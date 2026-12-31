@@ -76,9 +76,15 @@ data class ReaderSettings(
     val interfaceLanguage: String = "system",
     val ttsVoiceId: String = "piper_en_us_amy",
     val ttsSpeed: Float = 1.0f,
+    val ttsPitch: Float = 1.0f,
     val ttsSleepTimerMinutes: Int = 0,
     val ttsAutoTurnPages: Boolean = true,
-    val ttsHighlightSentence: Boolean = true
+    val ttsHighlightSentence: Boolean = true,
+    val ttsSystemEnginePackage: String = "",
+    val ttsFilterSymbolsEnabled: Boolean = true,
+    val ttsCustomFilterRules: String = "",
+    val ttsHighlightColorHex: Long = 0L,
+    val ttsLanguageVoiceMap: String = ""
 )
 
 data class DailyReadingPoint(

@@ -1,6 +1,8 @@
 package com.quillshelf.reader.data.tts
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -35,6 +37,7 @@ import kotlin.coroutines.coroutineContext
 class KokoroSherpaEngine @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloadManager: TtsModelDownloadManager,
+    private val audioCache: TtsAudioCache,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) {
 
@@ -49,9 +52,114 @@ class KokoroSherpaEngine @Inject constructor(
 
     @Volatile
     private var systemTts: TextToSpeech? = null
+    @Volatile
+    private var loadedSystemEnginePackage: String? = null
     private val systemTtsMutex = Mutex()
     private val systemTtsReady = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
+
+    fun discoverSystemEngines(): List<InstalledTtsEngine> {
+        return runCatching {
+            val pm = context.packageManager
+            val defaultEngine = runCatching {
+                android.provider.Settings.Secure.getString(
+                    context.contentResolver,
+                    android.provider.Settings.Secure.TTS_DEFAULT_SYNTH
+                )
+            }.getOrNull()
+            val intent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)
+            val resolved = pm.queryIntentServices(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            resolved.mapNotNull { info ->
+                val svc = info.serviceInfo ?: return@mapNotNull null
+                val pkg = svc.packageName ?: return@mapNotNull null
+                val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                InstalledTtsEngine(
+                    packageName = pkg,
+                    label = label,
+                    isDefault = pkg == defaultEngine
+                )
+            }.distinctBy { it.packageName }
+                .sortedWith(compareByDescending<InstalledTtsEngine> { it.isDefault }.thenBy { it.label })
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun synthesizeToWavFile(
+        text: String,
+        voice: TtsVoice,
+        cacheKey: String
+    ): Result<File> = withContext(ioDispatcher) {
+        try {
+            // Always generate Piper audio at natural 1.0x prosody; pitch-preserving speed is applied in TtsAudioPlayerPool.
+            val audio = synthesizeWithSherpa(text, voice, speed = 1.0f)
+            val wavFile = audioCache.writePcm16Wav(cacheKey, audio.samples, audio.sampleRate)
+            Result.success(wavFile)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            handleNativeOrGenericError(t)
+        }
+    }
+
+    suspend fun speakDirect(
+        text: String,
+        voice: TtsVoice,
+        speed: Float,
+        pitch: Float = 1.0f,
+        enginePackage: String? = null
+    ): Result<Unit> = withContext(ioDispatcher) {
+        if (text.isBlank()) return@withContext Result.success(Unit)
+        stopRequested.set(false)
+        try {
+            speakWithSystemTts(
+                text = text,
+                localeTag = voice.locale,
+                speed = speed.coerceIn(0.5f, 3.0f),
+                pitch = pitch.coerceIn(0.7f, 1.3f),
+                enginePackage = enginePackage?.takeIf { it.isNotBlank() } ?: voice.systemEnginePackage
+            )
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            handleNativeOrGenericError(t)
+        }
+    }
+
+    /**
+     * Progressive chunking for fast neural TTS startup:
+     * first chunk targets 40..55 chars (speaks in ~1-2s), subsequent chunks up to 100 chars.
+     */
+    fun splitProgressiveChunks(text: String): List<String> {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (trimmed.length <= 65) return listOf(trimmed)
+
+        val chunks = mutableListOf<String>()
+        var remaining = trimmed
+        var isFirst = true
+        while (remaining.isNotEmpty()) {
+            val targetMax = if (isFirst) 55 else 100
+            val minSplit = if (isFirst) 30 else 50
+            if (remaining.length <= targetMax + (if (isFirst) 10 else 20)) {
+                chunks.add(remaining)
+                break
+            }
+            val window = remaining.substring(0, targetMax.coerceAtMost(remaining.length))
+            val clauseIdx = listOf("; ", ": ", " — ", " – ", ", ", " - ", ". ", "? ", "! ")
+                .map { delim -> window.lastIndexOf(delim).let { if (it >= minSplit) it + delim.length else -1 } }
+                .maxOrNull() ?: -1
+            val splitAt = if (clauseIdx >= minSplit) {
+                clauseIdx
+            } else {
+                window.lastIndexOf(' ').takeIf { it >= minSplit } ?: targetMax.coerceAtMost(remaining.length)
+            }
+            val piece = remaining.substring(0, splitAt).trim()
+            if (piece.isNotEmpty()) chunks.add(piece)
+            remaining = remaining.substring(splitAt).trim()
+            isFirst = false
+        }
+        return chunks
+    }
 
     suspend fun prewarm(voice: TtsVoice) = withContext(ioDispatcher) {
         runCatching {
@@ -402,10 +510,14 @@ class KokoroSherpaEngine @Inject constructor(
         }
     }
 
-    private suspend fun ensureSystemTtsInitialized(localeTag: String): TextToSpeech =
+    private suspend fun ensureSystemTtsInitialized(
+        localeTag: String,
+        enginePackage: String? = null
+    ): TextToSpeech =
         systemTtsMutex.withLock {
+            val normalizedPkg = enginePackage?.takeIf { it.isNotBlank() }
             val existing = systemTts
-            if (existing != null && systemTtsReady.get()) {
+            if (existing != null && systemTtsReady.get() && loadedSystemEnginePackage == normalizedPkg) {
                 val locale = Locale.forLanguageTag(localeTag)
                 runCatching { existing.language = locale }
                 return@withLock existing
@@ -413,12 +525,13 @@ class KokoroSherpaEngine @Inject constructor(
 
             if (existing != null) {
                 systemTts = null
+                loadedSystemEnginePackage = null
                 systemTtsReady.set(false)
                 runCatching { existing.shutdown() }
             }
 
             val readyDeferred = CompletableDeferred<Boolean>()
-            val instance = TextToSpeech(context) { status ->
+            val initListener = TextToSpeech.OnInitListener { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     readyDeferred.complete(true)
                 } else {
@@ -427,26 +540,40 @@ class KokoroSherpaEngine @Inject constructor(
                     )
                 }
             }
+            val instance = if (normalizedPkg != null) {
+                TextToSpeech(context, initListener, normalizedPkg)
+            } else {
+                TextToSpeech(context, initListener)
+            }
             try {
                 readyDeferred.await()
                 systemTts = instance
+                loadedSystemEnginePackage = normalizedPkg
                 systemTtsReady.set(true)
                 runCatching { instance.language = Locale.forLanguageTag(localeTag) }
                 instance
             } catch (t: Throwable) {
                 systemTts = null
+                loadedSystemEnginePackage = null
                 systemTtsReady.set(false)
                 runCatching { instance.shutdown() }
                 throw t
             }
         }
 
-    private suspend fun speakWithSystemTts(text: String, localeTag: String, speed: Float) {
-        val tts = ensureSystemTtsInitialized(localeTag)
+    private suspend fun speakWithSystemTts(
+        text: String,
+        localeTag: String,
+        speed: Float,
+        pitch: Float = 1.0f,
+        enginePackage: String? = null
+    ) {
+        val tts = ensureSystemTtsInitialized(localeTag, enginePackage)
         val utteranceId = UUID.randomUUID().toString()
         val done = CompletableDeferred<Unit>()
 
         tts.setSpeechRate(speed)
+        tts.setPitch(pitch.coerceIn(0.7f, 1.3f))
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) = Unit
 

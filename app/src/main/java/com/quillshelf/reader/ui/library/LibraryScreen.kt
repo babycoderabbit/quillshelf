@@ -503,24 +503,26 @@ private fun LibraryHeader(
     val glassColors = LocalGlassColors.current
     val appStrings = LocalAppStrings.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.MenuBook,
                 contentDescription = null,
                 tint = glassColors.primaryAccent,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(24.dp)
             )
             Text(
                 text = appStrings.libraryTitle,
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineSmall,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
                 color = glassColors.textPrimary,
@@ -531,33 +533,28 @@ private fun LibraryHeader(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val statusText = when (scanStatus) {
-                ScanStatus.Scanning -> "Indexing..."
-                is ScanStatus.Error -> "Scan error"
-                else -> if (!hasPermission) {
-                    "No access"
-                } else if (isFiltered) {
-                    "$visibleBooks of $totalLibraryBooks"
-                } else if (visibleBooks == 1) {
-                    "1 book"
-                } else {
-                    "$visibleBooks books"
-                }
+            val statusText = when {
+                scanStatus is ScanStatus.Scanning -> "Indexing..."
+                scanStatus is ScanStatus.Error -> "Scan error"
+                !hasPermission -> "No access"
+                else -> null
             }
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (scanStatus is ScanStatus.Error) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    glassColors.textSecondary
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (statusText != null) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (scanStatus is ScanStatus.Error) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        glassColors.textSecondary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             DailyGoalRingButton(
                 dailyMinutes = dailyMinutes,
                 onClick = onOpenStats
@@ -567,7 +564,7 @@ private fun LibraryHeader(
                     icon = Icons.Rounded.FolderOpen,
                     contentDescription = "Allow All Files Access",
                     onClick = onGrantFullAccess,
-                    size = 40.dp,
+                    size = 38.dp,
                     tint = glassColors.primaryAccent
                 )
             } else {
@@ -592,7 +589,7 @@ private fun LibraryHeader(
                             icon = Icons.Rounded.Refresh,
                             contentDescription = "Scanning device",
                             onClick = {},
-                            size = 40.dp,
+                            size = 38.dp,
                             tint = glassColors.primaryAccent
                         )
                     }
@@ -601,7 +598,7 @@ private fun LibraryHeader(
                         icon = Icons.Rounded.Refresh,
                         contentDescription = "Rescan Device",
                         onClick = onRescan,
-                        size = 40.dp,
+                        size = 38.dp,
                         tint = glassColors.primaryAccent
                     )
                 }
@@ -610,7 +607,7 @@ private fun LibraryHeader(
                 icon = Icons.Rounded.Menu,
                 contentDescription = "Open navigation drawer",
                 onClick = onOpenDrawer,
-                size = 40.dp,
+                size = 38.dp,
                 tint = glassColors.textPrimary
             )
         }
@@ -672,12 +669,14 @@ private fun LibrarySearchTriggerBar(
             },
         shape = CircleShape,
         tintAlpha = 0.72f,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 46.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Search,
@@ -718,16 +717,8 @@ private fun ReadingStreakCard(
         val labels = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
         labels.mapIndexed { index, label ->
             val date = weekStart.plusDays(index.toLong())
-            val recordedMinutes = minutesByEpochDay[date.toEpochDay()]
-            val completed = when {
-                recordedMinutes != null -> recordedMinutes > 0
-                date == today -> dailyReadingMinutes > 0
-                streakDays > 0 && !date.isAfter(today) -> {
-                    val daysAgo = today.toEpochDay() - date.toEpochDay()
-                    daysAgo in 0 until streakDays.toLong()
-                }
-                else -> false
-            }
+            val recordedMinutes = minutesByEpochDay[date.toEpochDay()] ?: 0
+            val completed = recordedMinutes > 0 || (date == today && dailyReadingMinutes > 0)
             label to completed
         }
     }
@@ -851,16 +842,35 @@ private fun ReadingStreakCard(
                             append("perfect week!")
                         }
                     }
-                    completedCount >= 4 -> {
+                    completedCount == 6 -> {
+                        append("Just 1 more day to finish your ")
+                        withStyle(SpanStyle(color = amberAccent, fontWeight = FontWeight.SemiBold)) {
+                            append("perfect week!")
+                        }
+                    }
+                    completedCount in 4..5 -> {
                         append("You're more than halfway through your ")
                         withStyle(SpanStyle(color = amberAccent, fontWeight = FontWeight.SemiBold)) {
                             append("perfect week!")
                         }
                     }
-                    completedCount in 1..3 -> {
-                        append("Keep going — you're building a ")
+                    completedCount in 2..3 -> {
+                        append("Nice momentum — $completedCount days read this ")
                         withStyle(SpanStyle(color = amberAccent, fontWeight = FontWeight.SemiBold)) {
-                            append("reading habit!")
+                            append("week!")
+                        }
+                    }
+                    completedCount == 1 -> {
+                        if (streakDays >= 2) {
+                            append("$streakDays-day streak going strong — keep the ")
+                            withStyle(SpanStyle(color = amberAccent, fontWeight = FontWeight.SemiBold)) {
+                                append("momentum!")
+                            }
+                        } else {
+                            append("Great start today — keep your ")
+                            withStyle(SpanStyle(color = amberAccent, fontWeight = FontWeight.SemiBold)) {
+                                append("streak alive!")
+                            }
                         }
                     }
                     else -> {

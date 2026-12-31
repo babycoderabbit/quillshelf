@@ -19,6 +19,7 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
+import androidx.media.session.MediaButtonReceiver
 import com.quillshelf.reader.MainActivity
 import com.quillshelf.reader.R
 import dagger.hilt.android.AndroidEntryPoint
@@ -123,6 +124,9 @@ class TtsPlaybackService : Service() {
         }
 
         when (intent?.action) {
+            Intent.ACTION_MEDIA_BUTTON -> {
+                MediaButtonReceiver.handleIntent(mediaSession, intent)
+            }
             ACTION_PLAY_PAUSE -> controller.togglePlayPause()
             ACTION_NEXT -> controller.next()
             ACTION_PREV -> controller.previous()

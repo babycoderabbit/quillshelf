@@ -24,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,6 +33,8 @@ class TtsPlaybackController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val engine: KokoroSherpaEngine,
     private val downloadManager: TtsModelDownloadManager,
+    private val audioCache: TtsAudioCache,
+    private val audioPlayerPool: TtsAudioPlayerPool,
     @ApplicationScope private val applicationScope: CoroutineScope
 ) {
 
@@ -48,15 +51,38 @@ class TtsPlaybackController @Inject constructor(
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
 
+    @Volatile
+    private var pausedByTransientAudioFocus = false
+    @Volatile
+    private var filterSymbolsEnabled = true
+    @Volatile
+    private var customFilterRules = ""
+
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientAudioFocus = false
+                if (_previewingVoiceId.value != null) {
+                    stopPreview()
+                } else if (_state.value.isPlaying) {
+                    pause()
+                }
+            }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 if (_previewingVoiceId.value != null) {
                     stopPreview()
                 } else if (_state.value.isPlaying) {
+                    pausedByTransientAudioFocus = true
                     pause()
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pausedByTransientAudioFocus) {
+                    pausedByTransientAudioFocus = false
+                    if (_state.value.isPaused && queue.isNotEmpty()) {
+                        resume()
+                    }
                 }
             }
         }
@@ -102,7 +128,11 @@ class TtsPlaybackController @Inject constructor(
         sentences: List<TtsSentence>,
         startIndex: Int = 0,
         voiceId: String? = null,
-        speed: Float? = null
+        speed: Float? = null,
+        pitch: Float? = null,
+        systemEnginePackage: String? = null,
+        filterSymbols: Boolean? = null,
+        customRules: String? = null
     ) {
         if (sentences.isEmpty()) {
             _state.update {
@@ -111,15 +141,21 @@ class TtsPlaybackController @Inject constructor(
             return
         }
 
+        if (filterSymbols != null) filterSymbolsEnabled = filterSymbols
+        if (customRules != null) customFilterRules = customRules
+
         cancelPlaybackLoop()
         previewJob?.cancel()
         _previewingVoiceId.value = null
+        pausedByTransientAudioFocus = false
         queue = sentences
 
         val clampedIndex = startIndex.coerceIn(0, sentences.lastIndex)
         val requestedVoiceId = voiceId ?: _state.value.voiceId
         val resolvedVoice = resolveAvailableVoice(requestedVoiceId)
         val resolvedSpeed = (speed ?: _state.value.speed).coerceIn(MIN_SPEED, MAX_SPEED)
+        val resolvedPitch = (pitch ?: _state.value.pitch).coerceIn(0.7f, 1.3f)
+        val resolvedEngine = systemEnginePackage?.takeIf { it.isNotBlank() }
 
         if (!requestAudioFocus()) {
             _state.update {
@@ -137,6 +173,8 @@ class TtsPlaybackController @Inject constructor(
                 voiceId = resolvedVoice.id,
                 voiceLabel = resolvedVoice.label,
                 speed = resolvedSpeed,
+                pitch = resolvedPitch,
+                activeEnginePackage = resolvedEngine,
                 isPlaying = true,
                 isPaused = false,
                 isSynthesizing = false,
@@ -223,11 +261,49 @@ class TtsPlaybackController @Inject constructor(
     fun setSpeed(speed: Float) {
         val clamped = speed.coerceIn(MIN_SPEED, MAX_SPEED)
         _state.update { it.copy(speed = clamped) }
-        if (_state.value.isPlaying && queue.isNotEmpty()) {
+        val activeVoice = TtsVoiceCatalog.findVoice(_state.value.voiceId)
+        if (activeVoice?.engineType == TtsEngineType.PIPER) {
+            audioPlayerPool.updateActiveParams(clamped, _state.value.pitch)
+        } else if (_state.value.isPlaying && queue.isNotEmpty()) {
             val currentIdx = _state.value.currentSentence.coerceIn(0, queue.lastIndex)
             cancelPlaybackLoop()
             launchPlaybackLoop(currentIdx)
         }
+    }
+
+    fun setPitch(pitch: Float) {
+        val clamped = pitch.coerceIn(0.7f, 1.3f)
+        _state.update { it.copy(pitch = clamped) }
+        val activeVoice = TtsVoiceCatalog.findVoice(_state.value.voiceId)
+        if (activeVoice?.engineType == TtsEngineType.PIPER) {
+            audioPlayerPool.updateActiveParams(_state.value.speed, clamped)
+        }
+    }
+
+    fun setStopAtChapterEnd(enabled: Boolean) {
+        if (enabled) {
+            sleepTimerJob?.cancel()
+            sleepTimerJob = null
+        }
+        _state.update {
+            it.copy(
+                stopAtChapterEnd = enabled,
+                sleepTimerRemainingSec = if (enabled) 0 else it.sleepTimerRemainingSec
+            )
+        }
+    }
+
+    fun setSystemEngine(packageName: String?) {
+        _state.update { it.copy(activeEnginePackage = packageName?.takeIf { p -> p.isNotBlank() }) }
+    }
+
+    fun updateFilterConfig(enabled: Boolean, customRules: String) {
+        filterSymbolsEnabled = enabled
+        customFilterRules = customRules
+    }
+
+    fun getInstalledSystemEngines(): List<InstalledTtsEngine> {
+        return engine.discoverSystemEngines()
     }
 
     fun setVoice(voiceId: String) {
@@ -360,6 +436,7 @@ class TtsPlaybackController @Inject constructor(
             )
         }
         stopServiceSafe()
+        audioCache.clearAll()
     }
 
     fun clearError() {
@@ -411,6 +488,7 @@ class TtsPlaybackController @Inject constructor(
         val previousJob = playbackJob
         previousJob?.cancel()
         engine.stopPlayback()
+        audioPlayerPool.stop()
         val currentQueue = queue
         if (currentQueue.isEmpty() || startIndex !in currentQueue.indices) return
 
@@ -419,7 +497,7 @@ class TtsPlaybackController @Inject constructor(
             playbackMutex.withLock {
                 if (!isActive) return@withLock
                 var index = startIndex
-                var prefetched: Pair<Int, Deferred<Result<GeneratedAudio>>>? = null
+                var prefetchedWav: Pair<String, Deferred<Result<File>>>? = null
                 try {
                     while (index < currentQueue.size && isActive) {
                         val sentence = currentQueue[index]
@@ -433,49 +511,98 @@ class TtsPlaybackController @Inject constructor(
                             )
                         }
 
+                        val filteredText = TtsTextFilter.filter(
+                            rawText = sentence.text,
+                            enabled = filterSymbolsEnabled,
+                            customRules = customFilterRules
+                        )
+                        if (filteredText.isBlank() || filteredText.none { it.isLetterOrDigit() }) {
+                            index++
+                            continue
+                        }
+
                         val voice = resolveAvailableVoice(_state.value.voiceId)
                         val speed = _state.value.speed
-                        val result: Result<Unit> = if (voice.engineType == TtsEngineType.PIPER) {
-                            val existingPrefetch = prefetched?.takeIf { it.first == index }?.second
-                            prefetched = null
-                            val audioResult = if (existingPrefetch != null) {
-                                _state.update { it.copy(isSynthesizing = !existingPrefetch.isCompleted) }
-                                existingPrefetch.await()
-                            } else {
-                                _state.update { it.copy(isSynthesizing = true) }
-                                engine.synthesize(sentence.text, voice, speed)
-                            }
-                            _state.update { it.copy(isSynthesizing = false) }
-                            if (!isActive) break
+                        val pitch = _state.value.pitch
+                        val enginePkg = _state.value.activeEnginePackage
+                        var failed: Throwable? = null
 
-                            val audio = audioResult.getOrNull()
-                            if (audio != null) {
-                                if (index + 1 < currentQueue.size && isActive) {
-                                    val nextSentence = currentQueue[index + 1]
-                                    prefetched = (index + 1) to async {
-                                        engine.synthesize(nextSentence.text, voice, speed)
+                        if (voice.engineType == TtsEngineType.PIPER) {
+                            val chunks = engine.splitProgressiveChunks(filteredText)
+                            for (chunkIdx in chunks.indices) {
+                                if (!isActive) break
+                                val chunkKey = "s${index}_c${chunkIdx}_${voice.id}"
+                                val chunkText = chunks[chunkIdx]
+                                val existingPrefetch = prefetchedWav?.takeIf { it.first == chunkKey }?.second
+                                prefetchedWav = null
+                                val wavResult = if (existingPrefetch != null) {
+                                    _state.update { it.copy(isSynthesizing = !existingPrefetch.isCompleted) }
+                                    existingPrefetch.await()
+                                } else {
+                                    _state.update { it.copy(isSynthesizing = true) }
+                                    engine.synthesizeToWavFile(chunkText, voice, chunkKey)
+                                }
+                                _state.update { it.copy(isSynthesizing = false) }
+                                if (!isActive) break
+
+                                val wavFile = wavResult.getOrNull()
+                                if (wavFile == null) {
+                                    failed = wavResult.exceptionOrNull()
+                                        ?: IllegalStateException("Speech synthesis failed.")
+                                    break
+                                }
+
+                                // Determine next chunk (same sentence or start of next sentence) for prefetch + gapless preload.
+                                val nextSpec: Pair<String, String>? = when {
+                                    chunkIdx + 1 < chunks.size -> {
+                                        "s${index}_c${chunkIdx + 1}_${voice.id}" to chunks[chunkIdx + 1]
+                                    }
+                                    index + 1 < currentQueue.size -> {
+                                        val nextFiltered = TtsTextFilter.filter(
+                                            currentQueue[index + 1].text,
+                                            filterSymbolsEnabled,
+                                            customFilterRules
+                                        )
+                                        val nextFirst = engine.splitProgressiveChunks(nextFiltered).firstOrNull()
+                                        if (!nextFirst.isNullOrBlank()) {
+                                            "s${index + 1}_c0_${voice.id}" to nextFirst
+                                        } else null
+                                    }
+                                    else -> null
+                                }
+
+                                if (nextSpec != null && isActive) {
+                                    val (nextKey, nextText) = nextSpec
+                                    prefetchedWav = nextKey to async {
+                                        val r = engine.synthesizeToWavFile(nextText, voice, nextKey)
+                                        r.getOrNull()?.let { nextFile ->
+                                            audioPlayerPool.preloadNext(nextKey, nextFile, _state.value.speed, _state.value.pitch)
+                                        }
+                                        r
                                     }
                                 }
-                                engine.playGeneratedAudio(audio)
-                            } else {
-                                Result.failure(
-                                    audioResult.exceptionOrNull() ?: IllegalStateException("Speech synthesis failed.")
-                                )
+
+                                val playResult = audioPlayerPool.playFile(chunkKey, wavFile, _state.value.speed, _state.value.pitch)
+                                val playErr = playResult.exceptionOrNull()
+                                if (playErr != null && playErr !is CancellationException) {
+                                    failed = playErr
+                                    break
+                                }
+                                audioCache.evictExcept(setOfNotNull(chunkKey, nextSpec?.first))
                             }
                         } else {
-                            engine.speak(
-                                text = sentence.text,
+                            val result = engine.speakDirect(
+                                text = filteredText,
                                 voice = voice,
                                 speed = speed,
-                                onSynthesizing = { synthesizing ->
-                                    _state.update { it.copy(isSynthesizing = synthesizing) }
-                                }
+                                pitch = pitch,
+                                enginePackage = enginePkg
                             )
+                            failed = result.exceptionOrNull()
                         }
 
                         if (!isActive) break
 
-                        val failed = result.exceptionOrNull()
                         if (failed != null && failed !is CancellationException) {
                             _state.update {
                                 it.copy(
@@ -488,7 +615,25 @@ class TtsPlaybackController @Inject constructor(
                             return@launch
                         }
 
-                        index++
+                        val nextIndex = index + 1
+                        if (_state.value.stopAtChapterEnd &&
+                            nextIndex < currentQueue.size &&
+                            currentQueue[nextIndex].chapterIndex != sentence.chapterIndex
+                        ) {
+                            abandonAudioFocus()
+                            _state.update {
+                                it.copy(
+                                    isPlaying = false,
+                                    isPaused = true,
+                                    isSynthesizing = false,
+                                    stopAtChapterEnd = false,
+                                    currentSentence = nextIndex
+                                )
+                            }
+                            return@launch
+                        }
+
+                        index = nextIndex
                     }
 
                     if (isActive && index >= currentQueue.size) {
@@ -505,7 +650,7 @@ class TtsPlaybackController @Inject constructor(
                 } catch (_: CancellationException) {
                     // Cooperative pause/stop/skip
                 } finally {
-                    prefetched?.second?.cancel()
+                    prefetchedWav?.second?.cancel()
                     _state.update { it.copy(isSynthesizing = false) }
                 }
             }
@@ -514,6 +659,7 @@ class TtsPlaybackController @Inject constructor(
 
     private fun cancelPlaybackLoop() {
         playbackJob?.cancel()
+        audioPlayerPool.stop()
         engine.stopPlayback()
     }
 

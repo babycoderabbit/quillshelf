@@ -296,12 +296,12 @@ fun FloatingMultiSelectBar(
                         dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(-maxUp, maxDown)
                     }
                 },
-            shape = RoundedCornerShape(24.dp),
-            tintAlpha = 0.90f,
+            shape = RoundedCornerShape(20.dp),
+            tintAlpha = 0.94f,
             blurRadius = 24.dp,
-            shadowElevation = 16.dp,
+            shadowElevation = 10.dp,
             useFrostedGlass = true,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -310,38 +310,38 @@ fun FloatingMultiSelectBar(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DragIndicator,
                         contentDescription = "Drag floating toolbar",
                         tint = glassColors.textSecondary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     LiquidGlassCircleButton(
                         icon = Icons.Rounded.Close,
                         contentDescription = "Exit selection mode",
                         onClick = onClearSelection,
-                        size = 44.dp,
+                        size = 38.dp,
                         tint = glassColors.textPrimary
                     )
                     Text(
                         text = "$selectedCount selected",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = glassColors.textPrimary
                     )
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LiquidGlassCircleButton(
                         icon = Icons.Rounded.LibraryBooks,
                         contentDescription = "Collections",
                         onClick = onOpenCollections,
-                        size = 44.dp,
+                        size = 38.dp,
                         tint = glassColors.primaryAccent
                     )
 
@@ -349,7 +349,7 @@ fun FloatingMultiSelectBar(
                         icon = Icons.Rounded.Share,
                         contentDescription = "Share selected books",
                         onClick = onShareSelected,
-                        size = 44.dp,
+                        size = 38.dp,
                         tint = glassColors.primaryAccent
                     )
 

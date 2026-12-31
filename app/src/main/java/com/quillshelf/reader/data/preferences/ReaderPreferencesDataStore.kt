@@ -102,9 +102,15 @@ class ReaderPreferencesDataStore @Inject constructor(
                 ?.takeIf { it.isNotBlank() && !it.startsWith("kokoro", ignoreCase = true) }
                 ?: "piper_en_us_amy",
             ttsSpeed = (prefs[KEY_TTS_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
+            ttsPitch = (prefs[KEY_TTS_PITCH] ?: 1.0f).coerceIn(0.7f, 1.3f),
             ttsSleepTimerMinutes = (prefs[KEY_TTS_SLEEP_TIMER_MINUTES] ?: 0).coerceAtLeast(0),
             ttsAutoTurnPages = prefs[KEY_TTS_AUTO_TURN_PAGES] ?: true,
-            ttsHighlightSentence = prefs[KEY_TTS_HIGHLIGHT_SENTENCE] ?: true
+            ttsHighlightSentence = prefs[KEY_TTS_HIGHLIGHT_SENTENCE] ?: true,
+            ttsSystemEnginePackage = prefs[KEY_TTS_SYSTEM_ENGINE_PACKAGE] ?: "",
+            ttsFilterSymbolsEnabled = prefs[KEY_TTS_FILTER_SYMBOLS_ENABLED] ?: true,
+            ttsCustomFilterRules = prefs[KEY_TTS_CUSTOM_FILTER_RULES] ?: "",
+            ttsHighlightColorHex = prefs[KEY_TTS_HIGHLIGHT_COLOR_HEX] ?: 0L,
+            ttsLanguageVoiceMap = prefs[KEY_TTS_LANGUAGE_VOICE_MAP] ?: ""
         )
     }
 
@@ -359,6 +365,42 @@ class ReaderPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun setTtsPitch(pitch: Float) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_PITCH] = pitch.coerceIn(0.7f, 1.3f)
+        }
+    }
+
+    suspend fun setTtsSystemEnginePackage(packageName: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_SYSTEM_ENGINE_PACKAGE] = packageName.trim()
+        }
+    }
+
+    suspend fun setTtsFilterSymbolsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_FILTER_SYMBOLS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setTtsCustomFilterRules(rules: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_CUSTOM_FILTER_RULES] = rules
+        }
+    }
+
+    suspend fun setTtsHighlightColorHex(colorHex: Long) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_HIGHLIGHT_COLOR_HEX] = colorHex
+        }
+    }
+
+    suspend fun setTtsLanguageVoiceMap(mapping: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_LANGUAGE_VOICE_MAP] = mapping
+        }
+    }
+
     suspend fun recordReadingSession(
         durationSeconds: Long,
         todayEpochDay: Long = LocalDate.now().toEpochDay(),
@@ -446,9 +488,15 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEY_INTERFACE_LANGUAGE = stringPreferencesKey("interface_language")
         val KEY_TTS_VOICE_ID = stringPreferencesKey("tts_voice_id")
         val KEY_TTS_SPEED = floatPreferencesKey("tts_speed")
+        val KEY_TTS_PITCH = floatPreferencesKey("tts_pitch")
         val KEY_TTS_SLEEP_TIMER_MINUTES = intPreferencesKey("tts_sleep_timer_minutes")
         val KEY_TTS_AUTO_TURN_PAGES = booleanPreferencesKey("tts_auto_turn_pages")
         val KEY_TTS_HIGHLIGHT_SENTENCE = booleanPreferencesKey("tts_highlight_sentence")
+        val KEY_TTS_SYSTEM_ENGINE_PACKAGE = stringPreferencesKey("tts_system_engine_package")
+        val KEY_TTS_FILTER_SYMBOLS_ENABLED = booleanPreferencesKey("tts_filter_symbols_enabled")
+        val KEY_TTS_CUSTOM_FILTER_RULES = stringPreferencesKey("tts_custom_filter_rules")
+        val KEY_TTS_HIGHLIGHT_COLOR_HEX = longPreferencesKey("tts_highlight_color_hex")
+        val KEY_TTS_LANGUAGE_VOICE_MAP = stringPreferencesKey("tts_language_voice_map")
         val KEY_STREAK_DAYS = intPreferencesKey("stats_streak_days")
         val KEY_LAST_READ_EPOCH_DAY = longPreferencesKey("stats_last_read_epoch_day")
         val KEY_WEEK_KEY = stringPreferencesKey("stats_week_key")

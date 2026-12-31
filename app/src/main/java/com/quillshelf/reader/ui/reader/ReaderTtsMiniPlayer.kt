@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,17 +114,23 @@ fun ReaderTtsMiniPlayer(
     speed: Float = 1.0f,
     voiceLabel: String = "",
     sleepTimerRemainingSec: Int = 0,
+    stopAtChapterEnd: Boolean = false,
     onSleepTimerClick: (() -> Unit)? = null,
     onSelectSleepTimerMinutes: ((Int) -> Unit)? = null,
+    onToggleStopAtChapterEnd: ((Boolean) -> Unit)? = null,
     onOpenVoiceManager: (() -> Unit)? = null
 ) {
     val isDarkPage = pageColors.background.luminance() < 0.5f
-    val pillBg = if (isDarkPage) Color(0xFF1A1C20) else Color(0xFFF3F4F8)
-    val pillBorder = pageColors.secondaryText.copy(alpha = 0.24f)
-    val playCircleBg = if (isDarkPage) Color(0xFFF3F4F6) else Color(0xFF13294B)
-    val playCircleFg = if (isDarkPage) Color(0xFF111317) else Color.White
-    val speedChipBg = if (isDarkPage) Color(0xFF252830) else Color.White
-    val speedChipBorder = pageColors.secondaryText.copy(alpha = 0.28f)
+    val pillBg = if (isDarkPage) {
+        lerp(pageColors.background, Color(0xFF26231E), 0.85f)
+    } else {
+        lerp(pageColors.background, Color.White, 0.78f)
+    }
+    val pillBorder = pageColors.secondaryText.copy(alpha = if (isDarkPage) 0.28f else 0.20f)
+    val playCircleBg = pageColors.accent
+    val playCircleFg = if (pageColors.accent.luminance() > 0.5f) Color(0xFF1E1B16) else Color.White
+    val speedChipBg = if (isDarkPage) Color.White.copy(alpha = 0.08f) else pageColors.background
+    val speedChipBorder = pageColors.secondaryText.copy(alpha = 0.24f)
 
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var settingsMenuExpanded by remember { mutableStateOf(false) }
@@ -332,15 +339,17 @@ fun ReaderTtsMiniPlayer(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
-                                    contentDescription = if (sleepTimerRemainingSec > 0) {
+                                    contentDescription = if (stopAtChapterEnd) {
+                                        "Audio settings (stop at chapter end)"
+                                    } else if (sleepTimerRemainingSec > 0) {
                                         "Audio settings (sleep timer ${formatSleepTimerRemaining(sleepTimerRemainingSec)})"
                                     } else {
                                         "Audio settings and sleep timer"
                                     },
-                                    tint = if (sleepTimerRemainingSec > 0) pageColors.accent else pageColors.text,
+                                    tint = if (sleepTimerRemainingSec > 0 || stopAtChapterEnd) pageColors.accent else pageColors.text,
                                     modifier = Modifier.size(20.dp)
                                 )
-                                if (sleepTimerRemainingSec > 0) {
+                                if (sleepTimerRemainingSec > 0 || stopAtChapterEnd) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
@@ -399,12 +408,40 @@ fun ReaderTtsMiniPlayer(
                                         text = {
                                             Text(
                                                 text = if (mins == 0) "Off" else "$mins minutes",
-                                                color = pageColors.text
+                                                color = if (mins == 0 && !stopAtChapterEnd && sleepTimerRemainingSec == 0) pageColors.accent else pageColors.text
                                             )
                                         },
                                         onClick = {
                                             settingsMenuExpanded = false
+                                            onToggleStopAtChapterEnd?.invoke(false)
                                             onSelectSleepTimerMinutes(mins)
+                                        }
+                                    )
+                                }
+                                if (onToggleStopAtChapterEnd != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "End of chapter",
+                                                color = if (stopAtChapterEnd) pageColors.accent else pageColors.text,
+                                                fontWeight = if (stopAtChapterEnd) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                        },
+                                        trailingIcon = if (stopAtChapterEnd) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = pageColors.accent,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            settingsMenuExpanded = false
+                                            onToggleStopAtChapterEnd(!stopAtChapterEnd)
                                         }
                                     )
                                 }
@@ -469,10 +506,10 @@ fun VoiceDownloadPromptDialog(
     downloadProgress: Float = 0f,
     statusMessage: String? = null,
     errorMessage: String? = null,
-    surfaceColor: Color = Color(0xFFF3F4F8),
-    textColor: Color = Color(0xFF111317),
-    secondaryTextColor: Color = Color(0xFF4B5563),
-    accentColor: Color = Color(0xFF13294B)
+    surfaceColor: Color = Color(0xFFF7F5EF),
+    textColor: Color = Color(0xFF1E1B16),
+    secondaryTextColor: Color = Color(0xFF6B645A),
+    accentColor: Color = Color(0xFF6B4F2A)
 ) {
     val isDarkSurface = surfaceColor.luminance() < 0.5f
     val borderColor = secondaryTextColor.copy(alpha = 0.22f)

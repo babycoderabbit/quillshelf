@@ -5,6 +5,12 @@ enum class TtsEngineType {
     SYSTEM
 }
 
+data class InstalledTtsEngine(
+    val packageName: String,
+    val label: String,
+    val isDefault: Boolean = false
+)
+
 data class TtsVoice(
     val id: String,
     val packId: String,
@@ -15,6 +21,7 @@ data class TtsVoice(
     val gender: String,
     val engineType: TtsEngineType,
     val speakerId: Int = 0,
+    val systemEnginePackage: String? = null,
     val previewText: String = "Welcome to Quillshelf. Enjoy your audiobook offline."
 )
 
@@ -52,7 +59,8 @@ data class TtsSentence(
     val blockIndex: Int,
     val startCharInBlock: Int,
     val endCharInBlock: Int,
-    val pdfPageIndex: Int? = null
+    val pdfPageIndex: Int? = null,
+    val chapterIndex: Int = 0
 )
 
 data class TtsPlaybackState(
@@ -62,12 +70,15 @@ data class TtsPlaybackState(
     val voiceId: String = TtsVoiceCatalog.DEFAULT_VOICE_ID,
     val voiceLabel: String = "Amy (US)",
     val speed: Float = 1.0f,
+    val pitch: Float = 1.0f,
     val isPlaying: Boolean = false,
     val isPaused: Boolean = false,
     val isSynthesizing: Boolean = false,
     val currentSentence: Int = 0,
     val totalSentences: Int = 0,
     val sleepTimerRemainingSec: Int = 0,
+    val stopAtChapterEnd: Boolean = false,
+    val activeEnginePackage: String? = null,
     val isVisible: Boolean = false,
     val errorMessage: String? = null
 )

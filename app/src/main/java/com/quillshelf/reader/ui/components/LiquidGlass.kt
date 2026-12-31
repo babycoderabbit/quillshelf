@@ -257,7 +257,9 @@ fun LiquidGlassSearchBar(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 46.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

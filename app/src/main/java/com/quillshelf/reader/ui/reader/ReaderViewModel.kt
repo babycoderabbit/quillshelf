@@ -1479,7 +1479,8 @@ class ReaderViewModel @Inject constructor(
         }
 
         for (bIdx in clampedStartBlock..blocks.lastIndex) {
-            val block = blocks[bIdx].block
+            val flatBlock = blocks[bIdx]
+            val block = flatBlock.block
             val text = block.text
             if (text.isBlank()) continue
             val blockSentences = TtsSentenceTokenizer.tokenize(
@@ -1487,30 +1488,16 @@ class ReaderViewModel @Inject constructor(
                 blockIndex = bIdx,
                 startSentenceIndex = sentences.size,
                 pdfPageIndex = block.pdfPageIndex
-            ).toMutableList()
+            ).map { it.copy(chapterIndex = flatBlock.chapterIndex) }
             if (!matchedTarget && bIdx >= clampedStartBlock && blockSentences.isNotEmpty()) {
+                // Anchor to the FULL sentence containing startCharOffset so leading words are never clipped.
                 val offsetMatch = if (startCharOffset > 0 && bIdx == clampedStartBlock) {
-                    blockSentences.indexOfFirst { it.endCharInBlock > startCharOffset }.takeIf { it >= 0 } ?: 0
+                    blockSentences.indexOfFirst { startCharOffset in it.startCharInBlock..it.endCharInBlock }
+                        .takeIf { it >= 0 }
+                        ?: blockSentences.indexOfFirst { it.endCharInBlock > startCharOffset }.takeIf { it >= 0 }
+                        ?: 0
                 } else {
                     0
-                }
-                if (startCharOffset > 0 && bIdx == clampedStartBlock) {
-                    val target = blockSentences[offsetMatch]
-                    if (startCharOffset > target.startCharInBlock && startCharOffset < target.endCharInBlock) {
-                        var wordStart = startCharOffset.coerceIn(target.startCharInBlock, text.length)
-                        while (wordStart > target.startCharInBlock && !text[wordStart - 1].isWhitespace()) {
-                            wordStart--
-                        }
-                        val slicedText = text.substring(wordStart, target.endCharInBlock.coerceAtMost(text.length))
-                            .replace(Regex("""\s+"""), " ")
-                            .trim()
-                        if (slicedText.any { it.isLetterOrDigit() }) {
-                            blockSentences[offsetMatch] = target.copy(
-                                text = slicedText,
-                                startCharInBlock = wordStart
-                            )
-                        }
-                    }
                 }
                 targetSentenceIdx = sentences.size + offsetMatch
                 matchedTarget = true
@@ -1532,7 +1519,11 @@ class ReaderViewModel @Inject constructor(
             sentences = sentences,
             startIndex = targetSentenceIdx.coerceIn(0, sentences.lastIndex),
             voiceId = state.settings.ttsVoiceId,
-            speed = state.settings.ttsSpeed
+            speed = state.settings.ttsSpeed,
+            pitch = state.settings.ttsPitch,
+            systemEnginePackage = state.settings.ttsSystemEnginePackage.ifBlank { null },
+            filterSymbols = state.settings.ttsFilterSymbolsEnabled,
+            customRules = state.settings.ttsCustomFilterRules
         )
     }
 
@@ -1623,8 +1614,16 @@ class ReaderViewModel @Inject constructor(
             sentences = fallbackSentences,
             startIndex = 0,
             voiceId = state.settings.ttsVoiceId,
-            speed = state.settings.ttsSpeed
+            speed = state.settings.ttsSpeed,
+            pitch = state.settings.ttsPitch,
+            systemEnginePackage = state.settings.ttsSystemEnginePackage.ifBlank { null },
+            filterSymbols = state.settings.ttsFilterSymbolsEnabled,
+            customRules = state.settings.ttsCustomFilterRules
         )
+    }
+
+    fun setTtsStopAtChapterEnd(enabled: Boolean) {
+        ttsPlaybackController.setStopAtChapterEnd(enabled)
     }
 
     fun toggleTtsPlayPause() {

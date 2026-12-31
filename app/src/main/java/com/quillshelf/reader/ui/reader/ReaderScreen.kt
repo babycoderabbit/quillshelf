@@ -2978,7 +2978,9 @@ fun ReaderScreen(
                 speed = ttsState.speed,
                 voiceLabel = ttsState.voiceLabel,
                 sleepTimerRemainingSec = ttsState.sleepTimerRemainingSec,
+                stopAtChapterEnd = ttsState.stopAtChapterEnd,
                 onSelectSleepTimerMinutes = viewModel::setTtsSleepTimer,
+                onToggleStopAtChapterEnd = viewModel::setTtsStopAtChapterEnd,
                 onOpenVoiceManager = onOpenTtsVoices
             )
         }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -104,26 +105,28 @@ class BookActionsController(
     fun SelectionTopBar() {
         val glassColors = LocalGlassColors.current
         LiquidGlassPanel(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            tintAlpha = 0.74f,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp),
+            shape = RoundedCornerShape(16.dp),
+            tintAlpha = 0.88f,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 LiquidGlassCircleButton(
                     icon = Icons.Rounded.Close,
                     contentDescription = "Exit selection mode",
                     onClick = actionsViewModel::clearSelection,
-                    size = 44.dp,
+                    size = 36.dp,
                     tint = glassColors.textPrimary
                 )
                 Text(
                     text = "${selectedBookIds.size} selected",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = glassColors.textPrimary
                 )
@@ -143,16 +146,16 @@ class BookActionsController(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding()
-                    .padding(bottom = 104.dp, start = 24.dp, end = 24.dp)
+                    .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
                     .zIndex(8f),
                 contentAlignment = Alignment.BottomCenter
             ) {
                 LiquidGlassPanel(
-                    modifier = Modifier.widthIn(max = 320.dp),
+                    modifier = Modifier.widthIn(max = 360.dp),
                     shape = RoundedCornerShape(999.dp),
-                    tintAlpha = 0.90f,
+                    tintAlpha = 0.94f,
                     useFrostedGlass = true,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     BookActionRow(
                         book = singleBook,
