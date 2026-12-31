@@ -96,14 +96,16 @@ import com.quillshelf.reader.ui.reader.OpenDocumentEntry
 import com.quillshelf.reader.ui.reader.OpenDocumentsManager
 import com.quillshelf.reader.ui.reader.ReaderScreen
 import com.quillshelf.reader.ui.settings.DictionaryScreen
-import com.quillshelf.reader.ui.settings.KOKORO_PACK_ID
-import com.quillshelf.reader.ui.settings.PIPER_UK_ALBA_ID
+import com.quillshelf.reader.ui.settings.PIPER_GB_ALAN_ID
+import com.quillshelf.reader.ui.settings.PIPER_GB_ALBA_ID
+import com.quillshelf.reader.ui.settings.PIPER_GB_CORI_ID
+import com.quillshelf.reader.ui.settings.PIPER_US_AMY_ID
 import com.quillshelf.reader.ui.settings.PIPER_US_LESSAC_ID
+import com.quillshelf.reader.ui.settings.PIPER_US_RYAN_ID
 import com.quillshelf.reader.ui.settings.SettingsScreen
 import com.quillshelf.reader.ui.settings.TtsVoiceManagerScreen
 import com.quillshelf.reader.ui.settings.TtsVoiceManagerUiState
 import com.quillshelf.reader.ui.settings.VoiceDownloadState
-import com.quillshelf.reader.ui.settings.defaultKokoroPack
 import com.quillshelf.reader.ui.settings.defaultPiperVoices
 import com.quillshelf.reader.ui.stats.StatsScreen
 import com.quillshelf.reader.ui.theme.LocalExtraBottomBarPadding
@@ -329,10 +331,17 @@ class QuillshelfNavHostViewModel @Inject constructor(
         ttsPlaybackController.setSpeed(speed)
     }
 
+    fun prewarmTtsVoice(voiceId: String) {
+        ttsPlaybackController.prewarmVoice(voiceId)
+    }
+
     private fun mapUiPackIdToCatalog(uiPackId: String): String = when (uiPackId) {
-        KOKORO_PACK_ID -> TtsVoiceCatalog.KOKORO_PACK_ID
+        PIPER_US_AMY_ID -> TtsVoiceCatalog.PIPER_US_AMY_PACK_ID
         PIPER_US_LESSAC_ID -> TtsVoiceCatalog.PIPER_US_LESSAC_PACK_ID
-        PIPER_UK_ALBA_ID -> TtsVoiceCatalog.PIPER_GB_ALBA_PACK_ID
+        PIPER_GB_CORI_ID -> TtsVoiceCatalog.PIPER_GB_CORI_PACK_ID
+        PIPER_GB_ALBA_ID -> TtsVoiceCatalog.PIPER_GB_ALBA_PACK_ID
+        PIPER_US_RYAN_ID -> TtsVoiceCatalog.PIPER_US_RYAN_PACK_ID
+        PIPER_GB_ALAN_ID -> TtsVoiceCatalog.PIPER_GB_ALAN_PACK_ID
         else -> uiPackId
     }
 }
@@ -733,14 +742,17 @@ fun QuillshelfNavHost(
                 }
 
                 composable("tts_voices") {
-                    val kokoroDl = ttsDownloads[TtsVoiceCatalog.KOKORO_PACK_ID]
-                    val lessacDl = ttsDownloads[TtsVoiceCatalog.PIPER_US_LESSAC_PACK_ID]
-                    val albaDl = ttsDownloads[TtsVoiceCatalog.PIPER_GB_ALBA_PACK_ID]
-                    val kokoroItem = defaultKokoroPack().withDownloadState(kokoroDl)
+                    LaunchedEffect(readerSettings.ttsVoiceId) {
+                        navHostViewModel.prewarmTtsVoice(readerSettings.ttsVoiceId)
+                    }
                     val piperItems = defaultPiperVoices().map { item ->
                         val dl = when (item.id) {
-                            PIPER_US_LESSAC_ID -> lessacDl
-                            PIPER_UK_ALBA_ID -> albaDl
+                            PIPER_US_AMY_ID -> ttsDownloads[TtsVoiceCatalog.PIPER_US_AMY_PACK_ID]
+                            PIPER_US_LESSAC_ID -> ttsDownloads[TtsVoiceCatalog.PIPER_US_LESSAC_PACK_ID]
+                            PIPER_GB_CORI_ID -> ttsDownloads[TtsVoiceCatalog.PIPER_GB_CORI_PACK_ID]
+                            PIPER_GB_ALBA_ID -> ttsDownloads[TtsVoiceCatalog.PIPER_GB_ALBA_PACK_ID]
+                            PIPER_US_RYAN_ID -> ttsDownloads[TtsVoiceCatalog.PIPER_US_RYAN_PACK_ID]
+                            PIPER_GB_ALAN_ID -> ttsDownloads[TtsVoiceCatalog.PIPER_GB_ALAN_PACK_ID]
                             else -> null
                         }
                         item.withDownloadState(dl)
@@ -762,7 +774,6 @@ fun QuillshelfNavHost(
                             speechSpeed = readerSettings.ttsSpeed,
                             isPreviewing = ttsPreviewingVoiceId != null,
                             previewingVoiceId = ttsPreviewingVoiceId,
-                            kokoroPack = kokoroItem,
                             piperVoices = piperItems,
                             storageUsedLabel = storageUsedLabel,
                             playbackError = ttsState.errorMessage

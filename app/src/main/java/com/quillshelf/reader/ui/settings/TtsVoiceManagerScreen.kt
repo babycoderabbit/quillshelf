@@ -103,56 +103,66 @@ data class TtsVoiceManagerUiState(
     val speechSpeed: Float = 1.0f,
     val isPreviewing: Boolean = false,
     val previewingVoiceId: String? = null,
-    val kokoroPack: TtsVoicePackItem = defaultKokoroPack(),
-    val kokoroVoices: List<TtsVoiceOption> = defaultKokoroVoices(),
     val piperVoices: List<TtsVoicePackItem> = defaultPiperVoices(),
     val systemVoices: List<TtsVoiceOption> = defaultSystemVoices(),
     val storageUsedLabel: String? = null,
     val playbackError: String? = null
 )
 
-const val DEFAULT_TTS_VOICE_ID = "kokoro_af_bella"
-const val KOKORO_PACK_ID = "kokoro_82m"
+const val DEFAULT_TTS_VOICE_ID = "piper_en_us_amy"
+const val PIPER_US_AMY_ID = "piper_en_us_amy"
 const val PIPER_US_LESSAC_ID = "piper_en_us_lessac"
-const val PIPER_UK_ALBA_ID = "piper_en_gb_alba"
-
-fun defaultKokoroPack(): TtsVoicePackItem = TtsVoicePackItem(
-    id = KOKORO_PACK_ID,
-    title = "Kokoro-82M Studio Pack",
-    subtitle = "11 expressive US & UK audiobook voices",
-    sizeLabel = "~103 MB download · ~180 MB installed",
-    downloadState = VoiceDownloadState.NOT_DOWNLOADED,
-    progress = 0f
-)
-
-fun defaultKokoroVoices(): List<TtsVoiceOption> = listOf(
-    TtsVoiceOption("kokoro_af", "Default", "US", "Female"),
-    TtsVoiceOption("kokoro_af_bella", "Bella", "US", "Female"),
-    TtsVoiceOption("kokoro_af_nicole", "Nicole", "US", "Female"),
-    TtsVoiceOption("kokoro_af_sarah", "Sarah", "US", "Female"),
-    TtsVoiceOption("kokoro_af_sky", "Sky", "US", "Female"),
-    TtsVoiceOption("kokoro_am_adam", "Adam", "US", "Male"),
-    TtsVoiceOption("kokoro_am_michael", "Michael", "US", "Male"),
-    TtsVoiceOption("kokoro_bf_emma", "Emma", "UK", "Female"),
-    TtsVoiceOption("kokoro_bf_isabella", "Isabella", "UK", "Female"),
-    TtsVoiceOption("kokoro_bm_george", "George", "UK", "Male"),
-    TtsVoiceOption("kokoro_bm_lewis", "Lewis", "UK", "Male")
-)
+const val PIPER_GB_CORI_ID = "piper_en_gb_cori"
+const val PIPER_GB_ALBA_ID = "piper_en_gb_alba"
+const val PIPER_US_RYAN_ID = "piper_en_us_ryan"
+const val PIPER_GB_ALAN_ID = "piper_en_gb_alan"
 
 fun defaultPiperVoices(): List<TtsVoicePackItem> = listOf(
     TtsVoicePackItem(
-        id = PIPER_US_LESSAC_ID,
-        title = "English (US) · Lessac",
-        subtitle = "Fast, crisp offline neural voice",
-        sizeLabel = "~20 MB",
+        id = PIPER_US_AMY_ID,
+        title = "English (US) · Amy (Female)",
+        subtitle = "Warm, natural American voice · Recommended",
+        sizeLabel = "~64 MB",
         downloadState = VoiceDownloadState.NOT_DOWNLOADED,
         progress = 0f
     ),
     TtsVoicePackItem(
-        id = PIPER_UK_ALBA_ID,
-        title = "English (UK) · Alba",
-        subtitle = "Natural British offline neural voice",
-        sizeLabel = "~20 MB",
+        id = PIPER_US_LESSAC_ID,
+        title = "English (US) · Lessac (Female)",
+        subtitle = "Crisp, clear American audiobook narrator",
+        sizeLabel = "~64 MB",
+        downloadState = VoiceDownloadState.NOT_DOWNLOADED,
+        progress = 0f
+    ),
+    TtsVoicePackItem(
+        id = PIPER_GB_CORI_ID,
+        title = "English (UK) · Cori (Female)",
+        subtitle = "Expressive British female neural voice",
+        sizeLabel = "~64 MB",
+        downloadState = VoiceDownloadState.NOT_DOWNLOADED,
+        progress = 0f
+    ),
+    TtsVoicePackItem(
+        id = PIPER_GB_ALBA_ID,
+        title = "English (UK) · Alba (Female)",
+        subtitle = "Clear British/Scottish female neural voice",
+        sizeLabel = "~64 MB",
+        downloadState = VoiceDownloadState.NOT_DOWNLOADED,
+        progress = 0f
+    ),
+    TtsVoicePackItem(
+        id = PIPER_US_RYAN_ID,
+        title = "English (US) · Ryan (Male)",
+        subtitle = "Smooth American male neural voice",
+        sizeLabel = "~64 MB",
+        downloadState = VoiceDownloadState.NOT_DOWNLOADED,
+        progress = 0f
+    ),
+    TtsVoicePackItem(
+        id = PIPER_GB_ALAN_ID,
+        title = "English (UK) · Alan (Male)",
+        subtitle = "Natural British male neural voice",
+        sizeLabel = "~64 MB",
         downloadState = VoiceDownloadState.NOT_DOWNLOADED,
         progress = 0f
     )
@@ -296,20 +306,7 @@ fun TtsVoiceManagerScreen(
                     )
                 }
 
-                // Studio Audiobook Voices (Kokoro-82M)
-                item {
-                    KokoroStudioVoicesCard(
-                        pack = uiState.kokoroPack,
-                        voices = uiState.kokoroVoices,
-                        selectedVoiceId = uiState.selectedVoiceId,
-                        onSelectVoice = onSelectVoice,
-                        onDownload = { onDownloadPack(uiState.kokoroPack.id) },
-                        onCancel = { onCancelDownload(uiState.kokoroPack.id) },
-                        onDelete = { onDeletePack(uiState.kokoroPack.id) }
-                    )
-                }
-
-                // Fast Offline Neural Voices (Piper)
+                // Offline Neural Voices (Piper)
                 item {
                     PiperNeuralVoicesCard(
                         voices = uiState.piperVoices,
@@ -459,95 +456,6 @@ private fun ActiveVoiceCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun KokoroStudioVoicesCard(
-    pack: TtsVoicePackItem,
-    voices: List<TtsVoiceOption>,
-    selectedVoiceId: String,
-    onSelectVoice: (String) -> Unit,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val glassColors = LocalGlassColors.current
-    val isPackDownloaded = pack.downloadState == VoiceDownloadState.DOWNLOADED
-
-    LiquidGlassPanel(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        contentPadding = PaddingValues(18.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(
-                        text = "Studio Audiobook Voices",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = glassColors.textPrimary,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    Text(
-                        text = "Kokoro-82M · ${pack.sizeLabel} · ${voices.size} US/UK voices",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = glassColors.textSecondary
-                    )
-                }
-                VoicePackStatusPill(state = pack.downloadState)
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                voices.forEach { voice ->
-                    val isSelected = selectedVoiceId == voice.id
-                    VoiceChip(
-                        label = voice.label,
-                        localeTag = voice.localeLabel,
-                        isSelected = isSelected,
-                        enabled = true,
-                        onClick = { onSelectVoice(voice.id) }
-                    )
-                }
-            }
-
-            if (pack.downloadState == VoiceDownloadState.ERROR && !pack.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = pack.errorMessage,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
-            HorizontalDivider(color = glassColors.textSecondary.copy(alpha = 0.12f))
-
-            PackActionBar(
-                downloadState = pack.downloadState,
-                progress = pack.progress,
-                sizeLabel = pack.sizeLabel,
-                downloadLabel = "Download Kokoro-82M (${pack.sizeLabel})",
-                onDownload = onDownload,
-                onCancel = onCancel,
-                onDelete = onDelete
-            )
-            if (!isPackDownloaded && pack.downloadState == VoiceDownloadState.NOT_DOWNLOADED) {
-                Text(
-                    text = "Select any chip to set your preferred narrator. Download the pack once for offline studio audio.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = glassColors.textSecondary
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun PiperNeuralVoicesCard(
     voices: List<TtsVoicePackItem>,
@@ -574,7 +482,7 @@ private fun PiperNeuralVoicesCard(
                     modifier = Modifier.semantics { heading() }
                 )
                 Text(
-                    text = "Piper · Lightweight & responsive (~20 MB each)",
+                    text = "Piper · Uncompressed clean neural audio (~64 MB each)",
                     style = MaterialTheme.typography.labelSmall,
                     color = glassColors.textSecondary
                 )
@@ -953,27 +861,16 @@ private fun PackActionBar(
 }
 
 private fun resolveActiveVoiceLabel(uiState: TtsVoiceManagerUiState): String {
-    uiState.kokoroVoices.firstOrNull { it.id == uiState.selectedVoiceId }?.let {
-        return "${it.label} (${it.localeLabel})"
-    }
     uiState.piperVoices.firstOrNull { it.id == uiState.selectedVoiceId }?.let {
         return it.title
     }
     uiState.systemVoices.firstOrNull { it.id == uiState.selectedVoiceId }?.let {
         return it.label
     }
-    return "Bella (US)"
+    return "Amy (US)"
 }
 
 private fun resolveActiveVoiceEngineLabel(uiState: TtsVoiceManagerUiState): String {
-    if (uiState.kokoroVoices.any { it.id == uiState.selectedVoiceId }) {
-        val status = if (uiState.kokoroPack.downloadState == VoiceDownloadState.DOWNLOADED) {
-            "Ready offline"
-        } else {
-            "Download required"
-        }
-        return "Kokoro-82M Studio · $status"
-    }
     uiState.piperVoices.firstOrNull { it.id == uiState.selectedVoiceId }?.let { pack ->
         val status = if (pack.downloadState == VoiceDownloadState.DOWNLOADED) {
             "Ready offline"

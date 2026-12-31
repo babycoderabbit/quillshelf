@@ -246,8 +246,13 @@ class ReaderViewModel @Inject constructor(
 
     private fun observeSettings() {
         viewModelScope.launch {
+            var lastPrewarmedVoiceId: String? = null
             readerPreferencesDataStore.settings.collect { settings ->
                 _uiState.update { it.copy(settings = settings) }
+                if (settings.ttsVoiceId != lastPrewarmedVoiceId) {
+                    lastPrewarmedVoiceId = settings.ttsVoiceId
+                    ttsPlaybackController.prewarmVoice(settings.ttsVoiceId)
+                }
             }
         }
     }
@@ -1430,7 +1435,8 @@ class ReaderViewModel @Inject constructor(
     fun startTtsFromCurrentPosition(
         startBlockIndex: Int = 0,
         startCharOffset: Int = 0,
-        pdfPageIndex: Int? = null
+        pdfPageIndex: Int? = null,
+        exactBlockProvided: Boolean = false
     ) {
         val state = _uiState.value
         val blocks = state.flattenedBlocks
@@ -1445,7 +1451,7 @@ class ReaderViewModel @Inject constructor(
         var targetSentenceIdx = 0
         var matchedTarget = false
 
-        val clampedStartBlock = if (pdfPageIndex != null) {
+        val clampedStartBlock = if (!exactBlockProvided && pdfPageIndex != null) {
             blocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= pdfPageIndex }
                 .takeIf { it >= 0 }
                 ?: startBlockIndex.coerceIn(0, blocks.lastIndex)
@@ -1462,12 +1468,30 @@ class ReaderViewModel @Inject constructor(
                 blockIndex = bIdx,
                 startSentenceIndex = sentences.size,
                 pdfPageIndex = block.pdfPageIndex
-            )
+            ).toMutableList()
             if (!matchedTarget && bIdx >= clampedStartBlock && blockSentences.isNotEmpty()) {
                 val offsetMatch = if (startCharOffset > 0 && bIdx == clampedStartBlock) {
                     blockSentences.indexOfFirst { it.endCharInBlock > startCharOffset }.takeIf { it >= 0 } ?: 0
                 } else {
                     0
+                }
+                if (startCharOffset > 0 && bIdx == clampedStartBlock) {
+                    val target = blockSentences[offsetMatch]
+                    if (startCharOffset > target.startCharInBlock && startCharOffset < target.endCharInBlock) {
+                        var wordStart = startCharOffset.coerceIn(target.startCharInBlock, text.length)
+                        while (wordStart > target.startCharInBlock && !text[wordStart - 1].isWhitespace()) {
+                            wordStart--
+                        }
+                        val slicedText = text.substring(wordStart, target.endCharInBlock.coerceAtMost(text.length))
+                            .replace(Regex("""\s+"""), " ")
+                            .trim()
+                        if (slicedText.any { it.isLetterOrDigit() }) {
+                            blockSentences[offsetMatch] = target.copy(
+                                text = slicedText,
+                                startCharInBlock = wordStart
+                            )
+                        }
+                    }
                 }
                 targetSentenceIdx = sentences.size + offsetMatch
                 matchedTarget = true
@@ -1500,32 +1524,74 @@ class ReaderViewModel @Inject constructor(
     ) {
         val state = _uiState.value
         val blocks = state.flattenedBlocks
-        val snippet = text.trim()
-        if (blocks.isNotEmpty() && snippet.isNotEmpty()) {
-            val matchedBlockIdx = if (pdfPageIndex != null) {
-                blocks.indexOfFirst {
-                    it.block.pdfPageIndex == pdfPageIndex &&
-                        it.block.text.contains(snippet, ignoreCase = true)
-                }.takeIf { it >= 0 }
-                    ?: blocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= pdfPageIndex }
-            } else {
-                blockIndex.takeIf { it in blocks.indices }
-                    ?: blocks.indexOfFirst { it.block.text.contains(snippet, ignoreCase = true) }
+        val rawSnippet = text.trim()
+        val normalizedSnippet = rawSnippet.replace(Regex("""\s+"""), " ")
+        val shortPrefix = normalizedSnippet.split(" ").take(5).joinToString(" ")
+
+        fun findCharOffsetInBlock(blockText: String): Int {
+            val direct = blockText.indexOf(rawSnippet, ignoreCase = true)
+            if (direct >= 0) return direct
+            if (normalizedSnippet.isNotEmpty()) {
+                val pattern = normalizedSnippet.split(" ")
+                    .filter { it.isNotEmpty() }
+                    .joinToString("""\s+""") { Regex.escape(it) }
+                val match = runCatching {
+                    Regex(pattern, RegexOption.IGNORE_CASE).find(blockText)
+                }.getOrNull()
+                if (match != null) return match.range.first
+            }
+            if (shortPrefix.length >= 4) {
+                val prefixPattern = shortPrefix.split(" ")
+                    .filter { it.isNotEmpty() }
+                    .joinToString("""\s+""") { Regex.escape(it) }
+                val match = runCatching {
+                    Regex(prefixPattern, RegexOption.IGNORE_CASE).find(blockText)
+                }.getOrNull()
+                if (match != null) return match.range.first
+            }
+            return -1
+        }
+
+        if (blocks.isNotEmpty() && normalizedSnippet.isNotEmpty()) {
+            val candidateIndices = when {
+                pdfPageIndex != null -> {
+                    val onPage = blocks.indices.filter { blocks[it].block.pdfPageIndex == pdfPageIndex }
+                    val nearby = blocks.indices.filter {
+                        val p = blocks[it].block.pdfPageIndex
+                        p != null && p in (pdfPageIndex - 1)..(pdfPageIndex + 1)
+                    }
+                    (onPage + nearby).distinct()
+                }
+                blockIndex in blocks.indices -> listOf(blockIndex) + blocks.indices.filter { it != blockIndex }
+                else -> blocks.indices.toList()
+            }
+            var matchedBlockIdx: Int? = null
+            var matchedCharOffset = 0
+            for (idx in candidateIndices) {
+                val foundOffset = findCharOffsetInBlock(blocks[idx].block.text)
+                if (foundOffset >= 0) {
+                    matchedBlockIdx = idx
+                    matchedCharOffset = foundOffset
+                    break
+                }
+            }
+            if (matchedBlockIdx == null && pdfPageIndex != null) {
+                matchedBlockIdx = blocks.indexOfFirst { (it.block.pdfPageIndex ?: -1) >= pdfPageIndex }
+                    .takeIf { it >= 0 }
+                matchedCharOffset = 0
             }
             if (matchedBlockIdx != null && matchedBlockIdx in blocks.indices) {
-                val charOffset = blocks[matchedBlockIdx].block.text
-                    .indexOf(snippet, ignoreCase = true)
-                    .coerceAtLeast(0)
                 startTtsFromCurrentPosition(
                     startBlockIndex = matchedBlockIdx,
-                    startCharOffset = charOffset,
-                    pdfPageIndex = pdfPageIndex
+                    startCharOffset = matchedCharOffset,
+                    pdfPageIndex = pdfPageIndex,
+                    exactBlockProvided = true
                 )
                 return
             }
         }
         val fallbackSentences = TtsSentenceTokenizer.tokenize(
-            text = snippet,
+            text = normalizedSnippet,
             blockIndex = blockIndex.coerceAtLeast(0),
             startSentenceIndex = 0,
             pdfPageIndex = pdfPageIndex
@@ -1573,12 +1639,19 @@ class ReaderViewModel @Inject constructor(
         ttsPlaybackController.stop()
     }
 
-    fun downloadKokoroPack() {
-        ttsModelDownloadManager.downloadPack(TtsVoiceCatalog.KOKORO_PACK_ID)
+    fun downloadDefaultVoicePack() {
+        ttsModelDownloadManager.downloadPack(TtsVoiceCatalog.DEFAULT_PACK_ID)
     }
 
-    fun cancelKokoroDownload() {
-        ttsModelDownloadManager.cancelDownload(TtsVoiceCatalog.KOKORO_PACK_ID)
+    fun cancelDefaultVoiceDownload() {
+        ttsModelDownloadManager.cancelDownload(TtsVoiceCatalog.DEFAULT_PACK_ID)
+    }
+
+    fun useSystemDeviceVoice() {
+        viewModelScope.launch {
+            readerPreferencesDataStore.setTtsVoiceId(TtsVoiceCatalog.SYSTEM_DEFAULT_VOICE_ID)
+        }
+        ttsPlaybackController.setVoice(TtsVoiceCatalog.SYSTEM_DEFAULT_VOICE_ID)
     }
 
     fun clearTtsError() {

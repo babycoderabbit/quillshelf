@@ -2,143 +2,41 @@ package com.quillshelf.reader.data.tts
 
 object TtsVoiceCatalog {
 
-    const val KOKORO_PACK_ID = "kokoro_en"
+    const val PIPER_US_AMY_PACK_ID = "piper_us_amy"
     const val PIPER_US_LESSAC_PACK_ID = "piper_us_lessac"
+    const val PIPER_GB_CORI_PACK_ID = "piper_gb_cori"
     const val PIPER_GB_ALBA_PACK_ID = "piper_gb_alba"
+    const val PIPER_US_RYAN_PACK_ID = "piper_us_ryan"
+    const val PIPER_GB_ALAN_PACK_ID = "piper_gb_alan"
     const val SYSTEM_PACK_ID = "system"
 
-    const val DEFAULT_VOICE_ID = "kokoro_af_bella"
+    const val DEFAULT_PACK_ID = PIPER_US_AMY_PACK_ID
+    const val DEFAULT_VOICE_ID = "piper_en_us_amy"
     const val SYSTEM_DEFAULT_VOICE_ID = "system_default"
 
-    private const val KOKORO_ARCHIVE_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2"
+    private const val PIPER_US_AMY_ARCHIVE_URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-medium.tar.bz2"
     private const val PIPER_US_LESSAC_ARCHIVE_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium-int8.tar.bz2"
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2"
+    private const val PIPER_GB_CORI_ARCHIVE_URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-medium.tar.bz2"
     private const val PIPER_GB_ALBA_ARCHIVE_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alba-medium-int8.tar.bz2"
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alba-medium.tar.bz2"
+    private const val PIPER_US_RYAN_ARCHIVE_URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2"
+    private const val PIPER_GB_ALAN_ARCHIVE_URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alan-medium.tar.bz2"
 
-    val kokoroVoices: List<TtsVoice> = listOf(
-        TtsVoice(
-            id = "kokoro_af",
-            packId = KOKORO_PACK_ID,
-            label = "Default (US)",
-            shortLabel = "Default",
-            locale = "en-US",
-            accent = "US",
-            gender = "Female",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 0
-        ),
-        TtsVoice(
-            id = "kokoro_af_bella",
-            packId = KOKORO_PACK_ID,
-            label = "Bella (US)",
-            shortLabel = "Bella",
-            locale = "en-US",
-            accent = "US",
-            gender = "Female",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 1
-        ),
-        TtsVoice(
-            id = "kokoro_af_nicole",
-            packId = KOKORO_PACK_ID,
-            label = "Nicole (US)",
-            shortLabel = "Nicole",
-            locale = "en-US",
-            accent = "US",
-            gender = "Female",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 2
-        ),
-        TtsVoice(
-            id = "kokoro_af_sarah",
-            packId = KOKORO_PACK_ID,
-            label = "Sarah (US)",
-            shortLabel = "Sarah",
-            locale = "en-US",
-            accent = "US",
-            gender = "Female",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 3
-        ),
-        TtsVoice(
-            id = "kokoro_af_sky",
-            packId = KOKORO_PACK_ID,
-            label = "Sky (US)",
-            shortLabel = "Sky",
-            locale = "en-US",
-            accent = "US",
-            gender = "Female",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 4
-        ),
-        TtsVoice(
-            id = "kokoro_am_adam",
-            packId = KOKORO_PACK_ID,
-            label = "Adam (US)",
-            shortLabel = "Adam",
-            locale = "en-US",
-            accent = "US",
-            gender = "Male",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 5
-        ),
-        TtsVoice(
-            id = "kokoro_am_michael",
-            packId = KOKORO_PACK_ID,
-            label = "Michael (US)",
-            shortLabel = "Michael",
-            locale = "en-US",
-            accent = "US",
-            gender = "Male",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 6
-        ),
-        TtsVoice(
-            id = "kokoro_bf_emma",
-            packId = KOKORO_PACK_ID,
-            label = "Emma (UK)",
-            shortLabel = "Emma",
-            locale = "en-GB",
-            accent = "UK",
-            gender = "Female",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 7
-        ),
-        TtsVoice(
-            id = "kokoro_bf_isabella",
-            packId = KOKORO_PACK_ID,
-            label = "Isabella (UK)",
-            shortLabel = "Isabella",
-            locale = "en-GB",
-            accent = "UK",
-            gender = "Female",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 8
-        ),
-        TtsVoice(
-            id = "kokoro_bm_george",
-            packId = KOKORO_PACK_ID,
-            label = "George (UK)",
-            shortLabel = "George",
-            locale = "en-GB",
-            accent = "UK",
-            gender = "Male",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 9
-        ),
-        TtsVoice(
-            id = "kokoro_bm_lewis",
-            packId = KOKORO_PACK_ID,
-            label = "Lewis (UK)",
-            shortLabel = "Lewis",
-            locale = "en-GB",
-            accent = "UK",
-            gender = "Male",
-            engineType = TtsEngineType.KOKORO,
-            speakerId = 10
-        )
+    val piperUsAmyVoice = TtsVoice(
+        id = "piper_en_us_amy",
+        packId = PIPER_US_AMY_PACK_ID,
+        label = "Amy (US)",
+        shortLabel = "Amy",
+        locale = "en-US",
+        accent = "US",
+        gender = "Female",
+        engineType = TtsEngineType.PIPER,
+        speakerId = 0
     )
 
     val piperUsLessacVoice = TtsVoice(
@@ -148,6 +46,18 @@ object TtsVoiceCatalog {
         shortLabel = "Lessac",
         locale = "en-US",
         accent = "US",
+        gender = "Female",
+        engineType = TtsEngineType.PIPER,
+        speakerId = 0
+    )
+
+    val piperGbCoriVoice = TtsVoice(
+        id = "piper_en_gb_cori",
+        packId = PIPER_GB_CORI_PACK_ID,
+        label = "Cori (UK)",
+        shortLabel = "Cori",
+        locale = "en-GB",
+        accent = "UK",
         gender = "Female",
         engineType = TtsEngineType.PIPER,
         speakerId = 0
@@ -165,6 +75,30 @@ object TtsVoiceCatalog {
         speakerId = 0
     )
 
+    val piperUsRyanVoice = TtsVoice(
+        id = "piper_en_us_ryan",
+        packId = PIPER_US_RYAN_PACK_ID,
+        label = "Ryan (US)",
+        shortLabel = "Ryan",
+        locale = "en-US",
+        accent = "US",
+        gender = "Male",
+        engineType = TtsEngineType.PIPER,
+        speakerId = 0
+    )
+
+    val piperGbAlanVoice = TtsVoice(
+        id = "piper_en_gb_alan",
+        packId = PIPER_GB_ALAN_PACK_ID,
+        label = "Alan (UK)",
+        shortLabel = "Alan",
+        locale = "en-GB",
+        accent = "UK",
+        gender = "Male",
+        engineType = TtsEngineType.PIPER,
+        speakerId = 0
+    )
+
     val systemDefaultVoice = TtsVoice(
         id = SYSTEM_DEFAULT_VOICE_ID,
         packId = SYSTEM_PACK_ID,
@@ -177,40 +111,76 @@ object TtsVoiceCatalog {
         speakerId = 0
     )
 
-    val kokoroPack = TtsVoicePack(
-        id = KOKORO_PACK_ID,
-        displayName = "Studio Audiobook Voices (Kokoro-82M)",
-        engineType = TtsEngineType.KOKORO,
-        archiveUrl = KOKORO_ARCHIVE_URL,
-        approxSizeBytes = 103_284_736L, // ~98.5 MB
-        archiveFileName = "kokoro-int8-en-v0_19.tar.bz2",
-        voices = kokoroVoices,
-        language = "en",
-        description = "11 natural US and UK audiobook narrator voices powered by Kokoro-82M."
+    val piperUsAmyPack = TtsVoicePack(
+        id = PIPER_US_AMY_PACK_ID,
+        displayName = "English (US) · Amy",
+        engineType = TtsEngineType.PIPER,
+        archiveUrl = PIPER_US_AMY_ARCHIVE_URL,
+        approxSizeBytes = 67_223_746L,
+        archiveFileName = "vits-piper-en_US-amy-medium.tar.bz2",
+        voices = listOf(piperUsAmyVoice),
+        language = "en-US",
+        description = "Warm, natural American female voice."
     )
 
     val piperUsLessacPack = TtsVoicePack(
         id = PIPER_US_LESSAC_PACK_ID,
-        displayName = "English (US) Lessac",
+        displayName = "English (US) · Lessac",
         engineType = TtsEngineType.PIPER,
         archiveUrl = PIPER_US_LESSAC_ARCHIVE_URL,
-        approxSizeBytes = 20_971_520L, // ~20 MB
-        archiveFileName = "vits-piper-en_US-lessac-medium-int8.tar.bz2",
+        approxSizeBytes = 67_230_653L,
+        archiveFileName = "vits-piper-en_US-lessac-medium.tar.bz2",
         voices = listOf(piperUsLessacVoice),
         language = "en-US",
-        description = "Fast, lightweight offline US English neural voice."
+        description = "Crisp, clear American female audiobook narrator."
+    )
+
+    val piperGbCoriPack = TtsVoicePack(
+        id = PIPER_GB_CORI_PACK_ID,
+        displayName = "English (UK) · Cori",
+        engineType = TtsEngineType.PIPER,
+        archiveUrl = PIPER_GB_CORI_ARCHIVE_URL,
+        approxSizeBytes = 67_257_412L,
+        archiveFileName = "vits-piper-en_GB-cori-medium.tar.bz2",
+        voices = listOf(piperGbCoriVoice),
+        language = "en-GB",
+        description = "Expressive British female neural voice."
     )
 
     val piperGbAlbaPack = TtsVoicePack(
         id = PIPER_GB_ALBA_PACK_ID,
-        displayName = "English (UK) Alba",
+        displayName = "English (UK) · Alba",
         engineType = TtsEngineType.PIPER,
         archiveUrl = PIPER_GB_ALBA_ARCHIVE_URL,
-        approxSizeBytes = 20_971_520L, // ~20 MB
-        archiveFileName = "vits-piper-en_GB-alba-medium-int8.tar.bz2",
+        approxSizeBytes = 67_212_349L,
+        archiveFileName = "vits-piper-en_GB-alba-medium.tar.bz2",
         voices = listOf(piperGbAlbaVoice),
         language = "en-GB",
-        description = "Fast, lightweight offline UK English neural voice."
+        description = "Clear British/Scottish female neural voice."
+    )
+
+    val piperUsRyanPack = TtsVoicePack(
+        id = PIPER_US_RYAN_PACK_ID,
+        displayName = "English (US) · Ryan",
+        engineType = TtsEngineType.PIPER,
+        archiveUrl = PIPER_US_RYAN_ARCHIVE_URL,
+        approxSizeBytes = 67_213_100L,
+        archiveFileName = "vits-piper-en_US-ryan-medium.tar.bz2",
+        voices = listOf(piperUsRyanVoice),
+        language = "en-US",
+        description = "Smooth American male neural voice."
+    )
+
+    val piperGbAlanPack = TtsVoicePack(
+        id = PIPER_GB_ALAN_PACK_ID,
+        displayName = "English (UK) · Alan",
+        engineType = TtsEngineType.PIPER,
+        archiveUrl = PIPER_GB_ALAN_ARCHIVE_URL,
+        approxSizeBytes = 67_220_121L,
+        archiveFileName = "vits-piper-en_GB-alan-medium.tar.bz2",
+        voices = listOf(piperGbAlanVoice),
+        language = "en-GB",
+        description = "Natural British male neural voice."
     )
 
     val systemPack = TtsVoicePack(
@@ -222,13 +192,16 @@ object TtsVoiceCatalog {
         archiveFileName = "",
         voices = listOf(systemDefaultVoice),
         language = "system",
-        description = "Built-in Android Text-to-Speech fallback requiring no download."
+        description = "Built-in Android Text-to-Speech requiring no download."
     )
 
     val downloadablePacks: List<TtsVoicePack> = listOf(
-        kokoroPack,
+        piperUsAmyPack,
         piperUsLessacPack,
-        piperGbAlbaPack
+        piperGbCoriPack,
+        piperGbAlbaPack,
+        piperUsRyanPack,
+        piperGbAlanPack
     )
 
     val allPacks: List<TtsVoicePack> = downloadablePacks + systemPack

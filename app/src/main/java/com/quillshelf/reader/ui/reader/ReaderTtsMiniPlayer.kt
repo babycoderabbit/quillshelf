@@ -456,15 +456,15 @@ fun ReaderTtsMiniPlayer(
 }
 
 /**
- * Modal shown before the user's first Listen action when the Kokoro-82M offline
- * voice pack has not yet been downloaded (~98.5 MB). Displays an inline progress
- * bar while downloading.
+ * Modal shown before the user's first Listen action when the selected offline
+ * Piper voice pack has not yet been downloaded (~64 MB).
  */
 @Composable
-fun KokoroDownloadPromptDialog(
+fun VoiceDownloadPromptDialog(
     onDownloadNow: () -> Unit,
     onCancel: () -> Unit,
     onOpenVoiceManager: () -> Unit,
+    onUseDeviceVoice: (() -> Unit)? = null,
     isDownloading: Boolean = false,
     downloadProgress: Float = 0f,
     statusMessage: String? = null,
@@ -512,13 +512,13 @@ fun KokoroDownloadPromptDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Download Natural Voices",
+                            text = "Download Offline Voice",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = textColor
                         )
                         Text(
-                            text = "Kokoro-82M · ~103 MB download · ~180 MB installed · Offline",
+                            text = "Amy (US) · Piper Neural · ~64 MB · Fast & Clean",
                             style = MaterialTheme.typography.labelSmall,
                             color = secondaryTextColor
                         )
@@ -526,7 +526,7 @@ fun KokoroDownloadPromptDialog(
                 }
 
                 Text(
-                    text = "To read your books aloud with natural, studio-quality offline voices, Quillshelf needs to download the Kokoro-82M voice pack once (~103 MB download, ~180 MB installed). You can also pick smaller Piper voices (~20 MB) in Voice Manager.",
+                    text = "Download Amy (US) once (~64 MB) for fast, clear, static-free offline reading. You can choose other US & UK female or male voices in Voice Manager, or use your phone's built-in voice right away.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryTextColor,
                     lineHeight = 20.sp
@@ -595,9 +595,27 @@ fun KokoroDownloadPromptDialog(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                     ) {
                         Text(
-                            text = if (isDownloading) "Downloading…" else "Download Now",
+                            text = if (isDownloading) "Downloading…" else "Download Amy (US) · ~64 MB",
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+
+                    if (onUseDeviceVoice != null && !isDownloading) {
+                        OutlinedButton(
+                            onClick = onUseDeviceVoice,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, borderColor),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Use Device Voice Now (0 MB)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = textColor
+                            )
+                        }
                     }
 
                     Row(

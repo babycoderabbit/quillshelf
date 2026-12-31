@@ -98,7 +98,9 @@ class ReaderPreferencesDataStore @Inject constructor(
             multiDocumentMode = prefs[KEY_MULTI_DOCUMENT_MODE] ?: false,
             screenOnExtraMinutes = (prefs[KEY_SCREEN_ON_EXTRA_MINUTES] ?: 10).coerceAtLeast(0),
             interfaceLanguage = prefs[KEY_INTERFACE_LANGUAGE] ?: "system",
-            ttsVoiceId = prefs[KEY_TTS_VOICE_ID]?.takeIf { it.isNotBlank() } ?: "kokoro_af_bella",
+            ttsVoiceId = prefs[KEY_TTS_VOICE_ID]
+                ?.takeIf { it.isNotBlank() && !it.startsWith("kokoro", ignoreCase = true) }
+                ?: "piper_en_us_amy",
             ttsSpeed = (prefs[KEY_TTS_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
             ttsSleepTimerMinutes = (prefs[KEY_TTS_SLEEP_TIMER_MINUTES] ?: 0).coerceAtLeast(0),
             ttsAutoTurnPages = prefs[KEY_TTS_AUTO_TURN_PAGES] ?: true,
@@ -325,7 +327,9 @@ class ReaderPreferencesDataStore @Inject constructor(
     }
 
     suspend fun setTtsVoiceId(voiceId: String) {
-        val cleaned = voiceId.trim().ifEmpty { "kokoro_af_bella" }
+        val cleaned = voiceId.trim().takeIf {
+            it.isNotEmpty() && !it.startsWith("kokoro", ignoreCase = true)
+        } ?: "piper_en_us_amy"
         dataStore.edit { prefs ->
             prefs[KEY_TTS_VOICE_ID] = cleaned
         }

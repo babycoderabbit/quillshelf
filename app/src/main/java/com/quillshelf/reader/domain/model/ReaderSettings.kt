@@ -74,7 +74,7 @@ data class ReaderSettings(
     val multiDocumentMode: Boolean = false,
     val screenOnExtraMinutes: Int = 10,
     val interfaceLanguage: String = "system",
-    val ttsVoiceId: String = "kokoro_af_bella",
+    val ttsVoiceId: String = "piper_en_us_amy",
     val ttsSpeed: Float = 1.0f,
     val ttsSleepTimerMinutes: Int = 0,
     val ttsAutoTurnPages: Boolean = true,

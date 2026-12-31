@@ -81,8 +81,19 @@ class TtsModelDownloadManager @Inject constructor(
         val root = modelsRootDir
         val activePackIds = synchronized(jobLock) { activeJobs.keys.toSet() }
         val entries = root.listFiles()?.toList().orEmpty()
+        // Reclaim storage from legacy removed Kokoro pack without showing an error.
+        val legacyKokoroDir = File(root, "kokoro_en")
+        if (legacyKokoroDir.exists()) {
+            runCatching { legacyKokoroDir.deleteRecursively() }
+        }
         for (entry in entries) {
             val name = entry.name
+            if (name.startsWith("kokoro_en.")) {
+                runCatching {
+                    if (entry.isDirectory) entry.deleteRecursively() else entry.delete()
+                }
+                continue
+            }
             val isTempPart = name.endsWith(".tar.bz2.part") || name.endsWith(".extracting")
             if (isTempPart) {
                 val matchingPack = TtsVoiceCatalog.downloadablePacks.firstOrNull { pack ->
@@ -161,11 +172,7 @@ class TtsModelDownloadManager @Inject constructor(
                 val finalDir = packDirFor(pack.id)
 
                 try {
-                    val requiredBytes = if (pack.engineType == TtsEngineType.KOKORO) {
-                        KOKORO_REQUIRED_FREE_BYTES
-                    } else {
-                        PIPER_REQUIRED_FREE_BYTES
-                    }
+                    val requiredBytes = PIPER_REQUIRED_FREE_BYTES
                     val availableBytes = modelsRootDir.usableSpace
                     if (availableBytes in 1L until requiredBytes) {
                         val neededMb = requiredBytes / (1024L * 1024L)
@@ -389,7 +396,7 @@ class TtsModelDownloadManager @Inject constructor(
         return hasRequiredModelFiles(unwrapSingleChildDir(dir), engineType)
     }
 
-    private fun hasRequiredModelFiles(dir: File, engineType: TtsEngineType): Boolean {
+    private fun hasRequiredModelFiles(dir: File, @Suppress("UNUSED_PARAMETER") engineType: TtsEngineType): Boolean {
         if (!dir.exists() || !dir.isDirectory) return false
         val files = dir.listFiles()?.toList().orEmpty()
         val hasOnnx = files.any {
@@ -402,12 +409,6 @@ class TtsModelDownloadManager @Inject constructor(
         val espeakDir = File(dir, "espeak-ng-data")
         if (!espeakDir.exists() || !espeakDir.isDirectory || espeakDir.list().isNullOrEmpty()) {
             return false
-        }
-        if (engineType == TtsEngineType.KOKORO) {
-            val voicesFile = File(dir, "voices.bin")
-            if (!voicesFile.exists() || !voicesFile.isFile || voicesFile.length() <= 0L) {
-                return false
-            }
         }
         return true
     }
@@ -450,7 +451,6 @@ class TtsModelDownloadManager @Inject constructor(
         private const val MAX_ARCHIVE_BYTES = 250L * 1024L * 1024L
         private const val MAX_UNCOMPRESSED_BYTES = 600L * 1024L * 1024L
         private const val MAX_ARCHIVE_ENTRIES = 10_000
-        private const val KOKORO_REQUIRED_FREE_BYTES = 300L * 1024L * 1024L
-        private const val PIPER_REQUIRED_FREE_BYTES = 60L * 1024L * 1024L
+        private const val PIPER_REQUIRED_FREE_BYTES = 180L * 1024L * 1024L
     }
 }

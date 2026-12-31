@@ -1,7 +1,6 @@
 package com.quillshelf.reader.data.tts
 
 enum class TtsEngineType {
-    KOKORO,
     PIPER,
     SYSTEM
 }
@@ -61,7 +60,7 @@ data class TtsPlaybackState(
     val bookTitle: String = "",
     val coverPath: String? = null,
     val voiceId: String = TtsVoiceCatalog.DEFAULT_VOICE_ID,
-    val voiceLabel: String = "Bella (US)",
+    val voiceLabel: String = "Amy (US)",
     val speed: Float = 1.0f,
     val isPlaying: Boolean = false,
     val isPaused: Boolean = false,

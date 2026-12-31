@@ -7,9 +7,9 @@ import android.media.AudioTrack
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.k2fsa.sherpa.onnx.GeneratedAudio
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import com.quillshelf.reader.di.IoDispatcher
@@ -50,6 +50,48 @@ class KokoroSherpaEngine @Inject constructor(
     private val systemTtsReady = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
 
+    suspend fun prewarm(voice: TtsVoice) = withContext(ioDispatcher) {
+        runCatching {
+            if (voice.engineType == TtsEngineType.SYSTEM) {
+                ensureSystemTtsInitialized(voice.locale)
+            } else if (downloadManager.isPackDownloaded(voice.packId)) {
+                synchronized(engineLock) {
+                    ensureOfflineTtsLocked(voice)
+                }
+            }
+        }
+    }
+
+    suspend fun synthesize(
+        text: String,
+        voice: TtsVoice,
+        speed: Float
+    ): Result<GeneratedAudio> = withContext(ioDispatcher) {
+        try {
+            val clampedSpeed = speed.coerceIn(0.5f, 2.5f)
+            val audio = synthesizeWithSherpa(text, voice, clampedSpeed)
+            Result.success(audio)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            handleNativeOrGenericError(t)
+        }
+    }
+
+    suspend fun playGeneratedAudio(audio: GeneratedAudio): Result<Unit> = withContext(ioDispatcher) {
+        stopRequested.set(false)
+        try {
+            if (!stopRequested.get()) {
+                playPcm16(audio.samples, audio.sampleRate)
+            }
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            handleNativeOrGenericError(t)
+        }
+    }
+
     suspend fun speak(
         text: String,
         voice: TtsVoice,
@@ -83,7 +125,7 @@ class KokoroSherpaEngine @Inject constructor(
                             null
                         }
                         if (!stopRequested.get()) {
-                            playFloatPcm(currentAudio.samples, currentAudio.sampleRate)
+                            playPcm16(currentAudio.samples, currentAudio.sampleRate)
                         }
                         if (nextDeferred != null) {
                             if (stopRequested.get()) {
@@ -104,21 +146,25 @@ class KokoroSherpaEngine @Inject constructor(
             throw ce
         } catch (t: Throwable) {
             onSynthesizing(false)
-            if (t is OutOfMemoryError || t is UnsatisfiedLinkError || t is LinkageError) {
-                synchronized(engineLock) {
-                    releaseOfflineTtsLocked()
-                    loadedEngineKey = null
-                }
-                Result.failure(
-                    IllegalStateException(
-                        "This voice ran out of memory or could not start on this device. Try a lighter Piper voice or Device System Voice in Voice Manager."
-                    )
-                )
-            } else if (stopRequested.get()) {
-                Result.success(Unit)
-            } else {
-                Result.failure(if (t is Exception) t else IllegalStateException(t.message ?: "Speech synthesis failed."))
+            handleNativeOrGenericError(t)
+        }
+    }
+
+    private fun <T> handleNativeOrGenericError(t: Throwable): Result<T> {
+        return if (t is OutOfMemoryError || t is UnsatisfiedLinkError || t is LinkageError) {
+            synchronized(engineLock) {
+                releaseOfflineTtsLocked()
+                loadedEngineKey = null
             }
+            Result.failure(
+                IllegalStateException(
+                    "This voice ran out of memory or could not start on this device. Try Device System Voice in Voice Manager."
+                )
+            )
+        } else if (stopRequested.get()) {
+            Result.failure(CancellationException("Playback stopped"))
+        } else {
+            Result.failure(if (t is Exception) t else IllegalStateException(t.message ?: "Speech synthesis failed."))
         }
     }
 
@@ -187,7 +233,7 @@ class KokoroSherpaEngine @Inject constructor(
         text: String,
         voice: TtsVoice,
         speed: Float
-    ): com.k2fsa.sherpa.onnx.GeneratedAudio {
+    ): GeneratedAudio {
         synchronized(engineLock) {
             val tts = ensureOfflineTtsLocked(voice)
             return tts.generate(
@@ -198,7 +244,7 @@ class KokoroSherpaEngine @Inject constructor(
         }
     }
 
-    private fun splitIntoSpeakableChunks(text: String, maxChunkChars: Int = 115): List<String> {
+    private fun splitIntoSpeakableChunks(text: String, maxChunkChars: Int = 180): List<String> {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return emptyList()
         if (trimmed.length <= maxChunkChars) return listOf(trimmed)
@@ -208,12 +254,12 @@ class KokoroSherpaEngine @Inject constructor(
         while (remaining.length > maxChunkChars) {
             val window = remaining.substring(0, maxChunkChars)
             val clauseIdx = listOf("; ", ": ", " — ", " – ", ", ", " - ")
-                .map { delim -> window.lastIndexOf(delim).let { if (it >= 40) it + delim.length else -1 } }
+                .map { delim -> window.lastIndexOf(delim).let { if (it >= 50) it + delim.length else -1 } }
                 .maxOrNull() ?: -1
-            val splitAt = if (clauseIdx >= 40) {
+            val splitAt = if (clauseIdx >= 50) {
                 clauseIdx
             } else {
-                window.lastIndexOf(' ').takeIf { it >= 30 } ?: maxChunkChars
+                window.lastIndexOf(' ').takeIf { it >= 40 } ?: maxChunkChars
             }
             val piece = remaining.substring(0, splitAt).trim()
             if (piece.isNotEmpty()) chunks.add(piece)
@@ -237,41 +283,15 @@ class KokoroSherpaEngine @Inject constructor(
             throw IllegalStateException("Voice pack '${voice.packId}' is not downloaded.")
         }
 
-        val config = when (voice.engineType) {
-            TtsEngineType.KOKORO -> buildKokoroConfig(packDir)
-            TtsEngineType.PIPER -> buildVitsConfig(packDir)
-            TtsEngineType.SYSTEM -> error("System voice does not use OfflineTts.")
+        if (voice.engineType != TtsEngineType.PIPER) {
+            error("System voice does not use OfflineTts.")
         }
 
+        val config = buildVitsConfig(packDir)
         val instance = OfflineTts(assetManager = null, config = config)
         offlineTts = instance
         loadedEngineKey = engineKey
         return instance
-    }
-
-    private fun buildKokoroConfig(packDir: File): OfflineTtsConfig {
-        val modelFile = findModelOnnxFile(packDir)
-            ?: throw IllegalStateException("Missing Kokoro .onnx model file.")
-        val voicesFile = File(packDir, "voices.bin")
-        val tokensFile = File(packDir, "tokens.txt")
-        val dataDir = File(packDir, "espeak-ng-data")
-        val lexiconFile = findLexiconFile(packDir)
-
-        return OfflineTtsConfig(
-            model = OfflineTtsModelConfig(
-                kokoro = OfflineTtsKokoroModelConfig(
-                    model = modelFile.absolutePath,
-                    voices = voicesFile.absolutePath,
-                    tokens = tokensFile.absolutePath,
-                    dataDir = if (dataDir.exists()) dataDir.absolutePath else "",
-                    lexicon = lexiconFile?.absolutePath ?: "",
-                    lang = "",
-                    lengthScale = 1.0f
-                ),
-                numThreads = optimalThreads,
-                provider = "cpu"
-            )
-        )
     }
 
     private fun buildVitsConfig(packDir: File): OfflineTtsConfig {
@@ -300,7 +320,7 @@ class KokoroSherpaEngine @Inject constructor(
         val onnxFiles = dir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) }
             .orEmpty()
-        return onnxFiles.firstOrNull { it.name.contains("int8", ignoreCase = true) }
+        return onnxFiles.firstOrNull { !it.name.contains("int8", ignoreCase = true) }
             ?: onnxFiles.firstOrNull()
     }
 
@@ -314,13 +334,19 @@ class KokoroSherpaEngine @Inject constructor(
             }
     }
 
-    private suspend fun playFloatPcm(samples: FloatArray, sampleRate: Int) {
+    private suspend fun playPcm16(samples: FloatArray, sampleRate: Int) {
         if (samples.isEmpty() || sampleRate <= 0) return
+
+        val pcm16 = ShortArray(samples.size) { i ->
+            val raw = samples[i]
+            val clean = if (raw.isFinite()) raw.coerceIn(-0.98f, 0.98f) else 0f
+            (clean * 32767f).toInt().toShort()
+        }
 
         val minBufferBytes = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_FLOAT
+            AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(4096)
 
         val audioAttributes = AudioAttributes.Builder()
@@ -330,7 +356,7 @@ class KokoroSherpaEngine @Inject constructor(
 
         val audioFormat = AudioFormat.Builder()
             .setSampleRate(sampleRate)
-            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .build()
 
@@ -348,11 +374,11 @@ class KokoroSherpaEngine @Inject constructor(
             track.play()
             val chunkSize = 2048
             var offset = 0
-            while (offset < samples.size && !stopRequested.get()) {
+            while (offset < pcm16.size && !stopRequested.get()) {
                 coroutineContext.ensureActive()
-                val count = minOf(chunkSize, samples.size - offset)
+                val count = minOf(chunkSize, pcm16.size - offset)
                 val written = track.write(
-                    samples,
+                    pcm16,
                     offset,
                     count,
                     AudioTrack.WRITE_BLOCKING

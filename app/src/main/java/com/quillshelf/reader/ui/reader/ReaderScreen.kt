@@ -316,7 +316,7 @@ fun ReaderScreen(
     var isOpenWithDialogVisible by remember { mutableStateOf(false) }
     var reflowZoomScale by remember { mutableFloatStateOf(1f) }
     var reflowPanOffset by remember { mutableStateOf(Offset.Zero) }
-    var showKokoroDownloadPrompt by remember { mutableStateOf(false) }
+    var showVoiceDownloadPrompt by remember { mutableStateOf(false) }
     var pendingTtsStart by remember { mutableStateOf<(() -> Unit)?>(null) }
     var isTtsPlayerCollapsed by remember { mutableStateOf(false) }
     var isQuickControlsVisible by remember { mutableStateOf(false) }
@@ -336,11 +336,11 @@ fun ReaderScreen(
         isTtsActiveForThisBook -> 64.dp
         else -> 0.dp
     }
-    val kokoroDownloadState = ttsDownloads[TtsVoiceCatalog.KOKORO_PACK_ID]
+    val defaultVoiceDownloadState = ttsDownloads[TtsVoiceCatalog.DEFAULT_PACK_ID]
 
-    LaunchedEffect(kokoroDownloadState, showKokoroDownloadPrompt) {
-        if (showKokoroDownloadPrompt && kokoroDownloadState is TtsModelDownloadState.Downloaded) {
-            showKokoroDownloadPrompt = false
+    LaunchedEffect(defaultVoiceDownloadState, showVoiceDownloadPrompt) {
+        if (showVoiceDownloadPrompt && defaultVoiceDownloadState is TtsModelDownloadState.Downloaded) {
+            showVoiceDownloadPrompt = false
             val action = pendingTtsStart
             pendingTtsStart = null
             action?.invoke()
@@ -382,7 +382,7 @@ fun ReaderScreen(
             startAction()
         } else {
             pendingTtsStart = startAction
-            showKokoroDownloadPrompt = true
+            showVoiceDownloadPrompt = true
         }
     }
 
@@ -2760,32 +2760,39 @@ fun ReaderScreen(
             )
         }
 
-        if (showKokoroDownloadPrompt) {
-            val isDl = kokoroDownloadState is TtsModelDownloadState.Downloading ||
-                kokoroDownloadState is TtsModelDownloadState.Extracting
-            val dlProgress = when (kokoroDownloadState) {
-                is TtsModelDownloadState.Downloading -> kokoroDownloadState.progress
+        if (showVoiceDownloadPrompt) {
+            val isDl = defaultVoiceDownloadState is TtsModelDownloadState.Downloading ||
+                defaultVoiceDownloadState is TtsModelDownloadState.Extracting
+            val dlProgress = when (defaultVoiceDownloadState) {
+                is TtsModelDownloadState.Downloading -> defaultVoiceDownloadState.progress
                 is TtsModelDownloadState.Extracting -> 0.99f
                 else -> 0f
             }
-            val dlStatus = when (kokoroDownloadState) {
+            val dlStatus = when (defaultVoiceDownloadState) {
                 is TtsModelDownloadState.Extracting -> "Extracting voice pack…"
-                is TtsModelDownloadState.Downloading -> "Downloading… ${(kokoroDownloadState.progress * 100).toInt()}%"
+                is TtsModelDownloadState.Downloading -> "Downloading… ${(defaultVoiceDownloadState.progress * 100).toInt()}%"
                 else -> null
             }
-            val dlError = (kokoroDownloadState as? TtsModelDownloadState.Error)?.message
-            KokoroDownloadPromptDialog(
-                onDownloadNow = viewModel::downloadKokoroPack,
+            val dlError = (defaultVoiceDownloadState as? TtsModelDownloadState.Error)?.message
+            VoiceDownloadPromptDialog(
+                onDownloadNow = viewModel::downloadDefaultVoicePack,
                 onOpenVoiceManager = {
-                    showKokoroDownloadPrompt = false
+                    showVoiceDownloadPrompt = false
                     pendingTtsStart = null
                     onOpenTtsVoices()
                 },
+                onUseDeviceVoice = {
+                    viewModel.useSystemDeviceVoice()
+                    showVoiceDownloadPrompt = false
+                    val action = pendingTtsStart
+                    pendingTtsStart = null
+                    action?.invoke()
+                },
                 onCancel = {
                     if (isDl) {
-                        viewModel.cancelKokoroDownload()
+                        viewModel.cancelDefaultVoiceDownload()
                     }
-                    showKokoroDownloadPrompt = false
+                    showVoiceDownloadPrompt = false
                     pendingTtsStart = null
                 },
                 isDownloading = isDl,

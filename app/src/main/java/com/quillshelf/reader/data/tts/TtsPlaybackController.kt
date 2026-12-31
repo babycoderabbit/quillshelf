@@ -6,11 +6,14 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import androidx.core.content.ContextCompat
+import com.k2fsa.sherpa.onnx.GeneratedAudio
 import com.quillshelf.reader.di.ApplicationScope
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -363,6 +366,13 @@ class TtsPlaybackController @Inject constructor(
         _state.update { it.copy(errorMessage = message) }
     }
 
+    fun prewarmVoice(voiceId: String) {
+        val voice = resolveAvailableVoice(voiceId)
+        applicationScope.launch {
+            engine.prewarm(voice)
+        }
+    }
+
     fun stopIfUsingPack(packId: String) {
         val activeVoice = TtsVoiceCatalog.findVoice(_state.value.voiceId)
         val previewVoice = _previewingVoiceId.value?.let { TtsVoiceCatalog.findVoice(it) }
@@ -395,6 +405,7 @@ class TtsPlaybackController @Inject constructor(
         playbackJob?.cancel()
         playbackJob = applicationScope.launch {
             var index = startIndex
+            var prefetched: Pair<Int, Deferred<Result<GeneratedAudio>>>? = null
             try {
                 while (index < queue.size && isActive) {
                     val sentence = queue[index]
@@ -410,24 +421,54 @@ class TtsPlaybackController @Inject constructor(
 
                     val voice = resolveAvailableVoice(_state.value.voiceId)
                     val speed = _state.value.speed
-                    val result = engine.speak(
-                        text = sentence.text,
-                        voice = voice,
-                        speed = speed,
-                        onSynthesizing = { synthesizing ->
-                            _state.update { it.copy(isSynthesizing = synthesizing) }
+                    val result: Result<Unit> = if (voice.engineType == TtsEngineType.PIPER) {
+                        val existingPrefetch = prefetched?.takeIf { it.first == index }?.second
+                        prefetched = null
+                        val audioResult = if (existingPrefetch != null) {
+                            _state.update { it.copy(isSynthesizing = !existingPrefetch.isCompleted) }
+                            existingPrefetch.await()
+                        } else {
+                            _state.update { it.copy(isSynthesizing = true) }
+                            engine.synthesize(sentence.text, voice, speed)
                         }
-                    )
+                        _state.update { it.copy(isSynthesizing = false) }
+                        if (!isActive) break
+
+                        val audio = audioResult.getOrNull()
+                        if (audio != null) {
+                            if (index + 1 < queue.size && isActive) {
+                                val nextSentence = queue[index + 1]
+                                prefetched = (index + 1) to async {
+                                    engine.synthesize(nextSentence.text, voice, speed)
+                                }
+                            }
+                            engine.playGeneratedAudio(audio)
+                        } else {
+                            Result.failure(
+                                audioResult.exceptionOrNull() ?: IllegalStateException("Speech synthesis failed.")
+                            )
+                        }
+                    } else {
+                        engine.speak(
+                            text = sentence.text,
+                            voice = voice,
+                            speed = speed,
+                            onSynthesizing = { synthesizing ->
+                                _state.update { it.copy(isSynthesizing = synthesizing) }
+                            }
+                        )
+                    }
 
                     if (!isActive) break
 
-                    result.onFailure { error ->
+                    val failed = result.exceptionOrNull()
+                    if (failed != null && failed !is CancellationException) {
                         _state.update {
                             it.copy(
                                 isPlaying = false,
                                 isPaused = true,
                                 isSynthesizing = false,
-                                errorMessage = error.message ?: "Speech synthesis failed."
+                                errorMessage = failed.message ?: "Speech synthesis failed."
                             )
                         }
                         return@launch
@@ -450,6 +491,7 @@ class TtsPlaybackController @Inject constructor(
             } catch (_: CancellationException) {
                 // Cooperative pause/stop/skip
             } finally {
+                prefetched?.second?.cancel()
                 _state.update { it.copy(isSynthesizing = false) }
             }
         }
